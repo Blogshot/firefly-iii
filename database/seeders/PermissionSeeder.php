@@ -25,33 +25,28 @@ namespace Database\Seeders;
 
 use FireflyIII\Models\Role;
 use Illuminate\Database\Seeder;
-use PDOEXception;
+use Illuminate\Support\Facades\Log;
+use PDOException;
 
 /**
  * Class PermissionSeeder.
  */
-class PermissionSeeder extends Seeder
+final class PermissionSeeder extends Seeder
 {
-    public function run()
-    {
-        $roles = [
-            [
-                'name'         => 'owner',
-                'display_name' => 'Site Owner',
-                'description'  => 'User runs this instance of FF3',
-            ],
-            [
-                'name'         => 'demo',
-                'display_name' => 'Demo User',
-                'description'  => 'User is a demo user',
-            ],
-        ];
-        foreach ($roles as $role) {
-            try {
-                Role::create($role);
-            } catch (PDOException $e) {
-                // @ignoreException
-            }
+  public function run(): void
+  {
+    $roles = [
+      ['name' => 'owner', 'display_name' => 'Site Owner', 'description' => 'User runs this instance of FF3'],
+      ['name' => 'demo', 'display_name' => 'Demo User', 'description' => 'User is a demo user'],
+    ];
+    foreach ($roles as $role) {
+      if (null === Role::query()->where('name', $role['name'])->first()) {
+        try {
+          Role::create($role);
+        } catch (PDOException) {
+          Log::debug(sprintf('User role with name "%s" already exists and that is OK.', $role['name']));
         }
+      }
     }
+  }
 }

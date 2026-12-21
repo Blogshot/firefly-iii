@@ -1,4 +1,5 @@
 <?php
+
 /*
  * Sha3SignatureGenerator.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -23,37 +24,42 @@ declare(strict_types=1);
 
 namespace FireflyIII\Helpers\Webhook;
 
+use Carbon\Carbon;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\WebhookMessage;
+use Illuminate\Support\Facades\Log;
 use JsonException;
-use Log;
+use Override;
+
+use function Safe\json_encode;
 
 /**
  * Class Sha3SignatureGenerator
  */
-class Sha3SignatureGenerator implements SignatureGeneratorInterface
+final class Sha3SignatureGenerator implements SignatureGeneratorInterface
 {
     private int $version = 1;
 
     /**
-     * @inheritDoc
      * @throws FireflyException
      */
+    #[Override]
     public function generate(WebhookMessage $message): string
     {
         // webhook is deleted
         if (null === $message->webhook) {
             throw new FireflyException('Part of a deleted webhook.');
         }
-
+        $json      = '';
 
         try {
             $json = json_encode($message->message, JSON_THROW_ON_ERROR);
         } catch (JsonException $e) {
             Log::error('Could not generate hash.');
-            Log::error(sprintf('JSON value: %s', $message->message));
+            Log::error(sprintf('JSON value: %s', $json));
             Log::error($e->getMessage());
             Log::error($e->getTraceAsString());
+
             throw new FireflyException('Could not generate JSON for SHA3 hash.', 0, $e);
         }
 
@@ -63,9 +69,9 @@ class Sha3SignatureGenerator implements SignatureGeneratorInterface
         // The character .
         // The character .
         // The actual JSON payload (i.e., the request body)
-        $timestamp = time();
+        $timestamp = Carbon::now()->getTimestamp();
         $payload   = sprintf('%s.%s', $timestamp, $json);
-        $signature = hash_hmac('sha3-256', $payload, $message->webhook->secret, false);
+        $signature = hash_hmac('sha3-256', $payload, (string) $message->webhook->secret);
 
         // signature string:
         // header included in each signed event contains a timestamp and one or more signatures.
@@ -74,9 +80,7 @@ class Sha3SignatureGenerator implements SignatureGeneratorInterface
         return sprintf('t=%s,v%d=%s', $timestamp, $this->getVersion(), $signature);
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function getVersion(): int
     {
         return $this->version;

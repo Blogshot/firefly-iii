@@ -23,68 +23,44 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
-use Illuminate\Database\Eloquent\Builder;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Override;
 
 /**
- * FireflyIII\Models\AccountType
+ * @property int                      $id
+ * @property null|Carbon              $created_at
+ * @property null|Carbon              $updated_at
+ * @property string                   $type
+ * @property Collection<int, Account> $accounts
+ * @property null|int                 $accounts_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property string $type
- * @property-read Collection|Account[] $accounts
- * @property-read int|null $accounts_count
- * @method static Builder|AccountType newModelQuery()
- * @method static Builder|AccountType newQuery()
- * @method static Builder|AccountType query()
- * @method static Builder|AccountType whereCreatedAt($value)
- * @method static Builder|AccountType whereId($value)
- * @method static Builder|AccountType whereType($value)
- * @method static Builder|AccountType whereUpdatedAt($value)
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountType newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountType newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountType query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountType whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountType whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountType whereType($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountType whereUpdatedAt($value)
  */
-class AccountType extends Model
+final class AccountType extends Model
 {
-    public const ASSET            = 'Asset account';
-    public const BENEFICIARY      = 'Beneficiary account';
-    public const CASH             = 'Cash account';
-    public const CREDITCARD       = 'Credit card';
-    public const DEBT             = 'Debt';
-    public const DEFAULT          = 'Default account';
-    public const EXPENSE          = 'Expense account';
-    public const IMPORT           = 'Import account';
-    public const INITIAL_BALANCE  = 'Initial balance account';
-    public const LIABILITY_CREDIT = 'Liability credit account';
-    public const LOAN             = 'Loan';
-    public const MORTGAGE         = 'Mortgage';
-    public const RECONCILIATION   = 'Reconciliation account';
-    public const REVENUE          = 'Revenue account';
+    use ReturnsIntegerIdTrait;
 
-
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['type'];
-
-    /**
-     * @return HasMany
-     * @codeCoverageIgnore
-     */
     public function accounts(): HasMany
     {
         return $this->hasMany(Account::class);
+    }
+
+    #[Override]
+    protected $fillable = ['type'];
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime'];
     }
 }

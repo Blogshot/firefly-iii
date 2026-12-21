@@ -24,43 +24,27 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Account;
 
 use Carbon\Carbon;
+use FireflyIII\Enums\UserRoleEnum;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\User;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Collection;
 
 /**
  * Interface AccountTaskerInterface.
+ *
+ * @method setUserGroup(UserGroup $group)
+ * @method getUserGroup()
+ * @method getUser()
+ * @method checkUserGroupAccess(UserRoleEnum $role)
+ * @method setUser(null|Authenticatable|User $user)
+ * @method setUserGroupById(int $userGroupId)
  */
 interface AccountTaskerInterface
 {
-    /**
-     * @param  Collection  $accounts
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return array
-     */
     public function getAccountReport(Collection $accounts, Carbon $start, Carbon $end): array;
 
-    /**
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection  $accounts
-     *
-     * @return array
-     */
     public function getExpenseReport(Carbon $start, Carbon $end, Collection $accounts): array;
 
-    /**
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection  $accounts
-     *
-     * @return array
-     */
     public function getIncomeReport(Carbon $start, Carbon $end, Collection $accounts): array;
-
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user);
 }

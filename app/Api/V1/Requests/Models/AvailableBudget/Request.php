@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AvailableBudgetRequest.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,25 +25,25 @@ declare(strict_types=1);
 namespace FireflyIII\Api\V1\Requests\Models\AvailableBudget;
 
 use Carbon\Carbon;
+use FireflyIII\Rules\IsValidPositiveAmount;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Validator;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class Request
- *
- * @codeCoverageIgnore
  */
-class Request extends FormRequest
+final class Request extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
@@ -60,41 +61,36 @@ class Request extends FormRequest
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
         return [
-            'currency_id'   => 'numeric|exists:transaction_currencies,id',
-            'currency_code' => 'min:3|max:3|exists:transaction_currencies,code',
-            'amount'        => 'numeric|gt:0',
-            'start'         => 'date',
-            'end'           => 'date',
+            'currency_id'   => ['numeric', 'exists:transaction_currencies,id'],
+            'currency_code' => ['min:3', 'max:51', 'exists:transaction_currencies,code'],
+            'amount'        => ['nullable', new IsValidPositiveAmount()],
+            'start'         => ['date', 'after:1970-01-02', 'before:2038-01-17'],
+            'end'           => ['date', 'after:1970-01-02', 'before:2038-01-17'],
         ];
     }
 
     /**
      * Configure the validator instance with special rules for after the basic validation rules.
-     *
-     * @param  Validator  $validator
-     *
-     * @return void
      */
     public function withValidator(Validator $validator): void
     {
-        $validator->after(
-            function (Validator $validator) {
-                // validate start before end only if both are there.
-                $data = $validator->getData();
-                if (array_key_exists('start', $data) && array_key_exists('end', $data)) {
-                    $start = new Carbon($data['start']);
-                    $end   = new Carbon($data['end']);
-                    if ($end->isBefore($start)) {
-                        $validator->errors()->add('end', (string)trans('validation.date_after'));
-                    }
+        $validator->after(static function (Validator $validator): void {
+            // validate start before end only if both are there.
+            $data = $validator->getData();
+            if (array_key_exists('start', $data) && array_key_exists('end', $data)) {
+                $start = new Carbon($data['start']);
+                $end   = new Carbon($data['end']);
+                if ($end->isBefore($start)) {
+                    $validator->errors()->add('end', (string) trans('validation.date_after'));
                 }
             }
-        );
+        });
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

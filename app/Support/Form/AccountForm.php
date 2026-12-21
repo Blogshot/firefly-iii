@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AccountForm.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,11 +24,11 @@ declare(strict_types=1);
 
 namespace FireflyIII\Support\Form;
 
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\Account;
-use FireflyIII\Models\AccountType;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
-use Log;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -38,79 +39,49 @@ use Throwable;
  * TODO describe all methods
  * TODO optimize repositories and methods.
  */
-class AccountForm
+final class AccountForm
 {
     use FormSupport;
 
     /**
      * Grouped dropdown list of all accounts that are valid as the destination of a withdrawal.
-     *
-     * @param  string  $name
-     * @param  mixed  $value
-     * @param  array|null  $options
-     *
-     * @return string
      */
-    public function activeDepositDestinations(string $name, $value = null, array $options = null): string
+    public function activeDepositDestinations(string $name, mixed $value = null, ?array $options = null): string
     {
-        $types                    = [AccountType::MORTGAGE, AccountType::DEBT, AccountType::CREDITCARD, AccountType::LOAN, AccountType::REVENUE,];
+        $types                    = [
+            AccountTypeEnum::MORTGAGE->value,
+            AccountTypeEnum::DEBT->value,
+            AccountTypeEnum::CREDITCARD->value,
+            AccountTypeEnum::LOAN->value,
+            AccountTypeEnum::REVENUE->value,
+        ];
         $repository               = $this->getAccountRepository();
         $grouped                  = $this->getAccountsGrouped($types, $repository);
         $cash                     = $repository->getCashAccount();
-        $key                      = (string)trans('firefly.cash_account_type');
-        $grouped[$key][$cash->id] = sprintf('(%s)', (string)trans('firefly.cash'));
+        $key                      = (string) trans('firefly.cash_account_type');
+        $grouped[$key][$cash->id] = sprintf('(%s)', (string) trans('firefly.cash'));
 
         return $this->select($name, $grouped, $value, $options);
     }
 
-    private function getAccountsGrouped(array $types, AccountRepositoryInterface $repository = null): array
-    {
-        if (null === $repository) {
-            $repository = $this->getAccountRepository();
-        }
-        $accountList    = $repository->getActiveAccountsByType($types);
-        $liabilityTypes = [AccountType::MORTGAGE, AccountType::DEBT, AccountType::CREDITCARD, AccountType::LOAN,];
-        $grouped        = [];
-
-        /** @var Account $account */
-        foreach ($accountList as $account) {
-            $role = (string)$repository->getMetaValue($account, 'account_role');
-            if (in_array($account->accountType->type, $liabilityTypes, true)) {
-                $role = sprintf('l_%s', $account->accountType->type);
-            } elseif ('' === $role) {
-                if (AccountType::EXPENSE === $account->accountType->type) {
-                    $role = 'expense_account';
-                } elseif (AccountType::REVENUE === $account->accountType->type) {
-                    $role = 'revenue_account';
-                } else {
-                    $role = 'no_account_type';
-                }
-            }
-            $key                         = (string)trans(sprintf('firefly.opt_group_%s', $role));
-            $grouped[$key][$account->id] = $account->name;
-        }
-
-        return $grouped;
-    }
-
     /**
      * Grouped dropdown list of all accounts that are valid as the destination of a withdrawal.
-     *
-     * @param  string  $name
-     * @param  mixed  $value
-     * @param  array|null  $options
-     *
-     * @return string
      */
-    public function activeWithdrawalDestinations(string $name, $value = null, array $options = null): string
+    public function activeWithdrawalDestinations(string $name, mixed $value = null, ?array $options = null): string
     {
-        $types      = [AccountType::MORTGAGE, AccountType::DEBT, AccountType::CREDITCARD, AccountType::LOAN, AccountType::EXPENSE,];
-        $repository = $this->getAccountRepository();
-        $grouped    = $this->getAccountsGrouped($types, $repository);
+        $types                    = [
+            AccountTypeEnum::MORTGAGE->value,
+            AccountTypeEnum::DEBT->value,
+            AccountTypeEnum::CREDITCARD->value,
+            AccountTypeEnum::LOAN->value,
+            AccountTypeEnum::EXPENSE->value,
+        ];
+        $repository               = $this->getAccountRepository();
+        $grouped                  = $this->getAccountsGrouped($types, $repository);
 
         $cash                     = $repository->getCashAccount();
-        $key                      = (string)trans('firefly.cash_account_type');
-        $grouped[$key][$cash->id] = sprintf('(%s)', (string)trans('firefly.cash'));
+        $key                      = (string) trans('firefly.cash_account_type');
+        $grouped[$key][$cash->id] = sprintf('(%s)', (string) trans('firefly.cash'));
 
         return $this->select($name, $grouped, $value, $options);
     }
@@ -118,29 +89,41 @@ class AccountForm
     /**
      * Check list of asset accounts.
      *
-     * @param  string  $name
-     * @param  array|null  $options
-     *
-     * @return string
+     * @throws FireflyException
      */
-    public function assetAccountCheckList(string $name, array $options = null): string
+    public function assetAccountCheckList(string $name, ?array $options = null): string
     {
-        $options  = $options ?? [];
+        $options ??= [];
         $label    = $this->label($name, $options);
         $options  = $this->expandOptionArray($name, $label, $options);
         $classes  = $this->getHolderClasses($name);
         $selected = request()->old($name) ?? [];
 
         // get all asset accounts:
-        $types   = [AccountType::ASSET, AccountType::DEFAULT, AccountType::LOAN, AccountType::MORTGAGE, AccountType::DEBT];
-        $grouped = $this->getAccountsGrouped($types);
+        $types    = [
+            AccountTypeEnum::ASSET->value,
+            AccountTypeEnum::DEFAULT->value,
+            AccountTypeEnum::LOAN->value,
+            AccountTypeEnum::MORTGAGE->value,
+            AccountTypeEnum::DEBT->value,
+        ];
+        $grouped  = $this->getAccountsGrouped($types);
 
         unset($options['class']);
+
         try {
-            $html = view('form.assetAccountCheckList', compact('classes', 'selected', 'name', 'label', 'options', 'grouped'))->render();
+            $html = view('form.assetAccountCheckList', [
+                'classes'  => $classes,
+                'selected' => $selected,
+                'name'     => $name,
+                'label'    => $label,
+                'options'  => $options,
+                'grouped'  => $grouped,
+            ])->render();
         } catch (Throwable $e) {
             Log::debug(sprintf('Could not render assetAccountCheckList(): %s', $e->getMessage()));
-            $html = 'Could not render assetAccountCheckList.';
+            $html = sprintf('Could not render assetAccountCheckList: %s', $e->getMessage());
+
             throw new FireflyException($html, 0, $e);
         }
 
@@ -150,34 +133,82 @@ class AccountForm
     /**
      * Basic list of asset accounts.
      *
-     * @param  string  $name
-     * @param  mixed  $value
-     * @param  array|null  $options
-     *
-     * @return string
+     * @param mixed $value
      */
-    public function assetAccountList(string $name, $value = null, array $options = null): string
+    public function assetAccountList(string $name, $value = null, ?array $options = null): string
     {
-        $types   = [AccountType::ASSET, AccountType::DEFAULT];
+        $types   = [AccountTypeEnum::ASSET->value, AccountTypeEnum::DEFAULT->value];
         $grouped = $this->getAccountsGrouped($types);
 
         return $this->select($name, $grouped, $value, $options);
     }
 
     /**
+     * Basic list of asset accounts.
+     *
+     * @param mixed $value
+     */
+    public function assetLiabilityMultiAccountList(string $name, $value = null, ?array $options = null): string
+    {
+        $types   = [
+            AccountTypeEnum::ASSET->value,
+            AccountTypeEnum::DEFAULT->value,
+            AccountTypeEnum::MORTGAGE->value,
+            AccountTypeEnum::DEBT->value,
+            AccountTypeEnum::LOAN->value,
+        ];
+        $grouped = $this->getAccountsGrouped($types);
+
+        return $this->multiSelect($name, $grouped, $value, $options);
+    }
+
+    /**
      * Same list but all liabilities as well.
      *
-     * @param  string  $name
-     * @param  mixed  $value
-     * @param  array|null  $options
-     *
-     * @return string
+     * @param mixed $value
      */
-    public function longAccountList(string $name, $value = null, array $options = null): string
+    public function longAccountList(string $name, $value = null, ?array $options = null): string
     {
-        $types   = [AccountType::ASSET, AccountType::DEFAULT, AccountType::MORTGAGE, AccountType::DEBT, AccountType::CREDITCARD, AccountType::LOAN,];
+        $types   = [
+            AccountTypeEnum::ASSET->value,
+            AccountTypeEnum::DEFAULT->value,
+            AccountTypeEnum::MORTGAGE->value,
+            AccountTypeEnum::DEBT->value,
+            AccountTypeEnum::LOAN->value,
+        ];
         $grouped = $this->getAccountsGrouped($types);
 
         return $this->select($name, $grouped, $value, $options);
+    }
+
+    private function getAccountsGrouped(array $types, ?AccountRepositoryInterface $repository = null): array
+    {
+        if (!$repository instanceof AccountRepositoryInterface) {
+            $repository = $this->getAccountRepository();
+        }
+        $accountList    = $repository->getActiveAccountsByType($types);
+        $liabilityTypes = [AccountTypeEnum::MORTGAGE->value, AccountTypeEnum::DEBT->value, AccountTypeEnum::CREDITCARD->value, AccountTypeEnum::LOAN->value];
+        $grouped        = [];
+
+        /** @var Account $account */
+        foreach ($accountList as $account) {
+            $role                        = (string) $repository->getMetaValue($account, 'account_role');
+            if (in_array($account->accountType->type, $liabilityTypes, true)) {
+                $role = sprintf('l_%s', $account->accountType->type);
+            }
+            if ('' === $role) {
+                $role = 'no_account_type';
+                if (AccountTypeEnum::EXPENSE->value === $account->accountType->type) {
+                    $role = 'expense_account';
+                }
+                if (AccountTypeEnum::REVENUE->value === $account->accountType->type) {
+                    $role = 'revenue_account';
+                }
+            }
+            $key                         = (string) trans(sprintf('firefly.opt_group_%s', $role));
+            $grouped[$key][$account->id] = $account->name;
+        }
+
+        return $grouped;
     }
 }

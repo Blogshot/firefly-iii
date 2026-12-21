@@ -1,4 +1,5 @@
 <?php
+
 /**
  * GetConfigurationData.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -25,44 +26,34 @@ namespace FireflyIII\Support\Http\Controllers;
 
 use Carbon\Carbon;
 use FireflyIII\Exceptions\FireflyException;
-use Log;
-use Psr\Container\ContainerExceptionInterface;
-use Psr\Container\NotFoundExceptionInterface;
+use FireflyIII\Support\Facades\AppConfiguration;
+use FireflyIII\Support\Facades\Navigation;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait GetConfigurationData
- *
  */
 trait GetConfigurationData
 {
     /**
      * Some common combinations.
-     *
-     * @param  int  $value
-     *
-     * @return string
      */
     protected function errorReporting(int $value): string // get configuration
     {
         $array = [
             -1                                                             => 'ALL errors',
-            E_ALL & ~E_NOTICE & ~E_STRICT & ~E_DEPRECATED                  => 'E_ALL & ~E_NOTICE & ~E_STRICT & ~E_DEPRECATED',
+            E_ALL & ~E_NOTICE & ~E_DEPRECATED                              => 'E_ALL & ~E_NOTICE & ~E_DEPRECATED',
             E_ALL                                                          => 'E_ALL',
-            E_ALL & ~E_DEPRECATED & ~E_STRICT                              => 'E_ALL & ~E_DEPRECATED & ~E_STRICT',
+            E_ALL & ~E_DEPRECATED                                          => 'E_ALL & ~E_DEPRECATED ',
             E_ALL & ~E_NOTICE                                              => 'E_ALL & ~E_NOTICE',
-            E_ALL & ~E_NOTICE & ~E_STRICT                                  => 'E_ALL & ~E_NOTICE & ~E_STRICT',
             E_COMPILE_ERROR | E_RECOVERABLE_ERROR | E_ERROR | E_CORE_ERROR => 'E_COMPILE_ERROR|E_RECOVERABLE_ERROR|E_ERROR|E_CORE_ERROR',
         ];
 
-        return $array[$value] ?? (string)$value;
+        return $array[$value] ?? (string) $value;
     }
 
     /**
      * Get the basic steps from config.
-     *
-     * @param  string  $route
-     *
-     * @return array
      */
     protected function getBasicSteps(string $route): array // get config values
     {
@@ -71,13 +62,13 @@ trait GetConfigurationData
         $steps    = [];
         if (is_array($elements) && count($elements) > 0) {
             foreach ($elements as $key => $options) {
-                $currentStep = $options;
+                $currentStep         = $options;
 
                 // get the text:
-                $currentStep['intro'] = (string)trans('intro.'.$route.'_'.$key);
+                $currentStep['text'] = (string) trans('intro.'.$route.'_'.$key);
 
                 // save in array:
-                $steps[] = $currentStep;
+                $steps[]             = $currentStep;
             }
         }
         Log::debug(sprintf('Total basic steps for %s is %d', $routeKey, count($steps)));
@@ -88,89 +79,101 @@ trait GetConfigurationData
     /**
      * Get config for date range.
      *
-     * @return array
      * @throws FireflyException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
      */
     protected function getDateRangeConfig(): array // get configuration + get preferences.
     {
-        $viewRange = (string)app('preferences')->get('viewRange', '1M')->data;
+        $viewRange      = Navigation::getViewRange(false);
+
+        Log::debug(sprintf('dateRange: the view range is "%s"', $viewRange));
+
         /** @var Carbon $start */
-        $start = session('start');
+        $start          = session('start');
+
         /** @var Carbon $end */
-        $end = session('end');
+        $end            = session('end');
+
         /** @var Carbon $first */
-        $first    = session('first');
-        $title    = sprintf('%s - %s', $start->isoFormat($this->monthAndDayFormat), $end->isoFormat($this->monthAndDayFormat));
-        $isCustom = true === session('is_custom_range', false);
-        $today    = today(config('app.timezone'));
-        $ranges   = [
+        $first          = session('first');
+        $title          = sprintf('%s - %s', $start->isoFormat($this->monthAndDayFormat), $end->isoFormat($this->monthAndDayFormat));
+        $isCustom       = true === session('is_custom_range', false);
+        $today          = today(config('app.timezone'));
+        $ranges         = [
             // first range is the current range:
             $title => [$start, $end],
         ];
+        Log::debug(sprintf('dateRange: the date range in the session is"%s" - "%s"', $start->format('Y-m-d'), $end->format('Y-m-d')));
 
         // when current range is a custom range, add the current period as the next range.
         if ($isCustom) {
-            $index             = app('navigation')->periodShow($start, $viewRange);
-            $customPeriodStart = app('navigation')->startOfPeriod($start, $viewRange);
-            $customPeriodEnd   = app('navigation')->endOfPeriod($customPeriodStart, $viewRange);
+            $index             = Navigation::periodShow($start, $viewRange);
+            $customPeriodStart = Navigation::startOfPeriod($start, $viewRange);
+            $customPeriodEnd   = Navigation::endOfPeriod($customPeriodStart, $viewRange);
             $ranges[$index]    = [$customPeriodStart, $customPeriodEnd];
         }
-        // then add previous range and next range
-        $previousDate   = app('navigation')->subtractPeriod($start, $viewRange);
-        $index          = app('navigation')->periodShow($previousDate, $viewRange);
-        $previousStart  = app('navigation')->startOfPeriod($previousDate, $viewRange);
-        $previousEnd    = app('navigation')->endOfPeriod($previousStart, $viewRange);
-        $ranges[$index] = [$previousStart, $previousEnd];
+        // then add previous range and next range, but skip this for the lastX and YTD stuff.
+        if (!in_array($viewRange, config('firefly.dynamic_date_ranges', []), true)) {
+            $previousDate   = Navigation::subtractPeriod($start, $viewRange);
+            $index          = Navigation::periodShow($previousDate, $viewRange);
+            $previousStart  = Navigation::startOfPeriod($previousDate, $viewRange);
+            $previousEnd    = Navigation::endOfPeriod($previousStart, $viewRange);
+            $ranges[$index] = [$previousStart, $previousEnd];
 
-        $nextDate       = app('navigation')->addPeriod($start, $viewRange, 0);
-        $index          = app('navigation')->periodShow($nextDate, $viewRange);
-        $nextStart      = app('navigation')->startOfPeriod($nextDate, $viewRange);
-        $nextEnd        = app('navigation')->endOfPeriod($nextStart, $viewRange);
-        $ranges[$index] = [$nextStart, $nextEnd];
+            $nextDate       = Navigation::addPeriod($start, $viewRange);
+            $index          = Navigation::periodShow($nextDate, $viewRange);
+            $nextStart      = Navigation::startOfPeriod($nextDate, $viewRange);
+            $nextEnd        = Navigation::endOfPeriod($nextStart, $viewRange);
+            $ranges[$index] = [$nextStart, $nextEnd];
+        }
 
         // today:
         /** @var Carbon $todayStart */
-        $todayStart = app('navigation')->startOfPeriod($today, $viewRange);
+        $todayStart     = Navigation::startOfPeriod($today, $viewRange);
+
         /** @var Carbon $todayEnd */
-        $todayEnd = app('navigation')->endOfPeriod($todayStart, $viewRange);
+        $todayEnd       = Navigation::endOfPeriod($todayStart, $viewRange);
+
         if ($todayStart->ne($start) || $todayEnd->ne($end)) {
-            $ranges[ucfirst((string)trans('firefly.today'))] = [$todayStart, $todayEnd];
+            $ranges[ucfirst((string) trans('firefly.today'))] = [$todayStart, $todayEnd];
         }
 
         // last seven days:
-        $seven          = Carbon::now()->subDays(7);
-        $index          = (string)trans('firefly.last_seven_days');
+        $seven          = today(config('app.timezone'))->subDays(7);
+        $index          = (string) trans('firefly.last_seven_days');
         $ranges[$index] = [$seven, new Carbon()];
 
         // last 30 days:
-        $thirty         = Carbon::now()->subDays(30);
-        $index          = (string)trans('firefly.last_thirty_days');
+        $thirty         = today(config('app.timezone'))->subDays(30);
+        $index          = (string) trans('firefly.last_thirty_days');
         $ranges[$index] = [$thirty, new Carbon()];
 
         // month to date:
-        $monthBegin     = Carbon::now()->startOfMonth();
-        $index          = (string)trans('firefly.month_to_date');
+        $monthBegin     = today(config('app.timezone'))->startOfMonth();
+        $index          = (string) trans('firefly.month_to_date');
         $ranges[$index] = [$monthBegin, new Carbon()];
 
         // year to date:
-        $yearBegin      = Carbon::now()->startOfYear();
-        $index          = (string)trans('firefly.year_to_date');
+        $yearBegin      = today(config('app.timezone'))->startOfYear();
+        $index          = (string) trans('firefly.year_to_date');
         $ranges[$index] = [$yearBegin, new Carbon()];
 
+        // previous year:
+        $yearBegin      = today(config('app.timezone'))->subYear()->startOfYear();
+        $index          = (string) trans('firefly.previous_year', ['year' => $yearBegin->year]);
+        $ranges[$index] = [$yearBegin, $yearBegin->clone()->endOfYear()];
+
         // everything
-        $index          = (string)trans('firefly.everything');
+        $index          = (string) trans('firefly.everything');
         $ranges[$index] = [$first, new Carbon()];
 
         return [
             'title'         => $title,
             'configuration' => [
-                'apply'       => (string)trans('firefly.apply'),
-                'cancel'      => (string)trans('firefly.cancel'),
-                'from'        => (string)trans('firefly.from'),
-                'to'          => (string)trans('firefly.to'),
-                'customRange' => (string)trans('firefly.customRange'),
+                'apply'       => (string) trans('firefly.apply'),
+                'cancel'      => (string) trans('firefly.cancel'),
+                'from'        => (string) trans('firefly.from'),
+                'to'          => (string) trans('firefly.to'),
+                'customRange' => (string) trans('firefly.customRange'),
                 'start'       => $start->format('Y-m-d'),
                 'end'         => $end->format('Y-m-d'),
                 'ranges'      => $ranges,
@@ -180,15 +183,9 @@ trait GetConfigurationData
 
     /**
      * Get specific info for special routes.
-     *
-     * @param  string  $route
-     * @param  string  $specificPage
-     *
-     * @return array
-     *
      */
-    protected function getSpecificSteps(string $route, string $specificPage): array // get config values
-    {
+    protected function getSpecificSteps(string $route, string $specificPage): array
+    { // get config values
         $steps    = [];
         $routeKey = '';
 
@@ -198,13 +195,13 @@ trait GetConfigurationData
             $elements = config(sprintf('intro.%s', $routeKey.'_'.$specificPage));
             if (is_array($elements) && count($elements) > 0) {
                 foreach ($elements as $key => $options) {
-                    $currentStep = $options;
+                    $currentStep         = $options;
 
                     // get the text:
-                    $currentStep['intro'] = (string)trans('intro.'.$route.'_'.$specificPage.'_'.$key);
+                    $currentStep['text'] = (string) trans('intro.'.$route.'_'.$specificPage.'_'.$key);
 
                     // save in array:
-                    $steps[] = $currentStep;
+                    $steps[]             = $currentStep;
                 }
             }
         }
@@ -213,21 +210,18 @@ trait GetConfigurationData
         return $steps;
     }
 
-    /**
-     *
-     */
     protected function verifyRecurringCronJob(): void
     {
-        $config   = app('fireflyconfig')->get('last_rt_job', 0);
-        $lastTime = (int)$config->data;
-        $now      = time();
-        Log::debug(sprintf('verifyRecurringCronJob: last time is %d ("%s"), now is %d', $lastTime, $config->data, $now));
+        $config   = AppConfiguration::get(sprintf('last_rt_job_%d', auth()->user()->id), 0);
+        $lastTime = (int) $config?->data;
+        $now      = Carbon::now()->getTimestamp();
+        Log::debug(sprintf('verifyRecurringCronJob: last time is %d ("%s"), now is %d', $lastTime, $config?->data, $now));
         if (0 === $lastTime) {
             request()->session()->flash('info', trans('firefly.recurring_never_cron'));
 
             return;
         }
-        if ($now - $lastTime > 129600) {
+        if (($now - $lastTime) > 129_600) {
             request()->session()->flash('warning', trans('firefly.recurring_cron_long_ago'));
         }
     }

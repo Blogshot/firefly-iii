@@ -24,12 +24,22 @@ declare(strict_types=1);
 
 namespace FireflyIII\Repositories\ObjectGroup;
 
+use FireflyIII\Enums\UserRoleEnum;
 use FireflyIII\Models\ObjectGroup;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\User;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Collection;
 
 /**
  * Interface ObjectGroupRepositoryInterface
+ *
+ * @method setUserGroup(UserGroup $group)
+ * @method getUserGroup()
+ * @method getUser()
+ * @method checkUserGroupAccess(UserRoleEnum $role)
+ * @method setUser(null|Authenticatable|User $user)
+ * @method setUserGroupById(int $userGroupId)
  */
 interface ObjectGroupRepositoryInterface
 {
@@ -43,61 +53,28 @@ interface ObjectGroupRepositoryInterface
      */
     public function deleteEmpty(): void;
 
-    /**
-     * @param  ObjectGroup  $objectGroup
-     */
     public function destroy(ObjectGroup $objectGroup): void;
 
-    /**
-     * @return Collection
-     */
+    public function find(int $id): ?ObjectGroup;
+
     public function get(): Collection;
 
-    /**
-     * @param  ObjectGroup  $objectGroup
-     *
-     * @return Collection
-     */
     public function getBills(ObjectGroup $objectGroup): Collection;
 
-    /**
-     * @param  ObjectGroup  $objectGroup
-     *
-     * @return Collection
-     */
     public function getPiggyBanks(ObjectGroup $objectGroup): Collection;
+
+    public function groupGet(?string $containsObject = null): Collection;
+
+    public function groupSearch(string $query, int $limit): Collection;
 
     /**
      * Delete all.
      */
     public function resetOrder(): void;
 
-    /**
-     * @param  string  $query
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
     public function search(string $query, int $limit): Collection;
 
-    /**
-     * @param  ObjectGroup  $objectGroup
-     * @param  int  $newOrder
-     *
-     * @return ObjectGroup
-     */
     public function setOrder(ObjectGroup $objectGroup, int $newOrder): ObjectGroup;
 
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void;
-
-    /**
-     * @param  ObjectGroup  $objectGroup
-     * @param  array  $data
-     *
-     * @return ObjectGroup
-     */
     public function update(ObjectGroup $objectGroup, array $data): ObjectGroup;
 }

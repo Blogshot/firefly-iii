@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DeleteController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -26,6 +27,7 @@ namespace FireflyIII\Http\Controllers\Rule;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\Rule;
 use FireflyIII\Repositories\Rule\RuleRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
@@ -33,64 +35,51 @@ use Illuminate\View\View;
 /**
  * Class DeleteController
  */
-class DeleteController extends Controller
+final class DeleteController extends Controller
 {
     /** @var RuleRepositoryInterface Rule repository */
     private $ruleRepos;
 
     /**
      * RuleController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.rules'));
-                app('view')->share('mainTitleIcon', 'fa-random');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.rules'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                $this->ruleRepos = app(RuleRepositoryInterface::class);
+            $this->ruleRepos = app(RuleRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Delete a given rule.
      *
-     * @param  Rule  $rule
-     *
      * @return Factory|View
      */
-    public function delete(Rule $rule)
+    public function delete(Rule $rule): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle = (string)trans('firefly.delete_rule', ['title' => $rule->title]);
+        $subTitle = (string) trans('firefly.delete_rule', ['title' => $rule->title]);
 
-        // put previous url in session
-        $this->rememberPreviousUrl('rules.delete.url');
-
-        return view('rules.rule.delete', compact('rule', 'subTitle'));
+        return view('rules.rule.delete', ['rule' => $rule, 'subTitle' => $subTitle, 'from' => $this->requestFrom]);
     }
 
     /**
      * Actually destroy the given rule.
-     *
-     * @param  Rule  $rule
-     *
-     * @return RedirectResponse
      */
     public function destroy(Rule $rule): RedirectResponse
     {
         $title = $rule->title;
         $this->ruleRepos->destroy($rule);
 
-        session()->flash('success', (string)trans('firefly.deleted_rule', ['title' => $title]));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.deleted_rule', ['title' => $title]));
+        Preferences::mark();
 
-        return redirect($this->getPreviousUrl('rules.delete.url'));
+        return redirect(route('index').$this->postFrom);
     }
 }

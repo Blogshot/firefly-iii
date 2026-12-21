@@ -23,32 +23,34 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Middleware;
 
-use App;
 use Carbon\Carbon;
 use Closure;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\AppConfiguration;
+use FireflyIII\Support\Facades\Navigation;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\Facades\Steam;
 use FireflyIII\Support\Http\Controllers\RequestInformation;
 use Illuminate\Http\Request;
-use Log;
+use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class SessionFilter.
  */
-class Range
+final class Range
 {
     use RequestInformation;
 
     /**
      * Handle an incoming request.
      *
-     * @param  Request  $request
-     * @param  Closure  $next
-     *
      * @return mixed
      */
     public function handle(Request $request, Closure $next)
     {
-        if ($request->user()) {
+        if (null !== $request->user()) {
             // set start, end and finish:
             $this->setRange();
 
@@ -63,30 +65,17 @@ class Range
     }
 
     /**
-     * Set the range for the current view.
+     * Configure the list length.
      */
-    private function setRange(): void
+    private function configureList(): void
     {
-        // ignore preference. set the range to be the current month:
-        if (!app('session')->has('start') && !app('session')->has('end')) {
-            $viewRange = app('preferences')->get('viewRange', '1M')->data;
-            $today     = today(config('app.timezone'));
-            $start     = app('navigation')->updateStartDate($viewRange, $today);
-            $end       = app('navigation')->updateEndDate($viewRange, $start);
+        $pref = Preferences::get('list-length', config('firefly.list_length', 10))->data;
+        app('view')->share('listLength', $pref);
 
-            app('session')->put('start', $start);
-            app('session')->put('end', $end);
-        }
-        if (!app('session')->has('first')) {
-            /** @var JournalRepositoryInterface $repository */
-            $repository = app(JournalRepositoryInterface::class);
-            $journal    = $repository->firstNull();
-            $first      = today(config('app.timezone'))->startOfYear();
-
-            if (null !== $journal) {
-                $first = $journal->date ?? $first;
-            }
-            app('session')->put('first', $first);
+        // share security message:
+        if (AppConfiguration::hasSetting('upgrade_security_message') && AppConfiguration::hasSetting('upgrade_security_level')) {
+            app('view')->share('upgrade_security_message', AppConfiguration::get('upgrade_security_message')->data);
+            app('view')->share('upgrade_security_level', AppConfiguration::get('upgrade_security_level')->data);
         }
     }
 
@@ -96,51 +85,68 @@ class Range
     private function configureView(): void
     {
         // get locale preference:
-        $language = app('steam')->getLanguage();
-        $locale   = app('steam')->getLocale();
+        $language          = Steam::getLanguage();
+        $locale            = Steam::getLocale();
         App::setLocale($language);
         Carbon::setLocale(substr($locale, 0, 2));
 
-        $localeArray = app('steam')->getLocaleArray($locale);
+        $localeArray       = Steam::getLocaleArray($locale);
 
         setlocale(LC_TIME, $localeArray);
-        $moneyResult = setlocale(LC_MONETARY, $localeArray);
+        $moneyResult       = setlocale(LC_MONETARY, $localeArray);
 
-        // send error to view if could not set money format
+        // send error to view, if it could not set money format
         if (false === $moneyResult) {
             Log::error('Could not set locale. The following array doesnt work: ', $localeArray);
             app('view')->share('invalidMonetaryLocale', true);
         }
 
         // save some formats:
-        $monthAndDayFormat = (string)trans('config.month_and_day_js', [], $locale);
-        $dateTimeFormat    = (string)trans('config.date_time_js', [], $locale);
-        $defaultCurrency   = app('amount')->getDefaultCurrency();
+        $monthAndDayFormat = (string) trans('config.month_and_day_js', [], $locale);
+        $dateTimeFormat    = (string) trans('config.date_time_js', [], $locale);
+        $primaryCurrency   = Amount::getPrimaryCurrency();
 
         // also format for moment JS:
-        $madMomentJS = (string)trans('config.month_and_day_moment_js', [], $locale);
+        $madMomentJS       = (string) trans('config.month_and_day_moment_js', [], $locale);
 
         app('view')->share('madMomentJS', $madMomentJS);
         app('view')->share('monthAndDayFormat', $monthAndDayFormat);
         app('view')->share('dateTimeFormat', $dateTimeFormat);
-        app('view')->share('defaultCurrency', $defaultCurrency);
+        app('view')->share('primaryCurrency', $primaryCurrency);
     }
 
     /**
-     * Configure the list length.
+     * Set the range for the current view.
      */
-    private function configureList(): void
+    private function setRange(): void
     {
-        $pref = app('preferences')->get('list-length', config('firefly.list_length', 10))->data;
-        app('view')->share('listLength', $pref);
+        // ignore preference. set the range to be the current month:
+        if (!app('session')->has('start') && !app('session')->has('end')) {
+            Log::debug('setRange: Session has no start or end.');
+            $viewRange = Preferences::get('viewRange', '1M')->data;
+            if (is_array($viewRange)) {
+                $viewRange = '1M';
+            }
 
-        // share security message:
-        if (
-            app('fireflyconfig')->has('upgrade_security_message')
-            && app('fireflyconfig')->has('upgrade_security_level')
-        ) {
-            app('view')->share('upgrade_security_message', app('fireflyconfig')->get('upgrade_security_message')->data);
-            app('view')->share('upgrade_security_level', app('fireflyconfig')->get('upgrade_security_level')->data);
+            $today     = today(config('app.timezone'));
+            $start     = Navigation::updateStartDate((string) $viewRange, $today);
+            $end       = Navigation::updateEndDate((string) $viewRange, $start);
+
+            app('session')->put('start', $start);
+            app('session')->put('end', $end);
+        }
+        if (!app('session')->has('first')) {
+            Log::debug('setRange: Session has no "first".');
+
+            /** @var JournalRepositoryInterface $repository */
+            $repository = app(JournalRepositoryInterface::class);
+            $journal    = $repository->firstNull();
+            $first      = today(config('app.timezone'))->startOfYear();
+
+            if (null !== $journal) {
+                $first = $journal->date ?? $first;
+            }
+            app('session')->put('first', $first);
         }
     }
 }

@@ -27,20 +27,22 @@ use FireflyIII\Models\RuleGroup;
 use FireflyIII\Rules\IsBoolean;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class RuleGroupFormRequest.
  */
-class RuleGroupFormRequest extends FormRequest
+final class RuleGroupFormRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get all data for controller.
-     *
-     * @return array
      */
     public function getRuleGroupData(): array
     {
@@ -49,33 +51,30 @@ class RuleGroupFormRequest extends FormRequest
             $active = $this->boolean('active');
         }
 
-        return [
-            'title'       => $this->convertString('title'),
-            'description' => $this->stringWithNewlines('description'),
-            'active'      => $active,
-        ];
+        return ['title' => $this->convertString('title'), 'description' => $this->stringWithNewlines('description'), 'active' => $active];
     }
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
-        $titleRule = 'required|between:1,100|uniqueObjectForUser:rule_groups,title';
+        $titleRule = 'required|min:1|max:255|uniqueObjectForUser:rule_groups,title';
 
-        /** @var RuleGroup $ruleGroup */
+        /** @var null|RuleGroup $ruleGroup */
         $ruleGroup = $this->route()->parameter('ruleGroup');
 
         if (null !== $ruleGroup) {
-            $titleRule = 'required|between:1,100|uniqueObjectForUser:rule_groups,title,'.$ruleGroup->id;
+            $titleRule = 'required|min:1|max:255|uniqueObjectForUser:rule_groups,title,'.$ruleGroup->id;
         }
 
-        return [
-            'title'       => $titleRule,
-            'description' => 'between:1,5000|nullable',
-            'active'      => [new IsBoolean()],
-        ];
+        return ['title' => $titleRule, 'description' => ['min:1', 'max:32768', 'nullable'], 'active' => [new IsBoolean()]];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

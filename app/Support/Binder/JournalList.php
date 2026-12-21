@@ -23,57 +23,59 @@ declare(strict_types=1);
 
 namespace FireflyIII\Support\Binder;
 
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
-use FireflyIII\Models\TransactionType;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class JournalList.
  */
-class JournalList implements BinderInterface
+final class JournalList implements BinderInterface
 {
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return array
-     *
      * @throws NotFoundHttpException
      */
+    #[Override]
     public static function routeBinder(string $value, Route $route): array
     {
         if (auth()->check()) {
-            $list = self::parseList($value);
+            $list      = self::parseList($value);
 
             // get the journals by using the collector.
             /** @var GroupCollectorInterface $collector */
             $collector = app(GroupCollectorInterface::class);
-            $collector->setTypes([TransactionType::WITHDRAWAL, TransactionType::DEPOSIT, TransactionType::TRANSFER, TransactionType::RECONCILIATION]);
+            $collector->setTypes([
+                TransactionTypeEnum::WITHDRAWAL->value,
+                TransactionTypeEnum::DEPOSIT->value,
+                TransactionTypeEnum::TRANSFER->value,
+                TransactionTypeEnum::RECONCILIATION->value,
+            ]);
             $collector->withCategoryInformation()->withBudgetInformation()->withTagInformation()->withAccountInformation();
             $collector->setJournalIds($list);
-            $result = $collector->getExtractedJournals();
+            $result    = $collector->getExtractedJournals();
             if (0 === count($result)) {
                 throw new NotFoundHttpException();
             }
 
             return $result;
         }
+
         throw new NotFoundHttpException();
     }
 
-    /**
-     * @param  string  $value
-     *
-     * @return array
-     */
-    protected static function parseList(string $value): array
+    private static function parseList(string $value): array
     {
-        $list = array_unique(array_map('\intval', explode(',', $value)));
-        if (0 === count($list)) {
+        if ('' === $value) {
+            Log::warning('Category list count is zero, return 404.');
+
             throw new NotFoundHttpException();
         }
 
-        return $list;
+        $list = array_unique(array_map(\intval(...), explode(',', $value)));
+
+        return array_map(fn (int $n): int => clamp($n, 0, 2_147_483_646), $list);
     }
 }

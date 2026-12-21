@@ -23,52 +23,51 @@ declare(strict_types=1);
 
 namespace FireflyIII\TransactionRules\Actions;
 
-use DB;
-use FireflyIII\Events\TriggeredAuditLog;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupRequestsAuditLogEntry;
 use FireflyIII\Models\RuleAction;
 use FireflyIII\Models\TransactionJournal;
-use Log;
+use FireflyIII\TransactionRules\Traits\RefreshNotesTrait;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class SetDescription.
  */
-class SetDescription implements ActionInterface
+final class SetDescription implements ActionInterface
 {
-    private RuleAction $action;
+    use RefreshNotesTrait;
 
     /**
      * TriggerInterface constructor.
-     *
-     * @param  RuleAction  $action
      */
-    public function __construct(RuleAction $action)
-    {
-        $this->action = $action;
-    }
+    public function __construct(
+        private RuleAction $action,
+    ) {}
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function actOnArray(array $journal): bool
     {
+        $this->refreshNotes($journal);
+
         /** @var TransactionJournal $object */
-        $object = TransactionJournal::where('user_id', $journal['user_id'])->find($journal['transaction_journal_id']);
+        $object = TransactionJournal::query()->where('user_id', $journal['user_id'])->find($journal['transaction_journal_id']);
         $before = $object->description;
+        $after  = $this->action->getValue($journal);
 
-        DB::table('transaction_journals')
-          ->where('id', '=', $journal['transaction_journal_id'])
-          ->update(['description' => $this->action->action_value]);
+        // replace newlines.
+        $after  = trim(str_replace(["\r", "\n", "\t", "\036", "\025"], '', $after));
 
-        Log::debug(
-            sprintf(
-                'RuleAction SetDescription changed the description of journal #%d from "%s" to "%s".',
-                $journal['transaction_journal_id'],
-                $journal['description'],
-                $this->action->action_value
-            )
-        );
+        if ('' === $after) {
+            Log::warning('Action resulted in an empty description, reset to default value.');
+            $after = '(no description)';
+        }
+
+        DB::table('transaction_journals')->where('id', '=', $journal['transaction_journal_id'])->update(['description' => $after]);
+
+        Log::debug(sprintf('RuleAction SetDescription changed the description of journal #%d from "%s" to "%s".', $journal['transaction_journal_id'], $journal['description'], $after));
         $object->refresh();
-        event(new TriggeredAuditLog($this->action->rule, $object, 'update_description', $before, $this->action->action_value));
+        event(new TransactionGroupRequestsAuditLogEntry($this->action->rule, $object, 'update_description', $before, $after));
 
         return true;
     }

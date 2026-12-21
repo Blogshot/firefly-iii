@@ -1,4 +1,5 @@
 <?php
+
 /**
  * EditController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -27,23 +28,26 @@ use FireflyIII\Helpers\Attachments\AttachmentHelperInterface;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\AccountFormRequest;
 use FireflyIII\Models\Account;
+use FireflyIII\Models\Location;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\Facades\Steam;
 use FireflyIII\Support\Http\Controllers\ModelInformation;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 /**
- *
  * Class EditController
  */
-class EditController extends Controller
+final class EditController extends Controller
 {
     use ModelInformation;
 
-    private AttachmentHelperInterface  $attachments;
+    private AttachmentHelperInterface $attachments;
     private AccountRepositoryInterface $repository;
 
     /**
@@ -54,45 +58,41 @@ class EditController extends Controller
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-credit-card');
-                app('view')->share('title', (string)trans('firefly.accounts'));
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-credit-card');
+            app('view')->share('title', (string) trans('firefly.accounts'));
 
-                $this->repository  = app(AccountRepositoryInterface::class);
-                $this->attachments = app(AttachmentHelperInterface::class);
+            $this->repository  = app(AccountRepositoryInterface::class);
+            $this->attachments = app(AttachmentHelperInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
-     * Edit account overview.
+     * Edit account overview. It's complex, but it just has a lot of if/then/else.
      *
-     * @param  Request  $request
-     * @param  Account  $account
-     * @param  AccountRepositoryInterface  $repository
+     * @SuppressWarnings("PHPMD.NPathComplexity")
      *
-     * @return Factory|RedirectResponse|Redirector|View
+     * @return Factory|RedirectResponse|View
      */
-    public function edit(Request $request, Account $account, AccountRepositoryInterface $repository)
+    public function edit(Request $request, Account $account, AccountRepositoryInterface $repository): Factory|\Illuminate\Contracts\View\View|Redirector|RedirectResponse
     {
         if (!$this->isEditableAccount($account)) {
             return $this->redirectAccountToAccount($account);
         }
-
-        $objectType     = config('firefly.shortNamesByFullName')[$account->accountType->type];
-        $subTitle       = (string)trans(sprintf('firefly.edit_%s_account', $objectType), ['name' => $account->name]);
-        $subTitleIcon   = config(sprintf('firefly.subIconsByIdentifier.%s', $objectType));
-        $roles          = $this->getRoles();
-        $liabilityTypes = $this->getLiabilityTypes();
-        $location       = $repository->getLocation($account);
-        $latitude       = $location ? $location->latitude : config('firefly.default_location.latitude');
-        $longitude      = $location ? $location->longitude : config('firefly.default_location.longitude');
-        $zoomLevel      = $location ? $location->zoom_level : config('firefly.default_location.zoom_level');
-        $hasLocation    = null !== $location;
-        $locations      = [
+        $objectType           = config('firefly.shortNamesByFullName')[$account->accountType->type];
+        $subTitle             = (string) trans(sprintf('firefly.edit_%s_account', $objectType), ['name' => $account->name]);
+        $subTitleIcon         = config(sprintf('firefly.subIconsByIdentifier.%s', $objectType));
+        $roles                = $this->getRoles();
+        $liabilityTypes       = $this->getLiabilityTypes();
+        $location             = $repository->getLocation($account);
+        $latitude             = $location instanceof Location ? $location->latitude : config('firefly.default_location.latitude');
+        $longitude            = $location instanceof Location ? $location->longitude : config('firefly.default_location.longitude');
+        $zoomLevel            = $location instanceof Location ? $location->zoom_level : config('firefly.default_location.zoom_level');
+        $canEditCurrency      = 0 === $account->piggyBanks()->count();
+        $hasLocation          = $location instanceof Location;
+        $locations            = [
             'location' => [
                 'latitude'     => old('location_latitude') ?? $latitude,
                 'longitude'    => old('location_longitude') ?? $longitude,
@@ -101,55 +101,54 @@ class EditController extends Controller
             ],
         ];
 
-        $liabilityDirections = [
-            'debit'  => trans('firefly.liability_direction_debit'),
-            'credit' => trans('firefly.liability_direction_credit'),
-        ];
+        $liabilityDirections  = ['debit' => trans('firefly.liability_direction_debit'), 'credit' => trans('firefly.liability_direction_credit')];
 
         // interest calculation periods:
-        $interestPeriods = [
-            'daily'   => (string)trans('firefly.interest_calc_daily'),
-            'monthly' => (string)trans('firefly.interest_calc_monthly'),
-            'yearly'  => (string)trans('firefly.interest_calc_yearly'),
-        ];
-
-        // put previous url in session if not redirect from store (not "return_to_edit").
-        if (true !== session('accounts.edit.fromUpdate')) {
-            $this->rememberPreviousUrl('accounts.edit.url');
+        $interestPeriods      = [];
+        foreach (config('firefly.interest_periods') as $period) {
+            $interestPeriods[$period] = trans(sprintf('firefly.interest_calc_%s', $period));
         }
-        $request->session()->forget('accounts.edit.fromUpdate');
 
-        $openingBalanceAmount = (string)$repository->getOpeningBalanceAmount($account);
+        $openingBalanceAmount = (string) $repository->getOpeningBalanceAmount($account, false);
         if ('0' === $openingBalanceAmount) {
             $openingBalanceAmount = '';
         }
-        $openingBalanceDate = $repository->getOpeningBalanceDate($account);
-        $currency           = $this->repository->getAccountCurrency($account) ?? app('amount')->getDefaultCurrency();
+        $openingBalanceDate   = $repository->getOpeningBalanceDate($account);
+        $currency             = $this->repository->getAccountCurrency($account) ?? $this->primaryCurrency;
 
         // include this account in net-worth charts?
-        $includeNetWorth = $repository->getMetaValue($account, 'include_net_worth');
-        $includeNetWorth = null === $includeNetWorth ? true : '1' === $includeNetWorth;
+        $includeNetWorth      = $repository->getMetaValue($account, 'include_net_worth');
+        $includeNetWorth      = null === $includeNetWorth ? true : '1' === $includeNetWorth;
+
+        // issue #8321
+        $showNetWorth         = true;
+        if ('liabilities' !== $objectType && 'asset' !== $objectType) {
+            $showNetWorth = false;
+        }
 
         // code to handle active-checkboxes
-        $hasOldInput    = null !== $request->old('_token');
-        $virtualBalance = null === $account->virtual_balance ? '0' : $account->virtual_balance;
-        $preFilled      = [
+        $hasOldInput          = null !== $request->old('_token');
+        $virtualBalance       = $account->virtual_balance ?? '0';
+        $paymentDate          = $repository->getMetaValue($account, 'cc_monthly_payment_date');
+        $preFilled            = [
             'account_number'          => $repository->getMetaValue($account, 'account_number'),
             'account_role'            => $repository->getMetaValue($account, 'account_role'),
             'cc_type'                 => $repository->getMetaValue($account, 'cc_type'),
-            'cc_monthly_payment_date' => $repository->getMetaValue($account, 'cc_monthly_payment_date'),
+            'is_payment_processor'    => 1 === (int) $repository->getMetaValue($account, 'is_payment_processor'),
+            'cc_monthly_payment_date' => null === $paymentDate ? null : substr($paymentDate, 0, 10),
             'BIC'                     => $repository->getMetaValue($account, 'BIC'),
-            'opening_balance_date'    => $openingBalanceDate,
+            'opening_balance_date'    => substr((string) $openingBalanceDate, 0, 10),
             'liability_type_id'       => $account->account_type_id,
-            'opening_balance'         => app('steam')->bcround($openingBalanceAmount, $currency->decimal_places),
+            'opening_balance'         => Steam::bcround($openingBalanceAmount, $currency->decimal_places),
             'liability_direction'     => $this->repository->getMetaValue($account, 'liability_direction'),
-            'virtual_balance'         => app('steam')->bcround($virtualBalance, $currency->decimal_places),
+            'virtual_balance'         => Steam::bcround($virtualBalance, $currency->decimal_places),
             'currency_id'             => $currency->id,
-            'include_net_worth'       => $includeNetWorth,
+            'include_net_worth'       => $hasOldInput ? (bool) $request->old('include_net_worth') : $includeNetWorth,
             'interest'                => $repository->getMetaValue($account, 'interest'),
             'interest_period'         => $repository->getMetaValue($account, 'interest_period'),
             'notes'                   => $this->repository->getNoteText($account),
-            'active'                  => $hasOldInput ? (bool)$request->old('active') : $account->active,
+            'active'                  => $hasOldInput ? (bool) $request->old('active') : $account->active,
+            'object_group'            => null !== $account->objectGroups->first() ? $account->objectGroups->first()->title : '',
         ];
         if ('' === $openingBalanceAmount) {
             $preFilled['opening_balance'] = '';
@@ -157,31 +156,28 @@ class EditController extends Controller
 
         $request->session()->flash('preFilled', $preFilled);
 
-        return view(
-            'accounts.edit',
-            compact(
-                'account',
-                'currency',
-                'subTitle',
-                'subTitleIcon',
-                'locations',
-                'liabilityDirections',
-                'objectType',
-                'roles',
-                'preFilled',
-                'liabilityTypes',
-                'interestPeriods'
-            )
-        );
+        return view('accounts.edit', [
+            'from'                => $this->requestFrom,
+            'account'             => $account,
+            'currency'            => $currency,
+            'canEditCurrency'     => $canEditCurrency,
+            'showNetWorth'        => $showNetWorth,
+            'subTitle'            => $subTitle,
+            'subTitleIcon'        => $subTitleIcon,
+            'locations'           => $locations,
+            'liabilityDirections' => $liabilityDirections,
+            'objectType'          => $objectType,
+            'roles'               => $roles,
+            'preFilled'           => $preFilled,
+            'liabilityTypes'      => $liabilityTypes,
+            'interestPeriods'     => $interestPeriods,
+        ]);
     }
 
     /**
      * Update the account.
      *
-     * @param  AccountFormRequest  $request
-     * @param  Account  $account
-     *
-     * @return $this|RedirectResponse|Redirector
+     * @return RedirectResponse
      */
     public function update(AccountFormRequest $request, Account $account)
     {
@@ -189,35 +185,31 @@ class EditController extends Controller
             return $this->redirectAccountToAccount($account);
         }
 
-        $data = $request->getAccountData();
+        $data  = $request->getAccountData();
         $this->repository->update($account, $data);
-
-        $request->session()->flash('success', (string)trans('firefly.updated_account', ['name' => $account->name]));
+        Log::channel('audit')->info(sprintf('Updated account #%d.', $account->id), $data);
+        $request->session()->flash('success', (string) trans('firefly.updated_account', ['name' => $account->name]));
 
         // store new attachment(s):
-
+        /** @var null|array $files */
         $files = $request->hasFile('attachments') ? $request->file('attachments') : null;
         if (null !== $files && !auth()->user()->hasRole('demo')) {
             $this->attachments->saveAttachmentsForModel($account, $files);
         }
         if (null !== $files && auth()->user()->hasRole('demo')) {
-            session()->flash('info', (string)trans('firefly.no_att_demo_user'));
+            Log::channel('audit')->warning(sprintf('The demo user is trying to upload attachments in %s.', __METHOD__));
+            session()->flash('info', (string) trans('firefly.no_att_demo_user'));
         }
 
         if (count($this->attachments->getMessages()->get('attachments')) > 0) {
             $request->session()->flash('info', $this->attachments->getMessages()->get('attachments'));
         }
+        Preferences::mark();
 
-        // redirect
-        $redirect = redirect($this->getPreviousUrl('accounts.edit.url'));
-        if (1 === (int)$request->get('return_to_edit')) {
-            // set value so edit routine will not overwrite URL:
-            $request->session()->put('accounts.edit.fromUpdate', true);
-
-            $redirect = redirect(route('accounts.edit', [$account->id]))->withInput(['return_to_edit' => 1]);
+        if (1 === (int) $request->input('return_to_edit')) {
+            return redirect(route('accounts.edit', [$account->id]))->withInput(['return_to_edit' => 1]);
         }
-        app('preferences')->mark();
 
-        return $redirect;
+        return redirect(route('index').$this->postFrom);
     }
 }

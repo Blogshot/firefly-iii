@@ -23,81 +23,66 @@ declare(strict_types=1);
 
 namespace FireflyIII\TransactionRules\Actions;
 
-use DB;
-use FireflyIII\Events\TriggeredAuditLog;
+use FireflyIII\Enums\TransactionTypeEnum;
+use FireflyIII\Events\Model\Rule\RuleActionFailedOnArray;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupRequestsAuditLogEntry;
 use FireflyIII\Models\RuleAction;
 use FireflyIII\Models\TransactionJournal;
-use FireflyIII\Models\TransactionType;
 use FireflyIII\Repositories\Bill\BillRepositoryInterface;
 use FireflyIII\User;
-use Log;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class LinkToBill.
  */
-class LinkToBill implements ActionInterface
+final class LinkToBill implements ActionInterface
 {
-    private RuleAction $action;
-
     /**
      * TriggerInterface constructor.
-     *
-     * @codeCoverageIgnore
-     *
-     * @param  RuleAction  $action
      */
-    public function __construct(RuleAction $action)
-    {
-        $this->action = $action;
-    }
+    public function __construct(
+        private readonly RuleAction $action,
+    ) {}
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function actOnArray(array $journal): bool
     {
-        $user = User::find($journal['user_id']);
+        /** @var User $user */
+        $user       = User::find($journal['user_id']);
+
         /** @var BillRepositoryInterface $repository */
         $repository = app(BillRepositoryInterface::class);
         $repository->setUser($user);
-        $billName = (string)$this->action->action_value;
-        $bill     = $repository->findByName($billName);
+        $billName   = $this->action->getValue($journal);
+        $bill       = $repository->findByName($billName);
 
-        if (null !== $bill && $journal['transaction_type_type'] === TransactionType::WITHDRAWAL) {
-            $count = DB::table('transaction_journals')->where('id', '=', $journal['transaction_journal_id'])
-                       ->where('bill_id', $bill->id)->count();
+        /** @var TransactionJournal $object */
+        $object     = TransactionJournal::query()->with('transactionType')->find($journal['transaction_journal_id']);
+        $type       = $object->transactionType->type;
+
+        if (null !== $bill && TransactionTypeEnum::WITHDRAWAL->value === $type) {
+            $count  = DB::table('transaction_journals')->where('id', '=', $journal['transaction_journal_id'])->where('bill_id', $bill->id)->count();
             if (0 !== $count) {
-                Log::error(
-                    sprintf(
-                        'RuleAction LinkToBill could not set the bill of journal #%d to bill "%s": already set.',
-                        $journal['transaction_journal_id'],
-                        $billName
-                    )
-                );
+                Log::error(sprintf('RuleAction LinkToBill could not set the bill of journal #%d to bill "%s": already set.', $journal['transaction_journal_id'], $billName));
+                // event(new RuleActionFailedOnArray($this->action, $journal, trans('rules.already_linked_to_subscription', ['name' => $billName])));
+
                 return false;
             }
 
+            DB::table('transaction_journals')->where('id', '=', $journal['transaction_journal_id'])->update(['bill_id' => $bill->id]);
+            Log::debug(sprintf('RuleAction LinkToBill set the bill of journal #%d to bill #%d ("%s").', $journal['transaction_journal_id'], $bill->id, $bill->name));
 
-            DB::table('transaction_journals')
-              ->where('id', '=', $journal['transaction_journal_id'])
-              ->update(['bill_id' => $bill->id]);
-            Log::debug(
-                sprintf('RuleAction LinkToBill set the bill of journal #%d to bill #%d ("%s").', $journal['transaction_journal_id'], $bill->id, $bill->name)
-            );
-
-            $object = TransactionJournal::where('user_id', $journal['user_id'])->find($journal['transaction_journal_id']);
-            event(new TriggeredAuditLog($this->action->rule, $object, 'set_bill', null, $bill->name));
+            /** @var TransactionJournal $object */
+            $object = TransactionJournal::query()->where('user_id', $journal['user_id'])->find($journal['transaction_journal_id']);
+            event(new TransactionGroupRequestsAuditLogEntry($this->action->rule, $object, 'set_bill', null, $bill->name));
 
             return true;
         }
 
-        Log::error(
-            sprintf(
-                'RuleAction LinkToBill could not set the bill of journal #%d to bill "%s": no such bill found or not a withdrawal.',
-                $journal['transaction_journal_id'],
-                $billName
-            )
-        );
+        Log::error(sprintf('RuleAction LinkToBill could not set the bill of journal #%d to bill "%s": no such bill found or not a withdrawal.', $journal['transaction_journal_id'], $billName));
+        event(new RuleActionFailedOnArray($this->action, $journal, trans('rules.cannot_find_subscription', ['name' => $billName])));
 
         return false;
     }

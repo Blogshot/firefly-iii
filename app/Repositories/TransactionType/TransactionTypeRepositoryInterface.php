@@ -1,4 +1,5 @@
 <?php
+
 /**
  * TransactionTypeRepositoryInterface.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,34 +24,28 @@ declare(strict_types=1);
 
 namespace FireflyIII\Repositories\TransactionType;
 
+use FireflyIII\Enums\UserRoleEnum;
 use FireflyIII\Models\TransactionType;
+use FireflyIII\Models\UserGroup;
+use FireflyIII\User;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Collection;
 
 /**
  * Interface TransactionTypeRepositoryInterface
+ *
+ * @method setUserGroup(UserGroup $group)
+ * @method getUserGroup()
+ * @method getUser()
+ * @method checkUserGroupAccess(UserRoleEnum $role)
+ * @method setUser(null|Authenticatable|User $user)
+ * @method setUserGroupById(int $userGroupId)
  */
 interface TransactionTypeRepositoryInterface
 {
-    /**
-     * @param  string  $type
-     *
-     * @return TransactionType|null
-     */
     public function findByType(string $type): ?TransactionType;
 
-    /**
-     * @param  TransactionType|null  $type
-     * @param  string|null  $typeString
-     *
-     * @return TransactionType
-     */
     public function findTransactionType(?TransactionType $type, ?string $typeString): TransactionType;
 
-    /**
-     * @param  string  $query
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
     public function searchTypes(string $query, int $limit): Collection;
 }

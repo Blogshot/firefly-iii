@@ -23,108 +23,119 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Handlers\Observer\DeletedTransactionGroupObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
-use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\TransactionGroup
+ * @property User                           $user
+ * @property UserGroup                      $userGroup
+ * @property Collection<TransactionJournal> $transactionJournals
+ * @property int                            $id
+ * @property null|Carbon                    $created_at
+ * @property null|Carbon                    $updated_at
+ * @property null|Carbon                    $deleted_at
+ * @property int                            $user_id
+ * @property int                            $user_group_id
+ * @property null|string                    $title
+ * @property null|int                       $transaction_journals_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $user_id
- * @property string|null $title
- * @property-read Collection|TransactionJournal[] $transactionJournals
- * @property-read int|null $transaction_journals_count
- * @property-read User $user
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup newQuery()
- * @method static Builder|TransactionGroup onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup query()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup whereTitle($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup whereUserId($value)
- * @method static Builder|TransactionGroup withTrashed()
- * @method static Builder|TransactionGroup withoutTrashed()
- * @mixin Eloquent
- * @property int|null $user_group_id
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionGroup whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup whereTitle($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionGroup withoutTrashed()
  */
-class TransactionGroup extends Model
+#[ObservedBy([DeletedTransactionGroupObserver::class])]
+final class TransactionGroup extends Model
 {
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'id'         => 'integer',
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-            'title'      => 'string',
-            'date'       => 'datetime',
-        ];
-
-    /** @var array Fields that can be filled */
-    protected $fillable = ['user_id', 'title'];
+    #[Override]
+    protected $fillable = ['user_id', 'user_group_id', 'title'];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return TransactionGroup
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): TransactionGroup
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
+        Log::debug(sprintf('Now in %s("%s")', __METHOD__, $value));
         if (auth()->check()) {
-            $groupId = (int)$value;
+            $groupId = clamp((int) $value, 0, 2_147_483_646);
+
             /** @var User $user */
-            $user = auth()->user();
-            /** @var TransactionGroup $group */
-            $group = $user->transactionGroups()
-                          ->with(['transactionJournals', 'transactionJournals.transactions'])
-                          ->where('transaction_groups.id', $groupId)->first(['transaction_groups.*']);
+            $user    = auth()->user();
+            Log::debug(sprintf('User authenticated as %s', $user->email));
+
+            /** @var null|TransactionGroup $group */
+            $group   = $user->transactionGroups()->with(['transactionJournals', 'transactionJournals.transactions'])->where('transaction_groups.id', $groupId)->first(['transaction_groups.*']);
             if (null !== $group) {
+                Log::debug(sprintf('Found group #%d.', $group->id));
+
                 return $group;
             }
-        }
 
-        throw new NotFoundHttpException();
+            throw new NotFoundHttpException();
+        }
+        Log::debug('Found no group.');
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
+    public function transactionJournals(): HasMany
+    {
+        return $this->hasMany(TransactionJournal::class);
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return HasMany
-     */
-    public function transactionJournals(): HasMany
+    public function userGroup(): BelongsTo
     {
-        return $this->hasMany(TransactionJournal::class);
+        return $this->belongsTo(UserGroup::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
+            'id'            => 'integer',
+            'created_at'    => 'datetime',
+            'updated_at'    => 'datetime',
+            'deleted_at'    => 'datetime',
+            'title'         => 'string',
+            'date'          => 'datetime',
+            'user_id'       => 'integer',
+            'user_group_id' => 'integer',
+        ];
     }
 }

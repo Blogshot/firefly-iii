@@ -1,4 +1,5 @@
 <?php
+
 /**
  * TransactionLinkTransformer.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -27,47 +28,34 @@ use FireflyIII\Models\TransactionJournalLink;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
 
 /**
- *
  * Class TransactionLinkTransformer
  */
-class TransactionLinkTransformer extends AbstractTransformer
+final class TransactionLinkTransformer extends AbstractTransformer
 {
     /** @var JournalRepositoryInterface */
     private $repository;
 
     /**
      * Constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         $this->repository = app(JournalRepositoryInterface::class);
     }
 
-    /**
-     * @param  TransactionJournalLink  $link
-     *
-     * @return array
-     */
     public function transform(TransactionJournalLink $link): array
     {
         $notes = $this->repository->getLinkNoteText($link);
 
         return [
-            'id'           => (string)$link->id,
+            'id'           => (string) $link->id,
             'created_at'   => $link->created_at->toAtomString(),
             'updated_at'   => $link->updated_at->toAtomString(),
-            'inward_id'    => (string)$link->source_id,
-            'outward_id'   => (string)$link->destination_id,
-            'link_type_id' => (string)$link->link_type_id,
+            'inward_id'    => (string) $link->source_id,
+            'outward_id'   => (string) $link->destination_id,
+            'link_type_id' => (string) $link->link_type_id,
             'notes'        => '' === $notes ? null : $notes,
-            'links'        => [
-                [
-                    'rel' => 'self',
-                    'uri' => '/transaction_links/'.$link->id,
-                ],
-            ],
+            'links'        => [['rel' => 'self', 'uri' => '/transaction_links/'.$link->id]],
         ];
     }
 }

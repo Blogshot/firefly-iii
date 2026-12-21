@@ -1,4 +1,5 @@
 <?php
+
 /**
  * LinkTypeTransformer.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -26,34 +27,24 @@ namespace FireflyIII\Transformers;
 use FireflyIII\Models\LinkType;
 
 /**
- *
  * Class LinkTypeTransformer
  */
-class LinkTypeTransformer extends AbstractTransformer
+final class LinkTypeTransformer extends AbstractTransformer
 {
     /**
      * Transform the currency.
-     *
-     * @param  LinkType  $linkType
-     *
-     * @return array
      */
     public function transform(LinkType $linkType): array
     {
         return [
-            'id'         => (int)$linkType->id,
+            'id'         => $linkType->id,
             'created_at' => $linkType->created_at->toAtomString(),
             'updated_at' => $linkType->updated_at->toAtomString(),
             'name'       => $linkType->name,
             'inward'     => $linkType->inward,
             'outward'    => $linkType->outward,
             'editable'   => $linkType->editable,
-            'links'      => [
-                [
-                    'rel' => 'self',
-                    'uri' => '/link_types/'.$linkType->id,
-                ],
-            ],
+            'links'      => [['rel' => 'self', 'uri' => '/link_types/'.$linkType->id]],
         ];
     }
 }

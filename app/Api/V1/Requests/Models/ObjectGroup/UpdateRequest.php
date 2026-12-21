@@ -31,40 +31,29 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * Class UpdateRequest
- *
- * @codeCoverageIgnore
  */
-class UpdateRequest extends FormRequest
+final class UpdateRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
 
-    /**
-     * @return array
-     */
+    protected array $acceptedRoles = [];
+
     public function getUpdateData(): array
     {
-        $fields = [
-            'title' => ['title', 'convertString'],
-            'order' => ['order', 'convertInteger'],
-        ];
+        $fields = ['title' => ['title', 'convertString'], 'order' => ['order', 'convertInteger']];
 
         return $this->getAllData($fields);
     }
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
         /** @var ObjectGroup $objectGroup */
         $objectGroup = $this->route()->parameter('objectGroup');
 
-        return [
-            'title' => sprintf('min:1|uniqueObjectGroup:%d', $objectGroup->id),
-            'order' => 'numeric',
-        ];
+        return ['title' => sprintf('max:1024|min:1|uniqueObjectGroup:%d', $objectGroup->id), 'order' => ['numeric', 'nullable', 'min:0', 'max:16777216']];
     }
 }

@@ -23,6 +23,7 @@
  */
 $(function () {
     "use strict";
+    console.log('Here we are, loaded /budgets.');
     /*
      On start, fill the "spent"-bar using the content from the page.
      */
@@ -35,6 +36,8 @@ $(function () {
 
     $('.budget_amount').on('change', updateBudgetedAmount);
     $('.create_bl').on('click', createBudgetLimit);
+    $('.edit_bl').on('click', editBudgetLimit);
+    $('.show_bl').on('click', showBudgetLimit);
     $('.delete_bl').on('click', deleteBudgetLimit);
 
 
@@ -94,12 +97,11 @@ function updateBudgetedAmount(e) {
             start: periodStart,
             end: periodEnd
         }).done(function (data) {
-
             input.prop('disabled', false);
             input.data('limit', data.id);
             // update amount left.
             $('.left_span[data-limit="0"][data-id="' + budgetId + '"]').html(data.left_formatted);
-            if (data.left_per_day > 0) {
+            if (data.left_per_day > 0 && !data.in_past) {
                 $('.left_span[data-limit="0"][data-id="' + budgetId + '"]').html(data.left_formatted + '(' + data.left_per_day_formatted + ')');
             }
             // update budgeted amount
@@ -116,7 +118,7 @@ function updateBudgetedAmount(e) {
             input.prop('disabled', false);
             input.data('limit', data.id);
             $('.left_span[data-limit="' + budgetLimitId + '"]').html(data.left_formatted);
-            if (data.left_per_day > 0) {
+            if (data.left_per_day > 0 && !data.in_past) {
                 $('.left_span[data-limit="' + budgetLimitId + '"]').html(data.left_formatted + '(' + data.left_per_day_formatted + ')');
             }
             updateTotalBudgetedAmount(data.transaction_currency_id);
@@ -217,6 +219,24 @@ function createBudgetLimit(e) {
     return false;
 }
 
+function editBudgetLimit(e) {
+    var button = $(e.currentTarget);
+    var budgetLimitId = button.data('id');
+    $('#defaultModal').empty().load(editBudgetLimitUrl.replace('REPLACEME', budgetLimitId.toString()), function () {
+        $('#defaultModal').modal('show');
+    });
+    return false;
+}
+
+function showBudgetLimit(e) {
+    var button = $(e.currentTarget);
+    var budgetLimitId = button.data('id');
+    $('#defaultModal').empty().load(showBudgetLimitUrl.replace('REPLACEME', budgetLimitId.toString()), function () {
+        $('#defaultModal').modal('show');
+    });
+    return false;
+}
+
 function deleteBudgetLimit(e) {
     e.preventDefault();
     var button = $(e.currentTarget);
@@ -224,7 +244,6 @@ function deleteBudgetLimit(e) {
     var url = deleteBudgetLimitUrl.replace('REPLACEME', budgetLimitId.toString());
     $.post(url, {_token: token}).then(function () {
         $('.bl_entry[data-budget-limit-id="' + budgetLimitId + '"]').remove();
-
     });
     return false;
 }
@@ -273,16 +292,18 @@ function drawBudgetedBars() {
         var budgetedTooMuch = budgeted > available;
         var pct;
         if (budgetedTooMuch) {
+            console.log('Budgeted too much');
             // budgeted too much.
             pct = (available / budgeted) * 100;
-            bar.find('.progress-bar-danger').css('width', pct + '%');
-            bar.find('.progress-bar-warning').css('width', (100 - pct) + '%');
-            bar.find('.progress-bar-info').css('width', 0);
+            bar.find('.progress-red').css('width', pct + '%');
+            bar.find('.progress-orange').css('width', (100 - pct) + '%');
+            bar.find('.progress-blue').css('width', 0);
         } else {
+            console.log('Budgeted not too much');
             pct = (budgeted / available) * 100;
-            bar.find('.progress-bar-danger').css('width', 0);
-            bar.find('.progress-bar-warning').css('width', 0);
-            bar.find('.progress-bar-info').css('width', pct + '%');
+            bar.find('.progress-red').css('width', 0);
+            bar.find('.progress-orange').css('width', 0);
+            bar.find('.progress-blue').css('width', pct + '%');
         }
         //$('#budgetedAmount').html(currencySymbol + ' ' + budgeted.toFixed(2));
     });
@@ -300,12 +321,12 @@ function drawSpentBars() {
         if (overspent) {
             // draw overspent bar
             pct = (budgeted / spent) * 100;
-            bar.find('.progress-bar-warning').css('width', pct + '%');
-            bar.find('.progress-bar-danger').css('width', (100 - pct) + '%');
+            bar.find('.progress-orange').css('width', pct + '%');
+            bar.find('.progress-red').css('width', (100 - pct) + '%');
         } else {
             // draw normal bar:
             pct = (spent / budgeted) * 100;
-            bar.find('.progress-bar-info').css('width', pct + '%');
+            bar.find('.progress-blue').css('width', pct + '%');
         }
     });
 }

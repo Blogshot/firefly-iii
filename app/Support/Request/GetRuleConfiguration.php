@@ -1,4 +1,5 @@
 <?php
+
 /*
  * GetRuleConfiguration.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -28,17 +29,11 @@ namespace FireflyIII\Support\Request;
  */
 trait GetRuleConfiguration
 {
-    /**
-     * @return array
-     */
     protected function getTriggers(): array
     {
         return array_keys(config('search.operators'));
     }
 
-    /**
-     * @return array
-     */
     protected function getTriggersWithContext(): array
     {
         $list   = config('search.operators');

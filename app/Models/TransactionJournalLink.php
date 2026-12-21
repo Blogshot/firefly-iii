@@ -23,105 +23,100 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
-use Illuminate\Database\Eloquent\Builder;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\TransactionJournalLink
+ * @property int                     $id
+ * @property null|Carbon             $created_at
+ * @property null|Carbon             $updated_at
+ * @property int                     $link_type_id
+ * @property int                     $source_id
+ * @property int                     $destination_id
+ * @property null|string             $comment
+ * @property null|TransactionJournal $destination
+ * @property null|LinkType           $linkType
+ * @property Collection<int, Note>   $notes
+ * @property null|int                $notes_count
+ * @property null|TransactionJournal $source
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property int $link_type_id
- * @property int $source_id
- * @property int $destination_id
- * @property string|null $comment
- * @property-read TransactionJournal $destination
- * @property-read LinkType $linkType
- * @property-read Collection|Note[] $notes
- * @property-read int|null $notes_count
- * @property-read TransactionJournal $source
- * @property-read string $inward
- * @property-read string $outward
- * @method static Builder|TransactionJournalLink newModelQuery()
- * @method static Builder|TransactionJournalLink newQuery()
- * @method static Builder|TransactionJournalLink query()
- * @method static Builder|TransactionJournalLink whereComment($value)
- * @method static Builder|TransactionJournalLink whereCreatedAt($value)
- * @method static Builder|TransactionJournalLink whereDestinationId($value)
- * @method static Builder|TransactionJournalLink whereId($value)
- * @method static Builder|TransactionJournalLink whereLinkTypeId($value)
- * @method static Builder|TransactionJournalLink whereSourceId($value)
- * @method static Builder|TransactionJournalLink whereUpdatedAt($value)
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink whereComment($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink whereDestinationId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink whereLinkTypeId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink whereSourceId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalLink whereUpdatedAt($value)
  */
-class TransactionJournalLink extends Model
+final class TransactionJournalLink extends Model
 {
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-        ];
-    /** @var string The table to store the data in */
+    use ReturnsIntegerIdTrait;
+
+    #[Override]
     protected $table = 'journal_links';
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return TransactionJournalLink
-     *
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): TransactionJournalLink
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
+
         if (auth()->check()) {
-            $linkId = (int)$value;
+            $linkId = clamp((int) $value, 0, 2_147_483_646);
             $link   = self::where('journal_links.id', $linkId)
-                          ->leftJoin('transaction_journals as t_a', 't_a.id', '=', 'source_id')
-                          ->leftJoin('transaction_journals as t_b', 't_b.id', '=', 'destination_id')
-                          ->where('t_a.user_id', auth()->user()->id)
-                          ->where('t_b.user_id', auth()->user()->id)
-                          ->first(['journal_links.*']);
+                ->leftJoin('transaction_journals as t_a', 't_a.id', '=', 'source_id')
+                ->leftJoin('transaction_journals as t_b', 't_b.id', '=', 'destination_id')
+                ->where('t_a.user_id', auth()->user()->id)
+                ->where('t_b.user_id', auth()->user()->id)
+                ->first(['journal_links.*'])
+            ;
             if (null !== $link) {
                 return $link;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function destination(): BelongsTo
     {
         return $this->belongsTo(TransactionJournal::class, 'destination_id');
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
+    public function destinationId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     public function linkType(): BelongsTo
     {
         return $this->belongsTo(LinkType::class);
     }
 
+    public function linkTypeId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     /**
-     * @codeCoverageIgnore
      * Get all of the notes.
      */
     public function notes(): MorphMany
@@ -129,12 +124,19 @@ class TransactionJournalLink extends Model
         return $this->morphMany(Note::class, 'noteable');
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function source(): BelongsTo
     {
         return $this->belongsTo(TransactionJournal::class, 'source_id');
+    }
+
+    public function sourceId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime'];
     }
 }

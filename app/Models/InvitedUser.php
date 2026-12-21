@@ -24,53 +24,82 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use Carbon\Carbon;
+use FireflyIII\Casts\SeparateTimezoneCaster;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Carbon\Carbon;
+use Override;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * Class InvitedUser
+ * @property Carbon                          $expires
+ * @property int                             $id
+ * @property null|\Illuminate\Support\Carbon $created_at
+ * @property null|\Illuminate\Support\Carbon $updated_at
+ * @property int                             $user_id
+ * @property string                          $email
+ * @property string                          $invite_code
+ * @property null|string                     $expires_tz
+ * @property bool                            $redeemed
+ * @property User                            $user
+ * @property int                             $user_group_id
  *
- * @property-read User $user
- * @method static Builder|InvitedUser newModelQuery()
- * @method static Builder|InvitedUser newQuery()
- * @method static Builder|InvitedUser query()
- * @mixin Eloquent
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property int $user_id
- * @property string $email
- * @property string $invite_code
- * @property Carbon $expires
- * @property bool $redeemed
- * @method static Builder|InvitedUser whereCreatedAt($value)
- * @method static Builder|InvitedUser whereEmail($value)
- * @method static Builder|InvitedUser whereExpires($value)
- * @method static Builder|InvitedUser whereId($value)
- * @method static Builder|InvitedUser whereInviteCode($value)
- * @method static Builder|InvitedUser whereRedeemed($value)
- * @method static Builder|InvitedUser whereUpdatedAt($value)
- * @method static Builder|InvitedUser whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereEmail($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereExpires($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereExpiresTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereInviteCode($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereRedeemed($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|InvitedUser whereUserId($value)
  */
-class InvitedUser extends Model
+final class InvitedUser extends Model
 {
-    protected $casts
-        = [
-            'expires'  => 'datetime',
-            'redeemed' => 'boolean',
-        ];
-    protected $fillable = ['user_id', 'email', 'invite_code', 'expires', 'redeemed'];
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
+
+    #[Override]
+    protected $fillable = ['user_group_id', 'user_id', 'email', 'invite_code', 'expires', 'expires_tz', 'redeemed'];
 
     /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
+     * Route binder. Converts the key in the URL to the specified object (or throw 404).
      */
+    public static function routeBinder(self|string $value): self
+    {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
+        if (auth()->check()) {
+            $attemptId = clamp((int) $value, 0, 2_147_483_646);
+
+            /** @var null|InvitedUser $attempt */
+            $attempt   = self::find($attemptId);
+            if (null !== $attempt) {
+                return $attempt;
+            }
+
+            throw new NotFoundHttpException();
+        }
+
+        throw new AuthenticationException();
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['expires' => SeparateTimezoneCaster::class, 'redeemed' => 'boolean', 'user_id' => 'integer', 'user_group_id' => 'integer'];
     }
 }

@@ -24,7 +24,10 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\PiggyBank;
 
 use Carbon\Carbon;
+use FireflyIII\Events\Model\PiggyBank\PiggyBankAmountIsChanged;
 use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Factory\PiggyBankFactory;
+use FireflyIII\Models\Account;
 use FireflyIII\Models\Attachment;
 use FireflyIII\Models\Note;
 use FireflyIII\Models\PiggyBank;
@@ -33,137 +36,130 @@ use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use FireflyIII\User;
 use Illuminate\Support\Collection;
-use JsonException;
-use Log;
-use Storage;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Override;
 
 /**
  * Class PiggyBankRepository.
- *
  */
-class PiggyBankRepository implements PiggyBankRepositoryInterface
+final class PiggyBankRepository implements PiggyBankRepositoryInterface, UserGroupInterface
 {
     use ModifiesPiggyBanks;
 
-    private User $user;
+    use UserGroupTrait;
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function destroyAll(): void
     {
-        $this->user->piggyBanks()->delete();
+        Log::channel('audit')->info('Delete all piggy banks through destroyAll');
+
+        PiggyBank::leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')->where('accounts.user_id', $this->user->id)->delete();
+    }
+
+    #[Override]
+    public function find(int $piggyBankId): ?PiggyBank
+    {
+        return PiggyBank::leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')->where('accounts.user_id', $this->user->id)->where('piggy_banks.id', $piggyBankId)->first(['piggy_banks.*']);
     }
 
     /**
-     * @param  int|null  $piggyBankId
-     * @param  string|null  $piggyBankName
-     *
-     * @return PiggyBank|null
+     * Find by name or return NULL.
      */
+    #[Override]
+    public function findByName(string $name): ?PiggyBank
+    {
+        return PiggyBank::leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')->where('accounts.user_id', $this->user->id)->where('piggy_banks.name', $name)->first(['piggy_banks.*']);
+    }
+
+    #[Override]
     public function findPiggyBank(?int $piggyBankId, ?string $piggyBankName): ?PiggyBank
     {
         Log::debug('Searching for piggy information.');
 
         if (null !== $piggyBankId) {
-            $searchResult = $this->find((int)$piggyBankId);
-            if (null !== $searchResult) {
+            $searchResult = $this->find($piggyBankId);
+            if ($searchResult instanceof PiggyBank) {
                 Log::debug(sprintf('Found piggy based on #%d, will return it.', $piggyBankId));
 
                 return $searchResult;
             }
         }
         if (null !== $piggyBankName) {
-            $searchResult = $this->findByName((string)$piggyBankName);
-            if (null !== $searchResult) {
+            $searchResult = $this->findByName($piggyBankName);
+            if ($searchResult instanceof PiggyBank) {
                 Log::debug(sprintf('Found piggy based on "%s", will return it.', $piggyBankName));
 
                 return $searchResult;
             }
         }
-        Log::debug('Found nothing');
+        Log::debug('Found no piggy bank.');
 
         return null;
     }
 
-    /**
-     * @param  int  $piggyBankId
-     *
-     * @return PiggyBank|null
-     */
-    public function find(int $piggyBankId): ?PiggyBank
-    {
-        // phpstan doesn't get the Model.
-        return $this->user->piggyBanks()->find($piggyBankId); // @phpstan-ignore-line
-    }
-
-    /**
-     * Find by name or return NULL.
-     *
-     * @param  string  $name
-     *
-     * @return PiggyBank|null
-     */
-    public function findByName(string $name): ?PiggyBank
-    {
-        return $this->user->piggyBanks()->where('piggy_banks.name', $name)->first(['piggy_banks.*']);
-    }
-
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function getAttachments(PiggyBank $piggyBank): Collection
     {
-        $set = $piggyBank->attachments()->get();
+        $set  = $piggyBank->attachments()->get();
 
-        /** @var Storage $disk */
         $disk = Storage::disk('upload');
 
-        return $set->each(
-            static function (Attachment $attachment) use ($disk) {
-                $notes                   = $attachment->notes()->first();
-                $attachment->file_exists = $disk->exists($attachment->fileName());
-                $attachment->notes       = $notes ? $notes->text : ''; // TODO setting the text to the 'notes' field doesn't work.
+        return $set->each(static function (Attachment $attachment) use ($disk): Attachment {
+            $notes                   = $attachment->notes()->first();
+            $attachment->file_exists = $disk->exists($attachment->fileName());
+            $attachment->notes_text  = null !== $notes ? $notes->text : '';
 
-                return $attachment;
-            }
-        );
+            return $attachment;
+        });
     }
 
     /**
      * Get current amount saved in piggy bank.
-     *
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return string
      */
-    public function getCurrentAmount(PiggyBank $piggyBank): string
+    #[Override]
+    public function getCurrentAmount(PiggyBank $piggyBank, ?Account $account = null): string
     {
-        $rep = $this->getRepetition($piggyBank);
-        if (null === $rep) {
-            return '0';
+        $sum = '0';
+        foreach ($piggyBank->accounts as $current) {
+            if ($account instanceof Account && $account->id !== $current->id) {
+                continue;
+            }
+            $amount = (string) $current->pivot->current_amount;
+            $amount = '' === $amount ? '0' : $amount;
+            $sum    = bcadd($sum, $amount);
+        }
+        Log::debug(sprintf('Current amount (at %s) in piggy bank #%d ("%s") is %s', now(config('app.timezone'))->toW3cString(), $piggyBank->id, $piggyBank->name, $sum));
+
+        return $sum;
+    }
+
+    /**
+     * Get current amount saved in piggy bank.
+     */
+    #[Override]
+    public function getCurrentPrimaryCurrencyAmount(PiggyBank $piggyBank, ?Account $account = null): string
+    {
+        $sum = '0';
+        foreach ($piggyBank->accounts as $current) {
+            if ($account instanceof Account && $account->id !== $current->id) {
+                continue;
+            }
+            $amount = (string) $current->pivot->native_current_amount;
+            $amount = '' === $amount ? '0' : $amount;
+            $sum    = bcadd($sum, $amount);
         }
 
-        return (string)$rep->currentamount;
+        return $sum;
     }
 
-    /**
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return PiggyBankRepetition|null
-     */
-    public function getRepetition(PiggyBank $piggyBank): ?PiggyBankRepetition
-    {
-        return $piggyBank->piggyBankRepetitions()->first();
-    }
-
-    /**
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return Collection
-     */
+    #[Override]
     public function getEvents(PiggyBank $piggyBank): Collection
     {
         return $piggyBank->piggyBankEvents()->orderBy('date', 'DESC')->orderBy('id', 'DESC')->get();
@@ -172,51 +168,56 @@ class PiggyBankRepository implements PiggyBankRepositoryInterface
     /**
      * Used for connecting to a piggy bank.
      *
-     * @param  PiggyBank  $piggyBank
-     * @param  PiggyBankRepetition  $repetition
-     * @param  TransactionJournal  $journal
-     *
-     * @return string
      * @throws FireflyException
-     * @throws JsonException
      */
-    public function getExactAmount(PiggyBank $piggyBank, PiggyBankRepetition $repetition, TransactionJournal $journal): string
+    #[Override]
+    public function getExactAmount(PiggyBank $piggyBank, TransactionJournal $journal): string
     {
-        Log::debug(sprintf('Now in getExactAmount(%d, %d, %d)', $piggyBank->id, $repetition->id, $journal->id));
+        Log::debug(sprintf('Now in getExactAmount(%d, %d)', $piggyBank->id, $journal->id));
 
-        $operator = null;
-        $currency = null;
+        $operator        = null;
+        $currency        = null;
+
         /** @var JournalRepositoryInterface $journalRepost */
-        $journalRepost = app(JournalRepositoryInterface::class);
+        $journalRepost   = app(JournalRepositoryInterface::class);
         $journalRepost->setUser($this->user);
 
         /** @var AccountRepositoryInterface $accountRepos */
-        $accountRepos = app(AccountRepositoryInterface::class);
+        $accountRepos    = app(AccountRepositoryInterface::class);
         $accountRepos->setUser($this->user);
 
-        $defaultCurrency   = app('amount')->getDefaultCurrencyByUser($this->user);
-        $piggyBankCurrency = $accountRepos->getAccountCurrency($piggyBank->account) ?? $defaultCurrency;
+        $primaryCurrency = Amount::getPrimaryCurrencyByUserGroup($this->user->userGroup);
 
-        Log::debug(sprintf('Piggy bank #%d currency is %s', $piggyBank->id, $piggyBankCurrency->code));
+        Log::debug(sprintf('Piggy bank #%d currency is %s', $piggyBank->id, $piggyBank->transactionCurrency->code));
 
         /** @var Transaction $source */
-        $source = $journal->transactions()->with(['account'])->where('amount', '<', 0)->first();
+        $source          = $journal->transactions()->with(['account'])->where('amount', '<', 0)->first();
+
         /** @var Transaction $destination */
-        $destination = $journal->transactions()->with(['account'])->where('amount', '>', 0)->first();
+        $destination     = $journal->transactions()->with(['account'])->where('amount', '>', 0)->first();
+        $hits            = 0;
+        foreach ($piggyBank->accounts as $account) {
+            // matches source, which means amount will be removed from piggy:
+            if ($account->id === $source->account_id) {
+                $operator = 'negative';
+                $currency = $accountRepos->getAccountCurrency($source->account) ?? $primaryCurrency;
+                Log::debug(sprintf('Currency will draw money out of piggy bank. Source currency is %s', $currency->code));
+                ++$hits;
+            }
+            // matches destination, which means amount will be added to piggy.
+            if ($account->id === $destination->account_id) {
+                $operator = 'positive';
+                $currency = $accountRepos->getAccountCurrency($destination->account) ?? $primaryCurrency;
+                Log::debug(sprintf('Currency will add money to piggy bank. Destination currency is %s', $currency->code));
+                ++$hits;
+            }
+        }
+        if ($hits > 1) {
+            Log::debug(sprintf('Transaction journal is related to %d of the accounts, cannot determine what to do. Return "0".', $hits));
 
-        // matches source, which means amount will be removed from piggy:
-        if ($source->account_id === $piggyBank->account_id) {
-            $operator = 'negative';
-            $currency = $accountRepos->getAccountCurrency($source->account) ?? $defaultCurrency;
-            Log::debug(sprintf('Currency will draw money out of piggy bank. Source currency is %s', $currency->code));
+            return '0';
         }
 
-        // matches destination, which means amount will be added to piggy.
-        if ($destination->account_id === $piggyBank->account_id) {
-            $operator = 'positive';
-            $currency = $accountRepos->getAccountCurrency($destination->account) ?? $defaultCurrency;
-            Log::debug(sprintf('Currency will add money to piggy bank. Destination currency is %s', $currency->code));
-        }
         if (null === $operator || null === $currency) {
             Log::debug('Currency is NULL and operator is NULL, return "0".');
 
@@ -224,14 +225,14 @@ class PiggyBankRepository implements PiggyBankRepositoryInterface
         }
         // currency of the account + the piggy bank currency are almost the same.
         // which amount from the transaction matches?
-        $amount = null;
-        if ((int)$source->transaction_currency_id === (int)$currency->id) {
+        $amount          = null;
+        if ((int) $source->transaction_currency_id === $currency->id) {
             Log::debug('Use normal amount');
-            $amount = app('steam')->$operator($source->amount);
+            $amount = Steam::{$operator}($source->amount);
         }
-        if ((int)$source->foreign_currency_id === (int)$currency->id) {
+        if ((int) $source->foreign_currency_id === $currency->id) {
             Log::debug('Use foreign amount');
-            $amount = app('steam')->$operator($source->foreign_amount);
+            $amount = Steam::{$operator}($source->foreign_amount);
         }
         if (null === $amount) {
             Log::debug('No match on currency, so amount remains null, return "0".');
@@ -240,19 +241,20 @@ class PiggyBankRepository implements PiggyBankRepositoryInterface
         }
 
         Log::debug(sprintf('The currency is %s and the amount is %s', $currency->code, $amount));
-        $room    = bcsub((string)$piggyBank->targetamount, (string)$repetition->currentamount);
-        $compare = bcmul($repetition->currentamount, '-1');
+        $currentAmount   = $this->getCurrentAmount($piggyBank);
+        $room            = bcsub($piggyBank->target_amount, $currentAmount);
+        $compare         = bcmul($currentAmount, '-1');
 
-        if (bccomp((string)$piggyBank->targetamount, '0') === 0) {
+        if (0 === bccomp($piggyBank->target_amount, '0')) {
             // amount is zero? then the "room" is positive amount of we wish to add or remove.
-            $room = app('steam')->positive($amount);
+            $room = Steam::positive($amount);
             Log::debug(sprintf('Room is now %s', $room));
         }
 
         Log::debug(sprintf('Will add/remove %f to piggy bank #%d ("%s")', $amount, $piggyBank->id, $piggyBank->name));
 
         // if the amount is positive, make sure it fits in piggy bank:
-        if (1 === bccomp($amount, '0') && bccomp($room, $amount) === -1) {
+        if (1 === bccomp($amount, '0') && -1 === bccomp($room, $amount)) {
             // amount is positive and $room is smaller than $amount
             Log::debug(sprintf('Room in piggy bank for extra money is %f', $room));
             Log::debug(sprintf('There is NO room to add %f to piggy bank #%d ("%s")', $amount, $piggyBank->id, $piggyBank->name));
@@ -261,160 +263,168 @@ class PiggyBankRepository implements PiggyBankRepositoryInterface
             return $room;
         }
 
-        // amount is negative and $currentamount is smaller than $amount
-        if (bccomp($amount, '0') === -1 && 1 === bccomp($compare, $amount)) {
-            Log::debug(sprintf('Max amount to remove is %f', $repetition->currentamount));
+        // amount is negative and $currentAmount is smaller than $amount
+        if (-1 === bccomp($amount, '0') && 1 === bccomp($compare, $amount)) {
+            Log::debug(sprintf('Max amount to remove is %f', $currentAmount));
             Log::debug(sprintf('Cannot remove %f from piggy bank #%d ("%s")', $amount, $piggyBank->id, $piggyBank->name));
             Log::debug(sprintf('New amount is %f', $compare));
 
             return $compare;
         }
 
-        return (string)$amount;
-    }
-
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-    }
-
-    /**
-     * @return int
-     */
-    public function getMaxOrder(): int
-    {
-        return (int)$this->user->piggyBanks()->max('piggy_banks.order');
+        return $amount;
     }
 
     /**
      * Return note for piggy bank.
-     *
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return string
      */
+    #[Override]
     public function getNoteText(PiggyBank $piggyBank): string
     {
-        /** @var Note $note */
+        /** @var null|Note $note */
         $note = $piggyBank->notes()->first();
-        if (null === $note) {
-            return '';
+
+        return (string) $note?->text;
+    }
+
+    #[Override]
+    public function getPiggyBanks(): Collection
+    {
+        $query = PiggyBank::leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id');
+        if (!$this->user instanceof User) {
+            $query->where('accounts.user_group_id', $this->userGroup->id);
+        }
+        if ($this->user instanceof User) {
+            $query->where('accounts.user_id', $this->user->id);
         }
 
-        return $note->text;
+        return $query->with(['objectGroups'])->orderBy('piggy_banks.order', 'ASC')->distinct()->get(['piggy_banks.*']);
     }
 
     /**
      * Also add amount in name.
-     *
-     * @return Collection
      */
+    #[Override]
     public function getPiggyBanksWithAmount(): Collection
     {
-        $currency = app('amount')->getDefaultCurrency();
-
         $set = $this->getPiggyBanks();
 
         /** @var PiggyBank $piggy */
         foreach ($set as $piggy) {
-            $currentAmount = $this->getRepetition($piggy)->currentamount ?? '0';
-            $piggy->name   = $piggy->name.' ('.app('amount')->formatAnything($currency, $currentAmount, false).')';
+            $currentAmount = $this->getCurrentAmount($piggy);
+            $piggy->name   = sprintf('%s (%s)', $piggy->name, Amount::formatAnything($piggy->transactionCurrency, $currentAmount, false));
         }
 
         return $set;
     }
 
-    /**
-     * @return Collection
-     */
-    public function getPiggyBanks(): Collection
+    #[Override]
+    public function getRepetition(PiggyBank $piggyBank, bool $overrule = false): ?PiggyBankRepetition
     {
-        return $this->user  // @phpstan-ignore-line (phpstan does not recognize objectGroups)
-            ->piggyBanks()
-            ->with(
-                ['account',
-                 'objectGroups']
-            )
-            ->orderBy('order', 'ASC')->get();
+        if (false === $overrule) {
+            throw new FireflyException('[b] Piggy bank repetitions are EOL.');
+        }
+        Log::warning('Piggy bank repetitions are EOL.');
+
+        /** @var null|PiggyBankRepetition */
+        return $piggyBank->piggyBankRepetitions()->first();
     }
 
-    /**
-     * Returns the suggested amount the user should save per month, or "".
-     *
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return string
-     *
-     */
-    public function getSuggestedMonthlyAmount(PiggyBank $piggyBank): string
+    public function groupSearchPiggyBank(string $query, int $limit): Collection
     {
-        $savePerMonth = '0';
-        $repetition   = $this->getRepetition($piggyBank);
-        if (null === $repetition) {
-            return $savePerMonth;
+        $search = PiggyBank::leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')
+            ->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')
+            ->where('accounts.user_group_id', $this->userGroup->id)
+            ->with(['objectGroups'])
+            ->orderBy('piggy_banks.order', 'ASC')
+            ->orderBy('piggy_banks.name', 'ASC')
+            ->distinct()
+        ;
+        if ('' !== $query) {
+            $search->whereLike('piggy_banks.name', sprintf('%%%s%%', $query));
         }
-        if (null !== $piggyBank->targetdate && $repetition->currentamount < $piggyBank->targetamount) {
-            $now             = Carbon::now();
-            $startDate       = null !== $piggyBank->startdate && $piggyBank->startdate->gte($now) ? $piggyBank->startdate : $now;
-            $diffInMonths    = $startDate->diffInMonths($piggyBank->targetdate, false);
-            $remainingAmount = bcsub($piggyBank->targetamount, $repetition->currentamount);
+        $search->orderBy('piggy_banks.order', 'ASC')->orderBy('piggy_banks.name', 'ASC');
 
-            // more than 1 month to go and still need money to save:
-            if ($diffInMonths > 0 && 1 === bccomp($remainingAmount, '0')) {
-                $savePerMonth = bcdiv($remainingAmount, (string)$diffInMonths);
-            }
-
-            // less than 1 month to go but still need money to save:
-            if (0 === $diffInMonths && 1 === bccomp($remainingAmount, '0')) {
-                $savePerMonth = $remainingAmount;
-            }
-        }
-
-        return $savePerMonth;
+        return $search->take($limit)->get(['piggy_banks.*']);
     }
 
     /**
      * Get for piggy account what is left to put in piggies.
-     *
-     * @param  PiggyBank  $piggyBank
-     * @param  Carbon  $date
-     *
-     * @return string
-     * @throws JsonException
      */
-    public function leftOnAccount(PiggyBank $piggyBank, Carbon $date): string
+    #[Override]
+    public function leftOnAccount(PiggyBank $piggyBank, Account $account, Carbon $date): string
     {
-        $balance = app('steam')->balanceIgnoreVirtual($piggyBank->account, $date);
+        Log::debug(sprintf('leftOnAccount("%s","%s","%s")', $piggyBank->name, $account->name, $date->format('Y-m-d H:i:s')));
+        Log::debug(sprintf('leftOnAccount: Call finalAccountBalance with date/time "%s"', $date->toIso8601String()));
+        // 2025-10-08 replace finalAccountBalance with accountsBalancesOptimized.
+        $balance = Steam::accountsBalancesOptimized(new Collection()->push($account), $date)[$account->id]['balance'];
+        // $balance = Steam::finalAccountBalance($account, $date)['balance'];
+
+        Log::debug(sprintf('Balance is: %s', $balance));
 
         /** @var Collection $piggies */
-        $piggies = $piggyBank->account->piggyBanks;
+        $piggies = $account->piggyBanks;
 
         /** @var PiggyBank $current */
         foreach ($piggies as $current) {
-            $repetition = $this->getRepetition($current);
-            if (null !== $repetition) {
-                $balance = bcsub($balance, $repetition->currentamount);
-            }
+            $amount  = $this->getCurrentAmount($current, $account);
+            $balance = bcsub((string) $balance, $amount);
+            Log::debug(sprintf('Piggy bank: #%d with amount %s, balance is now %s', $current->id, $amount, $balance));
         }
+        Log::debug(sprintf('Final balance is: %s', $balance));
 
         return $balance;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
+    public function purgeAll(): void
+    {
+        PiggyBank::query()
+            ->withTrashed()
+            ->whereNotNull('piggy_banks.deleted_at')
+            ->leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')
+            ->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')
+            ->where('accounts.user_id', $this->user->id)
+            ->with(['objectGroups'])
+            ->delete()
+        ;
+    }
+
+    #[Override]
+    public function resetHistory(PiggyBank $piggyBank): void
+    {
+        $piggyBank->piggyBankEvents()->delete();
+        foreach ($piggyBank->accounts as $account) {
+            if (0 !== bccomp('0', (string) $account->pivot->current_amount)) {
+                event(new PiggyBankAmountIsChanged($piggyBank, (string) $account->pivot->current_amount, null, null));
+            }
+        }
+    }
+
+    #[Override]
+    public function resetOrder(): void
+    {
+        $factory       = new PiggyBankFactory();
+        $factory->user = $this->user;
+        $factory->resetOrder();
+    }
+
+    #[Override]
     public function searchPiggyBank(string $query, int $limit): Collection
     {
-        $search = $this->user->piggyBanks();
+        $search = PiggyBank::leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')
+            ->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')
+            ->where('accounts.user_id', $this->user->id)
+            ->with(['objectGroups'])
+            ->orderBy('piggy_banks.order', 'ASC')
+            ->orderBy('piggy_banks.name', 'ASC')
+            ->distinct()
+        ;
         if ('' !== $query) {
-            $search->where('piggy_banks.name', 'LIKE', sprintf('%%%s%%', $query));
+            $search->whereLike('piggy_banks.name', sprintf('%%%s%%', $query));
         }
-        $search->orderBy('piggy_banks.order', 'ASC')
-               ->orderBy('piggy_banks.name', 'ASC');
+        $search->orderBy('piggy_banks.order', 'ASC')->orderBy('piggy_banks.name', 'ASC');
 
-        return $search->take($limit)->get();
+        return $search->take($limit)->get(['piggy_banks.*']);
     }
 }

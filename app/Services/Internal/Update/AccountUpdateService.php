@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AccountUpdateService.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,38 +24,44 @@ declare(strict_types=1);
 
 namespace FireflyIII\Services\Internal\Update;
 
-use FireflyIII\Events\UpdatedAccount;
+use FireflyIII\Enums\AccountTypeEnum;
+use FireflyIII\Events\Model\Account\UpdatedExistingAccount;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\Account;
 use FireflyIII\Models\AccountType;
 use FireflyIII\Models\Location;
+use FireflyIII\Models\ObjectGroup;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
+use FireflyIII\Repositories\ObjectGroup\CreatesObjectGroups;
 use FireflyIII\Services\Internal\Support\AccountServiceTrait;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\Facades\Steam;
 use FireflyIII\User;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class AccountUpdateService
  * TODO this service is messy and convoluted.
  */
-class AccountUpdateService
+final class AccountUpdateService
 {
     use AccountServiceTrait;
+    use CreatesObjectGroups;
 
-    protected AccountRepositoryInterface $accountRepository;
-    protected array                      $validAssetFields;
-    protected array                      $validCCFields;
-    protected array                      $validFields;
-    private array                        $canHaveOpeningBalance;
-    private array                        $canHaveVirtual;
-    private User                         $user;
+    private AccountRepositoryInterface $accountRepository;
+    private array $validAssetFields;
+    private array $validCCFields;
+    private array $validFields;
+    private array $canHaveOpeningBalance;
+    private User $user;
+    private UserGroup $userGroup;
 
     /**
      * Constructor.
      */
     public function __construct()
     {
-        $this->canHaveVirtual        = config('firefly.can_have_virtual_amounts');
         $this->canHaveOpeningBalance = config('firefly.can_have_opening_balance');
         $this->validAssetFields      = config('firefly.valid_asset_fields');
         $this->validCCFields         = config('firefly.valid_cc_fields');
@@ -62,26 +69,38 @@ class AccountUpdateService
         $this->accountRepository     = app(AccountRepositoryInterface::class);
     }
 
+    public function setUser(User $user): void
+    {
+        $this->user      = $user;
+        $this->userGroup = $user->userGroup;
+    }
+
+    public function setUserGroup(UserGroup $userGroup): void
+    {
+        $this->userGroup = $userGroup;
+    }
+
     /**
      * Update account data.
      *
-     * @param  Account  $account
-     * @param  array  $data
-     *
-     * @return Account
      * @throws FireflyException
      */
     public function update(Account $account, array $data): Account
     {
         Log::debug(sprintf('Now in %s', __METHOD__));
         $this->accountRepository->setUser($account->user);
-        $this->user = $account->user;
-        $account    = $this->updateAccount($account, $data);
-        $account    = $this->updateAccountOrder($account, $data);
+        $this->accountRepository->setUserGroup($account->userGroup);
+        $this->user                = $account->user;
+        $this->userGroup           = $account->userGroup;
+        $this->userGroup->toArray();
+        $oldData                   = $account->toArray();
+        $oldData['account_number'] = $this->accountRepository->getMetaValue($account, 'account_number');
+        $account                   = $this->updateAccount($account, $data);
+        $account                   = $this->updateAccountOrder($account, $data);
 
         // find currency, or use default currency instead.
         if (array_key_exists('currency_id', $data) || array_key_exists('currency_code', $data)) {
-            $currency = $this->getCurrency((int)($data['currency_id'] ?? null), (string)($data['currency_code'] ?? null));
+            $currency            = $this->getCurrency((int) ($data['currency_id'] ?? null), (string) ($data['currency_code'] ?? null));
             unset($data['currency_code'], $data['currency_id']);
             $data['currency_id'] = $currency->id;
         }
@@ -95,36 +114,136 @@ class AccountUpdateService
         // update opening balance.
         $this->updateOpeningBalance($account, $data);
 
-        // update opening balance.
-        $this->updateCreditLiability($account, $data);
+        // Since 5.8.0, delete liability credit transactions, if any:
+        $this->deleteCreditTransaction($account);
 
         // update note:
         if (array_key_exists('notes', $data) && null !== $data['notes']) {
-            $this->updateNote($account, (string)$data['notes']);
+            $this->updateNote($account, (string) $data['notes']);
         }
 
         // update preferences if inactive:
         $this->updatePreferences($account);
 
-        event(new UpdatedAccount($account));
+        $objectGroupTitle          = null;
+        $objectGroupId             = null;
+        if (array_key_exists('object_group_title', $data)) {
+            if (null !== $data['object_group_title']) {
+                $objectGroupTitle = (string) $data['object_group_title'];
+                if ('' !== $objectGroupTitle) {
+                    $objectGroup = $this->findOrCreateObjectGroup($objectGroupTitle);
+                    if ($objectGroup instanceof ObjectGroup) {
+                        $account->objectGroups()->sync([$objectGroup->id]);
+                    }
+                }
+            }
+        }
+        // try also with ID
+        if (array_key_exists('object_group_id', $data)) {
+            if (null !== $data['object_group_id']) {
+                $objectGroupId = (int) $data['object_group_id'];
+                if (0 !== $objectGroupId) {
+                    $objectGroup = $this->findObjectGroupById($objectGroupId);
+                    if ($objectGroup instanceof ObjectGroup) {
+                        $account->objectGroups()->sync([$objectGroup->id]);
+                    }
+                }
+            }
+        }
+        if ('' === $objectGroupTitle || 0 === $objectGroupId) {
+            $account->objectGroups()->detach();
+        }
+        $account->save();
+
+        event(new UpdatedExistingAccount($account, $oldData));
 
         return $account;
     }
 
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
+    public function updateAccountOrder(Account $account, array $data): Account
     {
-        $this->user = $user;
+        // skip if no order info
+        if (!array_key_exists('order', $data) || $data['order'] === $account->order) {
+            Log::debug(sprintf('Account order will not be touched because its not set or already at %d.', $account->order));
+
+            return $account;
+        }
+        // skip if not of orderable type.
+        $type           = $account->accountType->type;
+        if (!in_array($type, [AccountTypeEnum::ASSET->value, AccountTypeEnum::MORTGAGE->value, AccountTypeEnum::LOAN->value, AccountTypeEnum::DEBT->value], true)) {
+            Log::debug('Will not change order of this account.');
+
+            return $account;
+        }
+        // get account type ID's because a join and an update is hard:
+        $oldOrder       = $account->order;
+        $newOrder       = $data['order'];
+        Log::debug(sprintf('Order is set to be updated from %s to %s', $oldOrder, $newOrder));
+        $list           = $this->getTypeIds([AccountTypeEnum::MORTGAGE->value, AccountTypeEnum::LOAN->value, AccountTypeEnum::DEBT->value]);
+        if (AccountTypeEnum::ASSET->value === $type) {
+            $list = $this->getTypeIds([AccountTypeEnum::ASSET->value]);
+        }
+
+        if ($newOrder > $oldOrder) {
+            $this->user->accounts()
+                ->where('accounts.order', '<=', $newOrder)
+                ->where('accounts.order', '>', $oldOrder)
+                ->where('accounts.id', '!=', $account->id)
+                ->whereIn('accounts.account_type_id', $list)
+                ->decrement('order')
+            ;
+            $account->order = $newOrder;
+            Log::debug(sprintf('Order of account #%d ("%s") is now %d', $account->id, $account->name, $newOrder));
+            $account->save();
+
+            return $account;
+        }
+
+        $this->user->accounts()
+            ->where('accounts.order', '>=', $newOrder)
+            ->where('accounts.order', '<', $oldOrder)
+            ->where('accounts.id', '!=', $account->id)
+            ->whereIn('accounts.account_type_id', $list)
+            ->increment('order')
+        ;
+        $account->order = $newOrder;
+        Log::debug(sprintf('Order of account #%d ("%s") is now %d', $account->id, $account->name, $newOrder));
+        $account->save();
+
+        return $account;
     }
 
-    /**
-     * @param  Account  $account
-     * @param  array  $data
-     *
-     * @return Account
-     */
+    private function getAccountType(string $type): AccountType
+    {
+        $res = AccountType::whereType(ucfirst($type))->first();
+        if (null === $res) {
+            throw new FireflyException(sprintf('Account type "%s" not found.', $type));
+        }
+
+        return $res;
+    }
+
+    private function getTypeIds(array $array): array
+    {
+        $return = [];
+
+        /** @var string $type */
+        foreach ($array as $type) {
+            /** @var AccountType $type */
+            $type     = AccountType::whereType($type)->first();
+            $return[] = $type->id;
+        }
+
+        return $return;
+    }
+
+    private function isLiability(Account $account): bool
+    {
+        $type = $account->accountType->type;
+
+        return in_array($type, [AccountTypeEnum::DEBT->value, AccountTypeEnum::LOAN->value, AccountTypeEnum::MORTGAGE->value], true);
+    }
+
     private function updateAccount(Account $account, array $data): Account
     {
         // update the account itself:
@@ -135,11 +254,11 @@ class AccountUpdateService
             $account->active = $data['active'];
         }
         if (array_key_exists('iban', $data)) {
-            $account->iban = app('steam')->filterSpaces((string)$data['iban']);
+            $account->iban = Steam::filterSpaces((string) $data['iban']);
         }
 
         // set liability, but account must already be a liability.
-        //$liabilityType = $data['liability_type'] ?? '';
+        // $liabilityType = $data['liability_type'] ?? '';
         if ($this->isLiability($account) && array_key_exists('liability_type', $data)) {
             $type                     = $this->getAccountType($data['liability_type']);
             $account->account_type_id = $type->id;
@@ -147,7 +266,7 @@ class AccountUpdateService
         // set liability, alternative method used in v1 layout:
 
         if ($this->isLiability($account) && array_key_exists('account_type_id', $data)) {
-            $type = AccountType::find((int)$data['account_type_id']);
+            $type = AccountType::find((int) $data['account_type_id']);
 
             if (null !== $type && in_array($type->type, config('firefly.valid_liabilities'), true)) {
                 $account->account_type_id = $type->id;
@@ -164,98 +283,6 @@ class AccountUpdateService
         return $account;
     }
 
-    /**
-     * @param  Account  $account
-     *
-     * @return bool
-     */
-    private function isLiability(Account $account): bool
-    {
-        $type = $account->accountType->type;
-
-        return in_array($type, [AccountType::DEBT, AccountType::LOAN, AccountType::MORTGAGE], true);
-    }
-
-    /**
-     * @param  string  $type
-     *
-     * @return AccountType
-     */
-    private function getAccountType(string $type): AccountType
-    {
-        return AccountType::whereType(ucfirst($type))->first();
-    }
-
-    /**
-     * @param  Account  $account
-     * @param  array  $data
-     *
-     * @return Account
-     */
-    public function updateAccountOrder(Account $account, array $data): Account
-    {
-        // skip if no order info
-        if (!array_key_exists('order', $data) || $data['order'] === $account->order) {
-            Log::debug(sprintf('Account order will not be touched because its not set or already at %d.', $account->order));
-
-            return $account;
-        }
-        // skip if not of orderable type.
-        $type = $account->accountType->type;
-        if (!in_array($type, [AccountType::ASSET, AccountType::MORTGAGE, AccountType::LOAN, AccountType::DEBT], true)) {
-            Log::debug('Will not change order of this account.');
-
-            return $account;
-        }
-        // get account type ID's because a join and an update is hard:
-        $oldOrder = (int)$account->order;
-        $newOrder = $data['order'];
-        Log::debug(sprintf('Order is set to be updated from %s to %s', $oldOrder, $newOrder));
-        $list = $this->getTypeIds([AccountType::MORTGAGE, AccountType::LOAN, AccountType::DEBT]);
-        if ($type === AccountType::ASSET) {
-            $list = $this->getTypeIds([AccountType::ASSET]);
-        }
-
-        if ($newOrder > $oldOrder) {
-            $this->user->accounts()->where('accounts.order', '<=', $newOrder)->where('accounts.order', '>', $oldOrder)
-                       ->where('accounts.id', '!=', $account->id)
-                       ->whereIn('accounts.account_type_id', $list)
-                       ->decrement('order');
-            $account->order = $newOrder;
-            Log::debug(sprintf('Order of account #%d ("%s") is now %d', $account->id, $account->name, $newOrder));
-            $account->save();
-
-            return $account;
-        }
-
-        $this->user->accounts()->where('accounts.order', '>=', $newOrder)->where('accounts.order', '<', $oldOrder)
-                   ->where('accounts.id', '!=', $account->id)
-                   ->whereIn('accounts.account_type_id', $list)
-                   ->increment('order');
-        $account->order = $newOrder;
-        Log::debug(sprintf('Order of account #%d ("%s") is now %d', $account->id, $account->name, $newOrder));
-        $account->save();
-
-        return $account;
-    }
-
-    private function getTypeIds(array $array): array
-    {
-        $return = [];
-        /** @var string $type */
-        foreach ($array as $type) {
-            /** @var AccountType $type */
-            $type     = AccountType::whereType($type)->first();
-            $return[] = (int)$type->id;
-        }
-
-        return $return;
-    }
-
-    /**
-     * @param  Account  $account
-     * @param  array  $data
-     */
     private function updateLocation(Account $account, array $data): void
     {
         $updateLocation = $data['update_location'] ?? false;
@@ -268,8 +295,8 @@ class AccountUpdateService
 
             // otherwise, update or create.
             if (!(null === $data['latitude'] && null === $data['longitude'] && null === $data['zoom_level'])) {
-                $location = $this->accountRepository->getLocation($account);
-                if (null === $location) {
+                $location             = $this->accountRepository->getLocation($account);
+                if (!$location instanceof Location) {
                     $location = new Location();
                     $location->locatable()->associate($account);
                 }
@@ -283,9 +310,6 @@ class AccountUpdateService
     }
 
     /**
-     * @param  Account  $account
-     * @param  array  $data
-     *
      * @throws FireflyException
      */
     private function updateOpeningBalance(Account $account, array $data): void
@@ -294,10 +318,15 @@ class AccountUpdateService
         $type = $account->accountType;
         if (in_array($type->type, $this->canHaveOpeningBalance, true)) {
             // check if is submitted as empty, that makes it valid:
+
             if ($this->validOBData($data) && !$this->isEmptyOBData($data)) {
                 $openingBalance     = $data['opening_balance'];
                 $openingBalanceDate = $data['opening_balance_date'];
 
+                // if liability, make sure the amount is positive for a credit, and negative for a debit.
+                if ($this->isLiability($account)) {
+                    $openingBalance = 'credit' === $data['liability_direction'] ? Steam::positive($openingBalance) : Steam::negative($openingBalance);
+                }
                 $this->updateOBGroupV2($account, $openingBalance, $openingBalanceDate);
             }
 
@@ -305,65 +334,37 @@ class AccountUpdateService
                 $this->deleteOBGroup($account);
             }
         }
-    }
-
-    /**
-     * @param  Account  $account
-     * @param  array  $data
-     *
-     * @throws FireflyException
-     */
-    private function updateCreditLiability(Account $account, array $data): void
-    {
-        $type  = $account->accountType;
-        $valid = config('firefly.valid_liabilities');
-        if (in_array($type->type, $valid, true)) {
-            $direction = array_key_exists('liability_direction', $data) ? $data['liability_direction'] : 'empty';
-            // check if is submitted as empty, that makes it valid:
-            if ($this->validOBData($data) && !$this->isEmptyOBData($data)) {
-                $openingBalance     = $data['opening_balance'];
-                $openingBalanceDate = $data['opening_balance_date'];
-                if ('credit' === $direction) {
-                    $this->updateCreditTransaction($account, $direction, $openingBalance, $openingBalanceDate);
-                }
-            }
-
-            if (!$this->validOBData($data) && $this->isEmptyOBData($data)) {
-                $this->deleteCreditTransaction($account);
-            }
-            if ($this->validOBData($data) && !$this->isEmptyOBData($data) && 'credit' !== $direction) {
-                $this->deleteCreditTransaction($account);
-            }
+        // if cannot have an opening balance, delete it.
+        if (!in_array($type->type, $this->canHaveOpeningBalance, true)) {
+            $this->deleteOBGroup($account);
         }
     }
 
-    /**
-     * @param  Account  $account
-     *
-     * @throws FireflyException
-     */
     private function updatePreferences(Account $account): void
     {
         $account->refresh();
         if (true === $account->active) {
             return;
         }
-        $preference = app('preferences')->getForUser($account->user, 'frontpageAccounts');
+        $preference      = Preferences::getForUser($account->user, 'frontpageAccounts');
         if (null === $preference) {
             return;
         }
-        $array = $preference->data;
+        $array           = $preference->data;
+        if (!is_array($array)) {
+            $array = [$array];
+        }
         Log::debug('Old array is: ', $array);
         Log::debug(sprintf('Must remove : %d', $account->id));
-        $removeAccountId = (int)$account->id;
+        $removeAccountId = $account->id;
         $new             = [];
         foreach ($array as $value) {
-            if ((int)$value !== $removeAccountId) {
+            if ((int) $value !== $removeAccountId) {
                 Log::debug(sprintf('Will include: %d', $value));
-                $new[] = (int)$value;
+                $new[] = (int) $value;
             }
         }
         Log::debug('Final new array is', $new);
-        app('preferences')->setForUser($account->user, 'frontpageAccounts', $new);
+        Preferences::setForUser($account->user, 'frontpageAccounts', $new);
     }
 }

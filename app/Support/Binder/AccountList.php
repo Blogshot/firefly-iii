@@ -23,46 +23,51 @@ declare(strict_types=1);
 
 namespace FireflyIII\Support\Binder;
 
-use FireflyIII\Models\AccountType;
+use FireflyIII\Enums\AccountTypeEnum;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class AccountList.
  */
-class AccountList implements BinderInterface
+final class AccountList implements BinderInterface
 {
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return Collection
      * @throws NotFoundHttpException
-     *
      */
+    #[Override]
     public static function routeBinder(string $value, Route $route): Collection
     {
         if (auth()->check()) {
             $collection = new Collection();
             if ('allAssetAccounts' === $value) {
                 /** @var Collection $collection */
-                $collection = auth()->user()->accounts()
-                                    ->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id')
-                                    ->whereIn('account_types.type', [AccountType::ASSET, AccountType::LOAN, AccountType::DEBT, AccountType::MORTGAGE])
-                                    ->orderBy('accounts.name', 'ASC')
-                                    ->get(['accounts.*']);
+                $collection = auth()
+                    ->user()
+                    ->accounts()
+                    ->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id')
+                    ->where('accounts.active', true)
+                    ->whereIn('account_types.type', [
+                        AccountTypeEnum::ASSET->value,
+                        AccountTypeEnum::LOAN->value,
+                        AccountTypeEnum::DEBT->value,
+                        AccountTypeEnum::MORTGAGE->value,
+                    ])
+                    ->orderBy('accounts.name', 'ASC')
+                    ->get(['accounts.*'])
+                ;
             }
             if ('allAssetAccounts' !== $value) {
-                $incoming = array_map('\intval', explode(',', $value));
-                $list     = array_merge(array_unique($incoming), [0]);
+                $incoming   = array_map(\intval(...), explode(',', $value));
+                $list       = array_merge(array_unique($incoming), [0]);
+
+                $list       = array_map(fn (int $n): int => clamp($n, 0, 2_147_483_646), $list);
+
                 /** @var Collection $collection */
-                $collection = auth()->user()->accounts()
-                                    ->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id')
-                                    ->whereIn('accounts.id', $list)
-                                    ->orderBy('accounts.name', 'ASC')
-                                    ->get(['accounts.*']);
+                $collection = auth()->user()->accounts()->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id')->whereIn('accounts.id', $list)->orderBy('accounts.name', 'ASC')->get(['accounts.*']);
             }
 
             if ($collection->count() > 0) {
@@ -70,6 +75,7 @@ class AccountList implements BinderInterface
             }
         }
         Log::error(sprintf('Trying to show account list (%s), but user is not logged in or list is empty.', $route->uri));
+
         throw new NotFoundHttpException();
     }
 }

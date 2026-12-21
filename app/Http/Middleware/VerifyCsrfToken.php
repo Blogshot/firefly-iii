@@ -23,13 +23,14 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Middleware;
 
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken as Middleware;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery as MiddleWare;
+use Override;
 
 /**
  * Class VerifyCsrfToken.
- *
- * @codeCoverageIgnore
  */
-class VerifyCsrfToken extends Middleware
+final class VerifyCsrfToken extends MiddleWare
 {
+    #[Override]
+    protected $except = ['oauth/token'];
 }

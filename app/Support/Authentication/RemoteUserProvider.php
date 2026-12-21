@@ -29,75 +29,114 @@ use FireflyIII\Models\Role;
 use FireflyIII\User;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\UserProvider;
-use Log;
-use Str;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Override;
+use SensitiveParameter;
 
 /**
  * Class RemoteUserProvider
  */
-class RemoteUserProvider implements UserProvider
+final class RemoteUserProvider implements UserProvider
 {
-    /**
-     * @inheritDoc
-     */
-    public function retrieveByCredentials(array $credentials)
+    use HandlesUserRegistrationTrait;
+
+    #[Override]
+    public function rehashPasswordIfRequired(Authenticatable $user, array $credentials, bool $force = false): void
     {
         Log::debug(sprintf('Now at %s', __METHOD__));
+
         throw new FireflyException(sprintf('Did not implement %s', __METHOD__));
     }
 
     /**
-     * @inheritDoc
+     * @throws FireflyException
+     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
+    #[Override]
+    public function retrieveByCredentials(array $credentials): ?Authenticatable
+    {
+        Log::debug(sprintf('Now at %s', __METHOD__));
+
+        throw new FireflyException(sprintf('Did not implement %s', __METHOD__));
+    }
+
+    /**
+     * @param mixed $identifier
+     *
+     * @throws FireflyException
+     */
+    #[Override]
     public function retrieveById($identifier): User
     {
         Log::debug(sprintf('Now at %s(%s)', __METHOD__, $identifier));
-        $user = User::where('email', $identifier)->first();
+        $user    = User::query()->where('email', $identifier)->first();
+        if ($user->email !== $identifier) {
+            $message = sprintf('Firefly III is configured to use the "remote user guard", but was unable to link you to a user. Are you sure the "%s" header is in place?', config('auth.guard_header'));
+
+            throw new FireflyException($message);
+        }
+        $newUser = false;
         if (null === $user) {
+            $newUser = true;
             Log::debug(sprintf('User with email "%s" not found. Will be created.', $identifier));
-            $user = User::create(
-                [
-                    'blocked'      => false,
-                    'blocked_code' => null,
-                    'email'        => $identifier,
-                    'password'     => bcrypt(Str::random(64)),
-                ]
-            );
+            $user    = User::create(['blocked' => false, 'blocked_code' => null, 'email' => $identifier, 'password' => bcrypt(Str::random(64))]);
             // if this is the first user, give them admin as well.
             if (1 === User::count()) {
-                $roleObject = Role::where('name', 'owner')->first();
+                $roleObject = Role::query()->where('name', 'owner')->first();
                 $user->roles()->attach($roleObject);
             }
         }
+        // make sure the user gets an administration as well.
+        $this->createGroupMembership($user, $newUser);
+
         Log::debug(sprintf('Going to return user #%d (%s)', $user->id, $user->email));
 
         return $user;
     }
 
     /**
-     * @inheritDoc
+     * @param mixed $identifier
+     * @param mixed $token
+     *
+     * @throws FireflyException
+     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function retrieveByToken($identifier, $token)
+    #[Override]
+    public function retrieveByToken($identifier, #[SensitiveParameter] $token): ?Authenticatable
     {
         Log::debug(sprintf('Now at %s', __METHOD__));
+
         throw new FireflyException(sprintf('A) Did not implement %s', __METHOD__));
     }
 
     /**
-     * @inheritDoc
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+     *
+     * @param mixed $token
+     *
+     * @throws FireflyException
      */
-    public function updateRememberToken(Authenticatable $user, $token)
+    #[Override]
+    public function updateRememberToken(Authenticatable $user, #[SensitiveParameter] $token): void
     {
         Log::debug(sprintf('Now at %s', __METHOD__));
+
         throw new FireflyException(sprintf('B) Did not implement %s', __METHOD__));
     }
 
     /**
-     * @inheritDoc
+     * @throws FireflyException
+     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function validateCredentials(Authenticatable $user, array $credentials)
+    #[Override]
+    public function validateCredentials(Authenticatable $user, array $credentials): bool
     {
         Log::debug(sprintf('Now at %s', __METHOD__));
+
         throw new FireflyException(sprintf('C) Did not implement %s', __METHOD__));
     }
 }

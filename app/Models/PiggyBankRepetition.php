@@ -24,120 +24,105 @@ declare(strict_types=1);
 namespace FireflyIII\Models;
 
 use Carbon\Carbon;
-use Eloquent;
+use FireflyIII\Casts\SeparateTimezoneCaster;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Override;
 
 /**
- * FireflyIII\Models\PiggyBankRepetition
+ * @property string                          $current_amount
+ * @property int                             $id
+ * @property null|\Illuminate\Support\Carbon $created_at
+ * @property null|\Illuminate\Support\Carbon $updated_at
+ * @property int                             $piggy_bank_id
+ * @property null|Carbon                     $start_date
+ * @property null|string                     $start_date_tz
+ * @property null|Carbon                     $target_date
+ * @property null|string                     $target_date_tz
+ * @property null|PiggyBank                  $piggyBank
  *
- * @property int $id
- * @property \Illuminate\Support\Carbon|null $created_at
- * @property \Illuminate\Support\Carbon|null $updated_at
- * @property int $piggy_bank_id
- * @property \Illuminate\Support\Carbon|null $startdate
- * @property \Illuminate\Support\Carbon|null $targetdate
- * @property string $currentamount
- * @property-read PiggyBank $piggyBank
- * @method static EloquentBuilder|PiggyBankRepetition newModelQuery()
- * @method static EloquentBuilder|PiggyBankRepetition newQuery()
- * @method static EloquentBuilder|PiggyBankRepetition onDates(Carbon $start, Carbon $target)
- * @method static EloquentBuilder|PiggyBankRepetition query()
- * @method static EloquentBuilder|PiggyBankRepetition relevantOnDate(Carbon $date)
- * @method static EloquentBuilder|PiggyBankRepetition whereCreatedAt($value)
- * @method static EloquentBuilder|PiggyBankRepetition whereCurrentamount($value)
- * @method static EloquentBuilder|PiggyBankRepetition whereId($value)
- * @method static EloquentBuilder|PiggyBankRepetition wherePiggyBankId($value)
- * @method static EloquentBuilder|PiggyBankRepetition whereStartdate($value)
- * @method static EloquentBuilder|PiggyBankRepetition whereTargetdate($value)
- * @method static EloquentBuilder|PiggyBankRepetition whereUpdatedAt($value)
- * @mixin Eloquent
+ * @method static EloquentBuilder<static>|PiggyBankRepetition newModelQuery()
+ * @method static EloquentBuilder<static>|PiggyBankRepetition newQuery()
+ * @method static EloquentBuilder<static>|PiggyBankRepetition onDates(\Carbon\Carbon $start, \Carbon\Carbon $target)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition query()
+ * @method static EloquentBuilder<static>|PiggyBankRepetition relevantOnDate(\Carbon\Carbon $date)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition whereCreatedAt($value)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition whereCurrentAmount($value)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition whereId($value)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition wherePiggyBankId($value)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition whereStartDate($value)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition whereStartDateTz($value)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition whereTargetDate($value)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition whereTargetDateTz($value)
+ * @method static EloquentBuilder<static>|PiggyBankRepetition whereUpdatedAt($value)
  */
-class PiggyBankRepetition extends Model
+final class PiggyBankRepetition extends Model
 {
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'startdate'  => 'date',
-            'targetdate' => 'date',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['piggy_bank_id', 'startdate', 'targetdate', 'currentamount'];
+    use ReturnsIntegerIdTrait;
+
+    #[Override]
+    protected $fillable = ['piggy_bank_id', 'start_date', 'start_date_tz', 'target_date', 'target_date_tz', 'current_amount'];
 
     /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
+     * Get the amount
      */
+    public function currentAmount(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
+    #[Scope]
+    public function onDates(EloquentBuilder $query, Carbon $start, Carbon $target): EloquentBuilder
+    {
+        return $query->where('start_date', $start->format('Y-m-d'))->where('target_date', $target->format('Y-m-d'));
+    }
+
     public function piggyBank(): BelongsTo
     {
         return $this->belongsTo(PiggyBank::class);
     }
 
+    public function piggyBankId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     /**
-     * @codeCoverageIgnore
-     *
-     * @param  EloquentBuilder  $query
-     * @param  Carbon  $start
-     * @param  Carbon  $target
-     *
      * @return EloquentBuilder
      */
-    public function scopeOnDates(EloquentBuilder $query, Carbon $start, Carbon $target): EloquentBuilder
+    #[Scope]
+    public function relevantOnDate(EloquentBuilder $query, Carbon $date)
     {
-        return $query->where('startdate', $start->format('Y-m-d'))->where('targetdate', $target->format('Y-m-d'));
+        return $query->where(static function (EloquentBuilder $q) use ($date): void {
+            $q->where('start_date', '<=', $date->format('Y-m-d 00:00:00'));
+            $q->orWhereNull('start_date');
+        })->where(static function (EloquentBuilder $q) use ($date): void {
+            $q->where('target_date', '>=', $date->format('Y-m-d 00:00:00'));
+            $q->orWhereNull('target_date');
+        });
     }
 
     /**
-     * @codeCoverageIgnore
-     *
-     * @param  EloquentBuilder  $query
-     * @param  Carbon  $date
-     *
-     * @return EloquentBuilder
+     * @param mixed $value
      */
-    public function scopeRelevantOnDate(EloquentBuilder $query, Carbon $date)
+    public function setCurrentAmountAttribute($value): void
     {
-        return $query->where(
-            function (EloquentBuilder $q) use ($date) {
-                $q->where('startdate', '<=', $date->format('Y-m-d 00:00:00'));
-                $q->orWhereNull('startdate');
-            }
-        )
-                     ->where(
-                         function (EloquentBuilder $q) use ($date) {
-                             $q->where('targetdate', '>=', $date->format('Y-m-d 00:00:00'));
-                             $q->orWhereNull('targetdate');
-                         }
-                     );
+        $this->attributes['current_amount'] = (string) $value;
     }
 
-    /**
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
-     */
-    public function setCurrentamountAttribute($value): void
+    #[Override]
+    protected function casts(): array
     {
-        $this->attributes['currentamount'] = (string)$value;
-    }
-
-    /**
-     * Get the amount
-     *
-     * @return Attribute
-     */
-    protected function currentamount(): Attribute
-    {
-        return Attribute::make(
-            get: fn ($value) => (string)$value,
-        );
+        return [
+            'created_at'      => 'datetime',
+            'updated_at'      => 'datetime',
+            'start_date'      => SeparateTimezoneCaster::class,
+            'target_date'     => SeparateTimezoneCaster::class,
+            'virtual_balance' => 'string',
+        ];
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CronController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,20 +24,16 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers\System;
 
-use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Routing\ResponseFactory;
 use Illuminate\Http\Response;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class CronController
  */
-class CronController
+final class CronController
 {
-    /**
-     * @return Application|ResponseFactory|Response
-     */
-    public function cron()
+    public function cron(): Response|ResponseFactory
     {
         Log::error('The cron endpoint has moved to GET /api/v1/cron/[token]');
 

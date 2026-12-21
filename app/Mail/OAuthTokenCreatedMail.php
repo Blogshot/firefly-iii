@@ -1,4 +1,5 @@
 <?php
+
 /**
  * OAuthTokenCreatedMail.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -30,25 +31,18 @@ use Laravel\Passport\Client;
 
 /**
  * Class OAuthTokenCreatedMail
- *
- * @codeCoverageIgnore
  */
-class OAuthTokenCreatedMail extends Mailable
+final class OAuthTokenCreatedMail extends Mailable
 {
     use Queueable;
     use SerializesModels;
 
-    public Client $client;
-
     /**
      * OAuthTokenCreatedMail constructor.
-     *
-     * @param  Client  $client
      */
-    public function __construct(Client $client)
-    {
-        $this->client = $client;
-    }
+    public function __construct(
+        public Client $client,
+    ) {}
 
     /**
      * Build the message.
@@ -57,8 +51,6 @@ class OAuthTokenCreatedMail extends Mailable
      */
     public function build(): self
     {
-        return $this
-            ->markdown('emails.oauth-client-created')
-            ->subject((string)trans('email.oauth_created_subject'));
+        return $this->markdown('emails.oauth-client-created')->subject((string) trans('email.oauth_created_subject'));
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * BillDestroyService.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,20 +24,26 @@ declare(strict_types=1);
 
 namespace FireflyIII\Services\Internal\Destroy;
 
-use Exception;
+use FireflyIII\Models\Attachment;
 use FireflyIII\Models\Bill;
+use FireflyIII\Repositories\Attachment\AttachmentRepositoryInterface;
 
 /**
- * @codeCoverageIgnore
  * Class BillDestroyService
  */
-class BillDestroyService
+final class BillDestroyService
 {
-    /**
-     * @param  Bill  $bill
-     */
     public function destroy(Bill $bill): void
     {
+        $repository = app(AttachmentRepositoryInterface::class);
+        $repository->setUser($bill->user);
+
+        /** @var Attachment $attachment */
+        foreach ($bill->attachments()->get() as $attachment) {
+            $repository->destroy($attachment);
+        }
+        $bill->notes()->delete();
+
         $bill->delete();
     }
 }

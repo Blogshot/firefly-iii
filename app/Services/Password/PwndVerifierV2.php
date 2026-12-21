@@ -26,36 +26,27 @@ namespace FireflyIII\Services\Password;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
+use SensitiveParameter;
 
 /**
  * Class PwndVerifierV2.
- *
- * @codeCoverageIgnore
  */
-class PwndVerifierV2 implements Verifier
+final class PwndVerifierV2 implements Verifier
 {
     /**
      * Verify the given password against (some) service.
-     *
-     * @param  string  $password
-     *
-     * @return bool
      */
-    public function validPassword(string $password): bool
+    #[Override]
+    public function validPassword(#[SensitiveParameter] string $password): bool
     {
         // Yes SHA1 is unsafe but in this context its fine.
         $hash   = sha1($password);
         $prefix = substr($hash, 0, 5);
         $rest   = substr($hash, 5);
         $url    = sprintf('https://api.pwnedpasswords.com/range/%s', $prefix);
-        $opt    = [
-            'headers' => [
-                'User-Agent'  => sprintf('Firefly III v%s', config('firefly.version')),
-                'Add-Padding' => 'true',
-            ],
-            'timeout' => 3.1415,
-        ];
+        $opt    = ['headers' => ['User-Agent' => sprintf('Firefly III v%s', config('firefly.version')), 'Add-Padding' => 'true'], 'timeout' => 3.1415];
 
         Log::debug(sprintf('hash prefix is %s', $prefix));
         Log::debug(sprintf('rest is %s', $rest));

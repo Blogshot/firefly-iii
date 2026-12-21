@@ -1,4 +1,5 @@
 <?php
+
 /**
  * NullArrayObject.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,34 +25,29 @@ declare(strict_types=1);
 namespace FireflyIII\Support;
 
 use ArrayObject;
+use Override;
 
 /**
  * Class NullArrayObject
- *
- * @codeCoverageIgnore
  */
-class NullArrayObject extends ArrayObject
+final class NullArrayObject extends ArrayObject
 {
-    public $default = null;
-
     /**
      * NullArrayObject constructor.
      *
-     * @param  array  $array
-     * @param  null  $default
+     * @param null $default
      */
-    /* @phpstan-ignore-next-line */
-    public function __construct(array $array, $default = null)
-    {
+    public function __construct(
+        array $array,
+        public $default = null,
+    ) {
         parent::__construct($array);
-        $this->default = $default;
     }
 
     /**
-     * @param  mixed  $key
-     *
-     * @return mixed
+     * @param mixed $key
      */
+    #[Override]
     public function offsetGet($key): mixed
     {
         if ($this->offsetExists($key)) {

@@ -23,82 +23,52 @@ declare(strict_types=1);
 
 namespace FireflyIII\Repositories\Attachment;
 
-use Crypt;
 use Exception;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Factory\AttachmentFactory;
 use FireflyIII\Helpers\Attachments\AttachmentHelperInterface;
 use FireflyIII\Models\Attachment;
 use FireflyIII\Models\Note;
-use FireflyIII\User;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
+use FireflyIII\Support\System\SafeDecrypter;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\UnableToDeleteFile;
 use LogicException;
-use Log;
+use Override;
 
 /**
  * Class AttachmentRepository.
- *
  */
-class AttachmentRepository implements AttachmentRepositoryInterface
+final class AttachmentRepository implements AttachmentRepositoryInterface, UserGroupInterface
 {
-    /** @var User */
-    private $user;
+    use UserGroupTrait;
 
     /**
-     * @param  Attachment  $attachment
-     *
-     * @return bool
      * @throws Exception
      */
+    #[Override]
     public function destroy(Attachment $attachment): bool
     {
         /** @var AttachmentHelperInterface $helper */
         $helper = app(AttachmentHelperInterface::class);
 
-        $path = $helper->getAttachmentLocation($attachment);
+        $path   = $helper->getAttachmentLocation($attachment);
+
         try {
             Storage::disk('upload')->delete($path);
         } catch (UnableToDeleteFile $e) {
-            // @ignoreException
+            Log::error(sprintf('Unable to delete file "%s": %s', $path, $e->getMessage()));
         }
         $attachment->delete();
 
         return true;
     }
 
-    /**
-     * @param  Attachment  $attachment
-     *
-     * @return string
-     */
-    public function getContent(Attachment $attachment): string
-    {
-        // create a disk.
-        $disk               = Storage::disk('upload');
-        $file               = $attachment->fileName();
-        $unencryptedContent = '';
-
-        if ($disk->exists($file)) {
-            $encryptedContent = (string)$disk->get($file);
-
-            try {
-                $unencryptedContent = Crypt::decrypt($encryptedContent); // verified
-            } catch (DecryptException $e) {
-                $unencryptedContent = $encryptedContent;
-            }
-        }
-
-        return $unencryptedContent;
-    }
-
-    /**
-     * @param  Attachment  $attachment
-     *
-     * @return bool
-     */
+    #[Override]
     public function exists(Attachment $attachment): bool
     {
         /** @var Storage $disk */
@@ -107,95 +77,87 @@ class AttachmentRepository implements AttachmentRepositoryInterface
         return $disk->exists($attachment->fileName());
     }
 
-    /**
-     * @return Collection
-     */
+    #[Override]
     public function get(): Collection
     {
         return $this->user->attachments()->get();
     }
 
+    #[Override]
+    public function getContent(Attachment $attachment): string
+    {
+        // create a disk.
+        $disk               = Storage::disk('upload');
+        $file               = $attachment->fileName();
+        $unencryptedContent = '';
+
+        if ($disk->exists($file)) {
+            $encryptedContent = (string) $disk->get($file);
+
+            try {
+                $unencryptedContent = SafeDecrypter::decryptString($encryptedContent); // verified
+            } catch (DecryptException $e) {
+                Log::debug(sprintf('Could not decrypt attachment #%d but this is fine: %s', $attachment->id, $e->getMessage()));
+                $unencryptedContent = $encryptedContent;
+            }
+        }
+
+        return $unencryptedContent;
+    }
+
     /**
      * Get attachment note text or empty string.
-     *
-     * @param  Attachment  $attachment
-     *
-     * @return string|null
      */
+    #[Override]
     public function getNoteText(Attachment $attachment): ?string
     {
         $note = $attachment->notes()->first();
         if (null !== $note) {
-            return (string)$note->text;
+            return (string) $note->text;
         }
 
         return null;
     }
 
     /**
-     * @param  array  $data
-     *
-     * @return Attachment
      * @throws FireflyException
      */
+    #[Override]
     public function store(array $data): Attachment
     {
         /** @var AttachmentFactory $factory */
         $factory = app(AttachmentFactory::class);
         $factory->setUser($this->user);
-        $result = $factory->create($data);
-        if (null === $result) {
-            throw new FireflyException('Could not store attachment.');
-        }
 
-        return $result;
+        return $factory->create($data);
     }
 
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-    }
-
-    /**
-     * @param  Attachment  $attachment
-     * @param  array  $data
-     *
-     * @return Attachment
-     */
+    #[Override]
     public function update(Attachment $attachment, array $data): Attachment
     {
         if (array_key_exists('title', $data)) {
             $attachment->title = $data['title'];
         }
 
-        if (array_key_exists('filename', $data) && '' !== (string)$data['filename'] && $data['filename'] !== $attachment->filename) {
+        if (array_key_exists('filename', $data) && '' !== (string) $data['filename'] && $data['filename'] !== $attachment->filename) {
             $attachment->filename = $data['filename'];
         }
         // update model (move attachment)
         // should be validated already:
         if (array_key_exists('attachable_type', $data) && array_key_exists('attachable_id', $data)) {
-            $attachment->attachable_id   = (int)$data['attachable_id'];
-            $attachment->attachable_type = sprintf('FireflyIII\\Models\\%s', $data['attachable_type']);
+            $attachment->attachable_id   = (int) $data['attachable_id'];
+            $attachment->attachable_type = sprintf('FireflyIII\Models\%s', $data['attachable_type']);
         }
 
         $attachment->save();
         $attachment->refresh();
         if (array_key_exists('notes', $data)) {
-            $this->updateNote($attachment, (string)$data['notes']);
+            $this->updateNote($attachment, (string) $data['notes']);
         }
 
         return $attachment;
     }
 
-    /**
-     * @param  Attachment  $attachment
-     * @param  string  $note
-     *
-     * @return bool
-     */
     public function updateNote(Attachment $attachment, string $note): bool
     {
         if ('' === $note) {
@@ -210,7 +172,7 @@ class AttachmentRepository implements AttachmentRepositoryInterface
 
             return true;
         }
-        $dbNote = $attachment->notes()->first();
+        $dbNote       = $attachment->notes()->first();
         if (null === $dbNote) {
             $dbNote = new Note();
             $dbNote->noteable()->associate($attachment);

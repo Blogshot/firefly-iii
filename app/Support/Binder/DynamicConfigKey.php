@@ -1,4 +1,5 @@
 <?php
+
 /*
  * DynamicConfigKey.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -29,28 +30,33 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 /**
  * Class DynamicConfigKey
  */
-class DynamicConfigKey
+final class DynamicConfigKey
 {
-    public static array $accepted
-        = [
-            'configuration.is_demo_site',
-            'configuration.permission_update_check',
-            'configuration.single_user_mode',
-            'configuration.last_update_check',
-        ];
+    public static array $accepted = [
+        'configuration.is_demo_site', // boolean
+        'configuration.permission_update_check', // -1, 0 or 1 (never asked, no permission, permission)
+        'configuration.single_user_mode', // boolean
+        'configuration.last_update_check', // timestamp
+        'configuration.enable_exchange_rates', // boolean
+        'configuration.use_running_balance', // boolean
+        'configuration.enable_external_map', // boolean
+        'configuration.enable_external_rates', // boolean
+        'configuration.allow_webhooks', // boolean
+        'configuration.enable_batch_processing', // boolean
+        'configuration.valid_url_protocols', // string ("http,https")
+    ];
 
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return string
      * @throws NotFoundHttpException
+     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
     public static function routeBinder(string $value, Route $route): string
     {
         if (in_array($value, self::$accepted, true)) {
             return $value;
         }
+
         throw new NotFoundHttpException();
     }
 }

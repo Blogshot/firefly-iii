@@ -32,14 +32,12 @@ use Illuminate\Support\Facades\Auth;
 /**
  * Class IsAdmin.
  */
-class IsAdmin
+final class IsAdmin
 {
     /**
      * Handle an incoming request. Must be admin.
      *
-     * @param  Request  $request
-     * @param  Closure  $next
-     * @param  string|null  $guard
+     * @param null|string $guard
      *
      * @return mixed
      */
@@ -52,8 +50,10 @@ class IsAdmin
 
             return response()->redirectTo(route('login'));
         }
+
         /** @var User $user */
-        $user = auth()->user();
+        $user       = auth()->user();
+
         /** @var UserRepositoryInterface $repository */
         $repository = app(UserRepositoryInterface::class);
         if (!$repository->hasRole($user, 'owner')) {

@@ -27,37 +27,33 @@ use FireflyIII\Repositories\Attachment\AttachmentRepository;
 use FireflyIII\Repositories\Attachment\AttachmentRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class AttachmentServiceProvider.
  */
-class AttachmentServiceProvider extends ServiceProvider
+final class AttachmentServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
-        $this->app->bind(
-            AttachmentRepositoryInterface::class,
-            function (Application $app) {
-                /** @var AttachmentRepositoryInterface $repository */
-                $repository = app(AttachmentRepository::class);
-                // reference to auth is not understood by phpstan.
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+        $this->app->bind(static function (Application $app): AttachmentRepositoryInterface {
+            /** @var AttachmentRepositoryInterface $repository */
+            $repository = app(AttachmentRepository::class);
+            // reference to auth is not understood by phpstan.
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 }

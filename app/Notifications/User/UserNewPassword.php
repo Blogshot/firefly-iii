@@ -24,60 +24,85 @@ declare(strict_types=1);
 
 namespace FireflyIII\Notifications\User;
 
+use FireflyIII\Notifications\ReturnsAvailableChannels;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Messages\SlackMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\Request;
+use NotificationChannels\Pushover\PushoverMessage;
 
-class UserNewPassword extends Notification
+/**
+ * Class UserNewPassword
+ */
+final class UserNewPassword extends Notification
 {
     use Queueable;
 
-    private string $url;
+    public function __construct(
+        private string $url,
+    ) {}
 
     /**
-     * Create a new notification instance.
-     *
-     * @return void
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function __construct(string $url)
+    public function toArray(User $notifiable): array
     {
-        $this->url = $url;
+        return [];
     }
 
     /**
-     * Get the array representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return array
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toArray($notifiable)
+    public function toMail(User $notifiable): MailMessage
     {
-        return [
-            //
-        ];
+        $ip        = Request::ip();
+        $host      = Steam::getHostName($ip);
+        $userAgent = Request::userAgent();
+        $time      = now(config('app.timezone'))->isoFormat((string) trans('config.date_time_js'));
+
+        return new MailMessage()
+            ->markdown('emails.password', [
+                'url'       => $this->url,
+                'ip'        => $ip,
+                'host'      => $host,
+                'userAgent' => $userAgent,
+                'time'      => $time,
+            ])
+            ->subject((string) trans('email.reset_pw_subject'))
+        ;
+    }
+
+    //    public function toNtfy(User $notifiable): Message
+    //    {
+    //        $settings = ReturnsSettings::getSettings('ntfy', 'user', $notifiable);
+    //        $message  = new Message();
+    //        $message->topic($settings['ntfy_topic']);
+    //        $message->body((string) trans('email.reset_pw_message'));
+    //
+    //        return $message;
+    //    }
+
+    /**
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+     */
+    public function toPushover(User $notifiable): PushoverMessage
+    {
+        return PushoverMessage::create((string) trans('email.reset_pw_message'));
     }
 
     /**
-     * Get the mail representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return MailMessage
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toMail($notifiable)
+    public function toSlack(User $notifiable): SlackMessage
     {
-        return (new MailMessage())
-            ->markdown('emails.password', ['url' => $this->url])
-            ->subject((string)trans('email.reset_pw_subject'));
+        return new SlackMessage()->content((string) trans('email.reset_pw_message'));
     }
 
-    /**
-     * Get the notification's delivery channels.
-     *
-     * @param  mixed  $notifiable
-     * @return array
-     */
-    public function via($notifiable)
+    public function via(User $notifiable): array
     {
-        return ['mail'];
+        return ReturnsAvailableChannels::returnChannels('user', $notifiable);
     }
 }

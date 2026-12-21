@@ -23,11 +23,12 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers;
 
-use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Http\Requests\NewUserFormRequest;
-use FireflyIII\Models\AccountType;
+use FireflyIII\Models\TransactionCurrency;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Currency\CurrencyRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\Support\Http\Controllers\CreateStuff;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
@@ -37,12 +38,11 @@ use Illuminate\View\View;
 /**
  * Class NewUserController.
  */
-class NewUserController extends Controller
+final class NewUserController extends Controller
 {
     use CreateStuff;
 
-    /** @var AccountRepositoryInterface The account repository */
-    private $repository;
+    private AccountRepositoryInterface $repository;
 
     /**
      * NewUserController constructor.
@@ -51,77 +51,70 @@ class NewUserController extends Controller
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                $this->repository = app(AccountRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            $this->repository = app(AccountRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Form the user gets when he has no data in the system.
      *
-     * @return RedirectResponse|Redirector|Factory|View
+     * @return Factory|RedirectResponse|View
      */
-    public function index()
+    public function index(): Factory|\Illuminate\Contracts\View\View|Redirector|RedirectResponse
     {
-        app('view')->share('title', (string)trans('firefly.welcome'));
-        app('view')->share('mainTitleIcon', 'fa-fire');
+        app('view')->share('title', (string) trans('firefly.welcome'));
+        app('view')->share('mainTitleIcon', 'bi-fire');
 
-        $types = config('firefly.accountTypesByIdentifier.asset');
-        $count = $this->repository->count($types);
+        $types     = config('firefly.accountTypesByIdentifier.asset');
+        $count     = $this->repository->count($types);
 
         $languages = [];
 
         if ($count > 0) {
             return redirect(route('index'));
         }
+        $language  = config('firefly.default_language') ?? config('firefly.default_preferences.language');
 
-        return view('new-user.index', compact('languages'));
+        return view('new-user.index', ['languages' => $languages, 'language' => $language]);
     }
 
     /**
      * Store his new settings.
-     *
-     * @param  NewUserFormRequest  $request
-     * @param  CurrencyRepositoryInterface  $currencyRepository
-     *
-     * @return RedirectResponse|Redirector
-     * @throws FireflyException
      */
-    public function submit(NewUserFormRequest $request, CurrencyRepositoryInterface $currencyRepository)
+    public function submit(NewUserFormRequest $request, CurrencyRepositoryInterface $currencyRepository): RedirectResponse
     {
-        $language = $request->convertString('language');
+        $language      = $request->convertString('language');
         if (!array_key_exists($language, config('firefly.languages'))) {
             $language = 'en_US';
         }
 
         // set language preference:
-        app('preferences')->set('language', $language);
+        Preferences::set('language', $language);
         // Store currency preference from input:
-        $currency = $currencyRepository->find((int)$request->input('amount_currency_id_bank_balance'));
+        $currency      = $currencyRepository->find((int) $request->input('amount_currency_id_bank_balance'));
 
         // if is null, set to EUR:
-        if (null === $currency) {
-            $currency = $currencyRepository->findByCodeNull('EUR');
+        if (!$currency instanceof TransactionCurrency) {
+            $currency = $currencyRepository->findByCode('EUR');
         }
         $currencyRepository->enable($currency);
 
-        $this->createAssetAccount($request, $currency);              // create normal asset account
+        $this->createAssetAccount($request, $currency); // create normal asset account
         $this->createSavingsAccount($request, $currency, $language); // create savings account
-        $this->createCashWalletAccount($currency, $language);        // create cash wallet account
+        $this->createCashWalletAccount($currency, $language); // create cash wallet account
 
         // store currency preference:
-        app('preferences')->set('currencyPreference', $currency->code);
+        $currencyRepository->makePrimary($currency);
 
         // store frontpage preferences:
-        $accounts = $this->repository->getAccountsByType([AccountType::ASSET])->pluck('id')->toArray();
-        app('preferences')->set('frontPageAccounts', $accounts);
+        $accounts      = $this->repository->getAccountsByType([AccountTypeEnum::ASSET->value])->pluck('id')->toArray();
+        Preferences::set('frontpageAccounts', $accounts);
 
         // mark.
-        app('preferences')->mark();
+        Preferences::mark();
 
         // set default optional fields:
         $visibleFields = [
@@ -135,10 +128,10 @@ class NewUserController extends Controller
             'notes'              => true,
             'attachments'        => true,
         ];
-        app('preferences')->set('transaction_journal_optional_fields', $visibleFields);
+        Preferences::set('transaction_journal_optional_fields', $visibleFields);
 
-        session()->flash('success', (string)trans('firefly.stored_new_accounts_new_user'));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.stored_new_accounts_new_user'));
+        Preferences::mark();
 
         return redirect(route('index'));
     }

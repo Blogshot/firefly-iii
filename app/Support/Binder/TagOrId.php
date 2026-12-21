@@ -26,20 +26,16 @@ namespace FireflyIII\Support\Binder;
 use FireflyIII\Models\Tag;
 use FireflyIII\Repositories\Tag\TagRepositoryInterface;
 use Illuminate\Routing\Route;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class TagOrId.
  */
-class TagOrId implements BinderInterface
+final class TagOrId implements BinderInterface
 {
-    /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return Tag
-     */
+    #[Override]
     public static function routeBinder(string $value, Route $route): Tag
     {
         if (auth()->check()) {
@@ -47,17 +43,19 @@ class TagOrId implements BinderInterface
             $repository = app(TagRepositoryInterface::class);
             $repository->setUser(auth()->user());
 
-            $result = $repository->findByTag($value);
+            $result     = $repository->findByTag($value);
             if (null === $result) {
-                $result = $repository->find((int)$value);
+                $result = $repository->find(clamp((int) $value, 0, 2_147_483_646));
             }
             if (null !== $result) {
                 return $result;
             }
             Log::error('TagOrId: tag not found.');
+
             throw new NotFoundHttpException();
         }
         Log::error('TagOrId: user is not logged in.');
+
         throw new NotFoundHttpException();
     }
 }

@@ -25,32 +25,30 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Controllers\Webhooks;
 
 use FireflyIII\Http\Controllers\Controller;
+use FireflyIII\Support\Facades\AppConfiguration;
 use Illuminate\Contracts\View\Factory;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class CreateController
  */
-class CreateController extends Controller
+final class CreateController extends Controller
 {
-    /**
-     *
-     */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-bolt');
-                app('view')->share('subTitleIcon', 'fa-plus');
-                app('view')->share('title', (string)trans('firefly.webhooks'));
-                app('view')->share('subTitle', (string)trans('firefly.create_new_webhook'));
+        $this->middleware(static function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-lightning');
+            app('view')->share('subTitleIcon', 'bi-plus');
+            app('view')->share('title', (string) trans('firefly.webhooks'));
+            app('view')->share('subTitle', (string) trans('firefly.create_new_webhook'));
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
@@ -58,9 +56,15 @@ class CreateController extends Controller
      *
      * @return Factory|View
      */
-    public function index()
+    public function index(): Factory|\Illuminate\Contracts\View\View
     {
-        $previousUrl = $this->rememberPreviousUrl('webhooks.create.url');
-        return view('webhooks.create', compact('previousUrl'));
+        if (false === AppConfiguration::get('allow_webhooks', config('firefly.allow_webhooks'))->data) {
+            Log::channel('audit')->warning('User visits webhook create page, but webhooks are DISABLED.');
+
+            throw new NotFoundHttpException('Webhooks are not enabled.');
+        }
+        Log::channel('audit')->info('User visits webhook create page.');
+
+        return view('webhooks.create', ['from' => $this->requestFrom]);
     }
 }

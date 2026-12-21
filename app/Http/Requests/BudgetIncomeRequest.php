@@ -23,30 +23,38 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Requests;
 
+use FireflyIII\Rules\IsValidPositiveAmount;
 use FireflyIII\Support\Request\ChecksLogin;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class BudgetIncomeRequest.
- *
- * @codeCoverageIgnore
  */
-class BudgetIncomeRequest extends FormRequest
+final class BudgetIncomeRequest extends FormRequest
 {
     use ChecksLogin;
 
+    protected array $acceptedRoles = [];
+
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
         // fixed
         return [
-            'amount' => 'numeric|required|min:0|max:1000000000',
-            'start'  => 'required|date|before:end',
-            'end'    => 'required|date|after:start',
+            'amount' => ['required', new IsValidPositiveAmount()],
+            'start'  => ['required', 'date', 'before:end'],
+            'end'    => ['required', 'date', 'after:start'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

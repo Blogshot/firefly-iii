@@ -29,27 +29,23 @@ use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Repositories\Account\AccountTaskerInterface;
 use FireflyIII\Support\CacheProperties;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Class AccountController.
  */
-class AccountController extends Controller
+final class AccountController extends Controller
 {
     /**
      * Show partial overview for account balances.
      *
-     * @param  Collection  $accounts
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return mixed|string
+     * @throws FireflyException
      */
-    public function general(Collection $accounts, Carbon $start, Carbon $end)
+    public function general(Collection $accounts, Carbon $start, Carbon $end): string
     {
         // chart properties for cache:
-        $cache = new CacheProperties();
+        $cache         = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty('account-report');
@@ -61,11 +57,14 @@ class AccountController extends Controller
         /** @var AccountTaskerInterface $accountTasker */
         $accountTasker = app(AccountTaskerInterface::class);
         $accountReport = $accountTasker->getAccountReport($accounts, $start, $end);
+
         try {
-            $result = view('reports.partials.accounts', compact('accountReport'))->render();
+            $result = view('reports.partials.accounts', ['accountReport' => $accountReport])->render();
         } catch (Throwable $e) {
-            Log::debug(sprintf('Could not render reports.partials.accounts: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            Log::error(sprintf('Could not render reports.partials.accounts: %s', $e->getMessage()));
+            Log::error($e->getTraceAsString());
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 

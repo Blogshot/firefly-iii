@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CreateController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,163 +24,159 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers\Account;
 
-use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Helpers\Attachments\AttachmentHelperInterface;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\AccountFormRequest;
-use FireflyIII\Models\AccountType;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
+use FireflyIII\Repositories\ObjectGroup\ObjectGroupRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\Support\Http\Controllers\ModelInformation;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Log;
-use Psr\Container\ContainerExceptionInterface;
-use Psr\Container\NotFoundExceptionInterface;
 
 /**
- *
  * Class CreateController
  */
-class CreateController extends Controller
+final class CreateController extends Controller
 {
     use ModelInformation;
 
-    private AttachmentHelperInterface  $attachments;
+    private AttachmentHelperInterface $attachments;
     private AccountRepositoryInterface $repository;
+    private ObjectGroupRepositoryInterface $objectGroupRepository;
 
     /**
      * CreateController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-credit-card');
-                app('view')->share('title', (string)trans('firefly.accounts'));
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-credit-card');
+            app('view')->share('title', (string) trans('firefly.accounts'));
 
-                $this->repository  = app(AccountRepositoryInterface::class);
-                $this->attachments = app(AttachmentHelperInterface::class);
+            $this->repository            = app(AccountRepositoryInterface::class);
+            $this->attachments           = app(AttachmentHelperInterface::class);
+            $this->objectGroupRepository = app(ObjectGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Create a new account.
      *
-     * @param  Request  $request
-     * @param  string  $objectType
-     *
      * @return Factory|View
      */
-    public function create(Request $request, string $objectType)
+    public function create(Request $request, string $objectType): Factory|\Illuminate\Contracts\View\View
     {
-        $defaultCurrency     = app('amount')->getDefaultCurrency();
-        $subTitleIcon        = config(sprintf('firefly.subIconsByIdentifier.%s', $objectType));
-        $subTitle            = (string)trans(sprintf('firefly.make_new_%s_account', $objectType));
-        $roles               = $this->getRoles();
-        $liabilityTypes      = $this->getLiabilityTypes();
-        $hasOldInput         = null !== $request->old('_token');
-        $locations           = [
+        $subTitleIcon              = config(sprintf('firefly.subIconsByIdentifier.%s', $objectType));
+        $subTitle                  = (string) trans(sprintf('firefly.make_new_%s_account', $objectType));
+        $roles                     = $this->getRoles();
+        $liabilityTypes            = $this->getLiabilityTypes();
+        $hasOldInput               = null !== $request->old('_token');
+        $locations                 = [
             'location' => [
                 'latitude'     => $hasOldInput ? old('location_latitude') : config('firefly.default_location.latitude'),
                 'longitude'    => $hasOldInput ? old('location_longitude') : config('firefly.default_location.longitude'),
                 'zoom_level'   => $hasOldInput ? old('location_zoom_level') : config('firefly.default_location.zoom_level'),
-                'has_location' => $hasOldInput ? 'true' === old('location_has_location') : false,
+                'has_location' => $hasOldInput && 'true' === old('location_has_location'),
             ],
         ];
-        $liabilityDirections = [
-            'debit'  => trans('firefly.liability_direction_debit'),
-            'credit' => trans('firefly.liability_direction_credit'),
-        ];
+        $liabilityDirections       = ['debit' => trans('firefly.liability_direction_debit'), 'credit' => trans('firefly.liability_direction_credit')];
 
         // interest calculation periods:
-        $interestPeriods = [
-            'daily'   => (string)trans('firefly.interest_calc_daily'),
-            'monthly' => (string)trans('firefly.interest_calc_monthly'),
-            'yearly'  => (string)trans('firefly.interest_calc_yearly'),
+        $interestPeriods           = [];
+        foreach (config('firefly.interest_periods') as $period) {
+            $interestPeriods[$period] = trans(sprintf('firefly.interest_calc_%s', $period));
+        }
+
+        $preFilled                 = [
+            'currency_id'          => $this->primaryCurrency->id,
+            'include_net_worth'    => !$hasOldInput || (bool) $request->old('include_net_worth'),
+            'is_payment_processor' => (bool) $request->old('is_payment_processor'),
         ];
 
-        // pre fill some data
-        $request->session()->flash(
-            'preFilled',
-            [
-                'currency_id'       => $defaultCurrency->id,
-                'include_net_worth' => $hasOldInput ? (bool)$request->old('include_net_worth') : true,
-            ]
-        );
-
-        // put previous url in session if not redirect from store (not "create another").
-        if (true !== session('accounts.create.fromStore')) {
-            $this->rememberPreviousUrl('accounts.create.url');
+        // find object group
+        $objectGroupId             = (int) $request->query('object_group_id', 0);
+        $objectGroupName           = '';
+        if (0 !== $objectGroupId) {
+            $objectGroup = $this->objectGroupRepository->find($objectGroupId);
+            if (null !== $objectGroup) {
+                $objectGroupName = $objectGroup->title;
+            }
         }
-        $request->session()->forget('accounts.create.fromStore');
+        $preFilled['object_group'] = $objectGroupName;
+
+        // prefill some data
+        $request->session()->flash('preFilled', $preFilled);
+        // issue #8321
+        $showNetWorth              = true;
+        if ('liabilities' !== $objectType && 'asset' !== $objectType) {
+            $showNetWorth = false;
+        }
+
         Log::channel('audit')->info('Creating new account.');
 
-        return view(
-            'accounts.create',
-            compact('subTitleIcon', 'liabilityDirections', 'locations', 'objectType', 'interestPeriods', 'subTitle', 'roles', 'liabilityTypes')
-        );
+        return view('accounts.create', [
+            'subTitleIcon'        => $subTitleIcon,
+            'from'                => $this->requestFrom,
+            'liabilityDirections' => $liabilityDirections,
+            'showNetWorth'        => $showNetWorth,
+            'locations'           => $locations,
+            'objectType'          => $objectType,
+            'interestPeriods'     => $interestPeriods,
+            'subTitle'            => $subTitle,
+            'roles'               => $roles,
+            'liabilityTypes'      => $liabilityTypes,
+        ]);
     }
 
-    /**
-     * Store the new account.
-     *
-     * @param  AccountFormRequest  $request
-     *
-     * @return RedirectResponse|Redirector
-     * @throws FireflyException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
-     */
-    public function store(AccountFormRequest $request)
+    public function store(AccountFormRequest $request): RedirectResponse
     {
-        $data    = $request->getAccountData();
-        $account = $this->repository->store($data);
-        $request->session()->flash('success', (string)trans('firefly.stored_new_account', ['name' => $account->name]));
-        app('preferences')->mark();
+        $data      = $request->getAccountData();
+        $account   = $this->repository->store($data);
+        $request->session()->flash('success', (string) trans('firefly.stored_new_account', ['name' => $account->name]));
+        Preferences::mark();
 
         Log::channel('audit')->info('Stored new account.', $data);
 
         // update preferences if necessary:
-        $frontPage = app('preferences')->get('frontPageAccounts', [])->data;
-        if (AccountType::ASSET === $account->accountType->type) {
-            $frontPage[] = $account->id;
-            app('preferences')->set('frontPageAccounts', $frontPage);
+        $frontpage = Preferences::get('frontpageAccounts', [])->data;
+        if (!is_array($frontpage)) {
+            $frontpage = [];
+        }
+        if (AccountTypeEnum::ASSET->value === $account->accountType->type) {
+            $frontpage[] = $account->id;
+            Preferences::set('frontpageAccounts', $frontpage);
         }
 
         // store attachment(s):
-        /** @var array $files */
-        $files = $request->hasFile('attachments') ? $request->file('attachments') : null;
+        /** @var null|array $files */
+        $files     = $request->hasFile('attachments') ? $request->file('attachments') : null;
         if (null !== $files && !auth()->user()->hasRole('demo')) {
             $this->attachments->saveAttachmentsForModel($account, $files);
         }
         if (null !== $files && auth()->user()->hasRole('demo')) {
-            session()->flash('info', (string)trans('firefly.no_att_demo_user'));
+            Log::channel('audit')->warning(sprintf('The demo user is trying to upload attachments in %s.', __METHOD__));
+            session()->flash('info', (string) trans('firefly.no_att_demo_user'));
         }
 
         if (count($this->attachments->getMessages()->get('attachments')) > 0) {
             $request->session()->flash('info', $this->attachments->getMessages()->get('attachments'));
         }
 
-        // redirect to previous URL.
-        $redirect = redirect($this->getPreviousUrl('accounts.create.url'));
-        if (1 === (int)$request->get('create_another')) {
-            // set value so create routine will not overwrite URL:
-            $request->session()->put('accounts.create.fromStore', true);
-
-            $redirect = redirect(route('accounts.create', [$request->input('objectType')]))->withInput();
+        if (1 === (int) $request->input('create_another')) {
+            return redirect(route('accounts.create', [$request->input('objectType')]).'?_from='.$this->requestFrom)->withInput();
         }
 
-        return $redirect;
+        // multi-tab redirect
+        return redirect(route('index').$this->postFrom);
     }
 }

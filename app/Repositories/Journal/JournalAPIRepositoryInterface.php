@@ -1,4 +1,5 @@
 <?php
+
 /**
  * JournalAPIRepositoryInterface.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,54 +24,43 @@ declare(strict_types=1);
 
 namespace FireflyIII\Repositories\Journal;
 
+use FireflyIII\Enums\UserRoleEnum;
 use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionJournal;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\User;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Collection;
 
 /**
  * Interface JournalAPIRepositoryInterface
+ *
+ * @method setUserGroup(UserGroup $group)
+ * @method getUserGroup()
+ * @method getUser()
+ * @method checkUserGroupAccess(UserRoleEnum $role)
+ * @method setUser(null|Authenticatable|User $user)
+ * @method setUserGroupById(int $userGroupId)
  */
 interface JournalAPIRepositoryInterface
 {
     /**
      * Returns transaction by ID. Used to validate attachments.
-     *
-     * @param  int  $transactionId
-     *
-     * @return Transaction|null
      */
     public function findTransaction(int $transactionId): ?Transaction;
 
     /**
      * Return all attachments for journal.
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return Collection
      */
     public function getAttachments(TransactionJournal $journal): Collection;
 
     /**
      * Return all journal links for journal.
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return Collection
      */
     public function getJournalLinks(TransactionJournal $journal): Collection;
 
     /**
      * Get all piggy bank events for a journal.
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return Collection
      */
     public function getPiggyBankEvents(TransactionJournal $journal): Collection;
-
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user);
 }

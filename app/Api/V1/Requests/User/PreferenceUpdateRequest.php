@@ -28,14 +28,16 @@ use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
 use Illuminate\Foundation\Http\FormRequest;
 
-class PreferenceUpdateRequest extends FormRequest
+/**
+ * Class PreferenceUpdateRequest
+ */
+final class PreferenceUpdateRequest extends FormRequest
 {
     use ChecksLogin;
     use ConvertsDataTypes;
 
-    /**
-     * @return array
-     */
+    protected array $acceptedRoles = [];
+
     public function getAll(): array
     {
         $array = [
@@ -49,19 +51,16 @@ class PreferenceUpdateRequest extends FormRequest
             $array['data'] = false;
         }
         if (is_numeric($array['data'])) {
-            $array['data'] = (float)$array['data']; // intentional float.
+            $array['data'] = (float) $array['data']; // intentional float.
         }
 
         return $array;
     }
 
-    /**
-     * @return string[]
-     */
     public function rules(): array
     {
         return [
-            'data' => 'required',
+            'data' => ['required', 'nullable'],
         ];
     }
 }

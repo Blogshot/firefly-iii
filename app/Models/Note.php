@@ -23,66 +23,65 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Override;
 
 /**
- * FireflyIII\Models\Note
+ * @property int           $id
+ * @property null|Carbon   $created_at
+ * @property null|Carbon   $updated_at
+ * @property null|Carbon   $deleted_at
+ * @property int           $noteable_id
+ * @property string        $noteable_type
+ * @property null|string   $title
+ * @property null|string   $text
+ * @property Builder|Model $noteable
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $noteable_id
- * @property string $noteable_type
- * @property string|null $title
- * @property string|null $text
- * @property-read Model|Eloquent $noteable
- * @method static \Illuminate\Database\Eloquent\Builder|Note newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|Note newQuery()
- * @method static Builder|Note onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|Note query()
- * @method static \Illuminate\Database\Eloquent\Builder|Note whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Note whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Note whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Note whereNoteableId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Note whereNoteableType($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Note whereText($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Note whereTitle($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Note whereUpdatedAt($value)
- * @method static Builder|Note withTrashed()
- * @method static Builder|Note withoutTrashed()
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note whereNoteableId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note whereNoteableType($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note whereText($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note whereTitle($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Note withoutTrashed()
  */
-class Note extends Model
+final class Note extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-        ];
-    /** @var array Fields that can be filled */
+    #[Override]
     protected $fillable = ['title', 'text', 'noteable_id', 'noteable_type'];
 
     /**
-     * @codeCoverageIgnore
-     *
      * Get all the owning noteable models.
      */
     public function noteable(): MorphTo
     {
         return $this->morphTo();
+    }
+
+    public function noteableId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime', 'deleted_at' => 'datetime'];
     }
 }

@@ -18,36 +18,49 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/** global: triggerCount, actionCount */
+
+var autocompletes = {};
 
 $(function () {
     "use strict";
     $(".content-wrapper form input:enabled:visible:first").first().focus().select();
     if (triggerCount > 0) {
-        console.log('trigger count is larger than zero, call onAddNewTrigger.');
+        //console.log('trigger count is larger than zero, call onAddNewTrigger.');
         onAddNewTrigger();
     }
 
     if (actionCount > 0) {
-        console.log('action count is larger than zero, call onAddNewAction.');
+        //console.log('action count is larger than zero, call onAddNewAction.');
         onAddNewAction();
     }
 
     if (triggerCount === 0) {
-        console.log('trigger count is zero, add trigger.');
+        //console.log('trigger count is zero, add trigger.');
         addNewTrigger();
     }
     if (actionCount === 0) {
-        console.log('action count is zero, add action.');
+        //console.log('action count is zero, add action.');
         addNewAction();
     }
-
+    makeRuleStrict();
     $('.add_rule_trigger').click(addNewTrigger);
     $('.add_rule_action').click(addNewAction);
+    $('#ffInput_strict').change(makeRuleStrict);
     $('.test_rule_triggers').click(testRuleTriggers);
     $('.remove-trigger').unbind('click').click(removeTrigger);
     $('.remove-action').unbind('click').click(removeAction);
 });
+
+function makeRuleStrict() {
+    var value = $('#ffInput_strict').is(':checked');
+    if (value) {
+        // is checked, stop processing triggers is not relevant.
+        $('.trigger-stop-processing').prop('checked', false);
+        $('.trigger-stop-processing').prop('disabled', true);
+        return;
+    }
+    $('.trigger-stop-processing').prop('disabled', false);
+}
 
 /**
  * This method triggers when a new trigger must be added to the form.
@@ -126,7 +139,7 @@ function removeTrigger(e) {
     // remove grand parent:
     target.parent().parent().remove();
 
-    // if now at zero, immediatly add one again:
+    // if now at zero, immediately add one again:
     if ($('.rule-trigger-tbody tr').length === 0) {
         addNewTrigger();
     }
@@ -147,7 +160,7 @@ function removeAction(e) {
     // remove grand parent:
     target.parent().parent().remove();
 
-    // if now at zero, immediatly add one again:
+    // if now at zero, immediately add one again:
     if ($('.rule-action-tbody tr').length === 0) {
         addNewAction();
     }
@@ -181,6 +194,7 @@ function onAddNewAction() {
         console.log('Trigger updateActionInput() for select ' + select);
         updateActionInput(select);
     });
+    makeRuleStrict();
 }
 
 /**
@@ -207,6 +221,7 @@ function onAddNewTrigger() {
         console.log('Trigger updateTriggerInput() for select ' + select);
         updateTriggerInput(select);
     });
+    makeRuleStrict();
 }
 
 /**
@@ -234,14 +249,20 @@ function updateActionInput(selectList) {
         case 'clear_budget':
         case 'append_descr_to_notes':
         case 'append_notes_to_descr':
+        case 'switch_accounts':
         case 'move_descr_to_notes':
         case 'move_notes_to_descr':
         case 'clear_notes':
         case 'delete_transaction':
+        case 'set_source_to_cash':
+        case 'set_destination_to_cash':
         case 'remove_all_tags':
             console.log('Select list value is ' + selectList.val() + ', so input needs to be disabled.');
             inputResult.prop('disabled', true);
-            inputResult.typeahead('destroy');
+            if (autocompletes[inputResult[0].name] !== undefined) {
+                console.log('Must destroy AC at ', inputResult[0].name);
+                autocompletes[inputResult[0].name].destroy();
+            }
             break;
         case 'set_budget':
             console.log('Select list value is ' + selectList.val() + ', so input needs auto complete.');
@@ -283,7 +304,10 @@ function updateActionInput(selectList) {
             break;
         default:
             console.log('Select list value is ' + selectList.val() + ', destroy auto complete, do nothing else.');
-            inputResult.typeahead('destroy');
+            if (autocompletes[inputResult[0].name] !== undefined) {
+                console.log('Must destroy AC at ', inputResult[0].name);
+                autocompletes[inputResult[0].name].destroy();
+            }
             break;
     }
 }
@@ -320,6 +344,13 @@ function updateTriggerInput(selectList) {
             console.log('Select list value is ' + selectList.val() + ', so input needs auto complete.');
             createAutoComplete(inputResult, 'api/v1/autocomplete/tags');
             break;
+        case 'bill_contains':
+        case 'bill_ends':
+        case 'bill_is':
+        case 'bill_starts':
+            console.log('Select list value is ' + selectList.val() + ', so input needs auto complete.');
+            createAutoComplete(inputResult, 'api/v1/autocomplete/bills');
+            break;
         case 'budget_is':
             console.log('Select list value is ' + selectList.val() + ', so input needs auto complete.');
             createAutoComplete(inputResult, 'api/v1/autocomplete/budgets');
@@ -340,6 +371,8 @@ function updateTriggerInput(selectList) {
             createAutoComplete(inputResult, 'api/v1/autocomplete/transactions');
             break;
         case 'has_no_category':
+        case 'no_external_id':
+        case 'any_external_id':
         case 'has_any_category':
         case 'has_no_budget':
         case 'has_any_budget':
@@ -360,12 +393,15 @@ function updateTriggerInput(selectList) {
         case 'any_external_url':
             console.log('Select list value is ' + selectList.val() + ', so input needs to be disabled.');
             inputResult.prop('disabled', true);
-            inputResult.typeahead('destroy');
+            if (autocompletes[inputResult[0].name] !== undefined) {
+                console.log('Must destroy AC at ', inputResult[0].name);
+                autocompletes[inputResult[0].name].destroy();
+            }
             break;
         case 'currency_is':
         case 'foreign_currency_is':
             console.log('Select list value is ' + selectList.val() + ', so input needs auto complete.');
-            createAutoComplete(inputResult, 'api/v1/autocomplete/currencies-with-code');
+            createAutoComplete(inputResult, 'api/v1/autocomplete/currencies');
             break;
         case 'amount_less':
         case 'amount_more':
@@ -376,7 +412,10 @@ function updateTriggerInput(selectList) {
             break;
         default:
             console.log('Select list value is ' + selectList.val() + ', destroy auto complete, do nothing else.');
-            inputResult.typeahead('destroy');
+            if (autocompletes[inputResult[0].name] !== undefined) {
+                console.log('Must destroy AC at ', inputResult[0].name);
+                autocompletes[inputResult[0].name].destroy();
+            }
             break;
     }
 }
@@ -387,8 +426,9 @@ function updateTriggerInput(selectList) {
  * @param URL
  */
 function createAutoComplete(input, URL) {
-    console.log('Now in createAutoComplete("' + URL + '").');
-    input.typeahead('destroy');
+
+    var inputItem = document.getElementsByName(input.prop('name'))[0];
+    console.log('Create AC at "' + inputItem.name + '".');
 
     // append URL:
     var lastChar = URL[URL.length - 1];
@@ -396,43 +436,53 @@ function createAutoComplete(input, URL) {
     if ('&' === lastChar) {
         urlParamSplit = '';
     }
-    var source = new Bloodhound({
-        datumTokenizer: Bloodhound.tokenizers.obj.whitespace('name'),
-        queryTokenizer: Bloodhound.tokenizers.whitespace,
-        prefetch: {
-            url: URL + urlParamSplit + 'uid=' + uid,
-            filter: function (list) {
-                return $.map(list, function (item) {
-                    return {name: item.name};
+
+    var finalURL = URL + urlParamSplit + 'query=';
+
+    autocompletes[inputItem.name] = new BootstrapSimpleAutocomplete(inputItem, {
+        fetchFunction: function (query) {
+            // Custom data fetching logic
+            return fetch(finalURL + encodeURIComponent(query),
+                {
+                    method: 'GET',
+                    credentials: 'include',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': token
+                    },
+                }
+            )
+                .then((response) => response.json())
+                .then((data) => {
+                    var result = [];
+                    for (var i in data) {
+                        if (data.hasOwnProperty(i)) {
+                            result.push(data[i].name);
+                        }
+                    }
+                    // Process data if needed
+                    return result;
                 });
-            }
         },
-        remote: {
-            url: URL + urlParamSplit + 'query=%QUERY&uid=' + uid,
-            wildcard: '%QUERY',
-            filter: function (list) {
-                return $.map(list, function (item) {
-                    return {name: item.name};
-                });
-            }
-        }
     });
-    source.initialize();
-    input.typeahead({hint: true, highlight: true,}, {source: source, displayKey: 'name', autoSelect: false});
+    console.log('Number of ACs:', Object.keys(autocompletes).length);
+
 }
 
 function testRuleTriggers() {
     "use strict";
-
+    console.log('testRuleTriggers');
     // find the button:
-    var button = $('.test_rule_triggers');
+    $('.test_rule_triggers em').removeClass('bi-flask').addClass('bi-hourglass');
+    // $('.test_rule_triggers span').text = testRuleTriggersText;
 
     // replace with spinner. fa-spin fa-spinner
-    button.html('<span class="fa fa-spin fa-spinner"></span> ' + testRuleTriggersText);
-    button.attr('disabled', 'disabled');
+    // button.html('<span class="bi bi-hourglass"></span> ' + testRuleTriggersText);
+    $('.test_rule_triggers').attr('disabled', 'disabled');
 
     // Serialize all trigger data
-    var triggerData = $('.content').find("#ffInput_strict, .rule-trigger-tbody input[type=text], .rule-trigger-tbody input[type=number], .rule-trigger-tbody input[type=checkbox], .rule-trigger-tbody select").serializeArray();
+    var triggerData = $('.app-content').find("#ffInput_strict, .rule-trigger-tbody input[type=text], .rule-trigger-tbody input[type=number], .rule-trigger-tbody input[type=checkbox], .rule-trigger-tbody select").serializeArray();
 
     console.log('Found the following trigger data: ');
     console.log(triggerData);
@@ -440,10 +490,10 @@ function testRuleTriggers() {
     // Find a list of existing transactions that match these triggers
     $.get('rules/test', triggerData).done(function (data) {
         var modal = $("#testTriggerModal");
+        console.log('here we are');
 
         // Set title and body
         modal.find(".transactions-list").html(data.html);
-        button.attr('disabled', '');
         // Show warning if appropriate
         if (data.warning) {
             modal.find(".transaction-warning .warning-contents").text(data.warning);
@@ -451,10 +501,8 @@ function testRuleTriggers() {
         } else {
             modal.find(".transaction-warning").hide();
         }
-        button.removeAttr('disabled');
-        button.html('<span class="fa fa-flask"></span> ' + testRuleTriggersText);
-        // Show the modal dialog
-        modal.modal();
+        $('.test_rule_triggers em').removeClass('bi-hourglass').addClass('bi-flask');
+        $('.test_rule_triggers').attr('disabled', false);
     }).fail(function () {
         alert('Cannot get transactions for given triggers.');
     });

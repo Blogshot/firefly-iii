@@ -23,115 +23,149 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use Carbon\Carbon;
+use FireflyIII\Handlers\Observer\AvailableBudgetObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\AvailableBudget
+ * @property User                            $user
+ * @property TransactionCurrency             $transactionCurrency
+ * @property Carbon                          $start_date
+ * @property Carbon                          $end_date
+ * @property string                          $amount
+ * @property int                             $id
+ * @property null|\Illuminate\Support\Carbon $created_at
+ * @property null|\Illuminate\Support\Carbon $updated_at
+ * @property null|\Illuminate\Support\Carbon $deleted_at
+ * @property int                             $user_id
+ * @property int                             $user_group_id
+ * @property int                             $transaction_currency_id
+ * @property null|string                     $start_date_tz
+ * @property null|string                     $end_date_tz
+ * @property null|string                     $native_amount
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $user_id
- * @property int $transaction_currency_id
- * @property string $amount
- * @property Carbon $start_date
- * @property Carbon $end_date
- * @property-read TransactionCurrency $transactionCurrency
- * @property-read User $user
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget newQuery()
- * @method static Builder|AvailableBudget onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget query()
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereAmount($value)
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereEndDate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereStartDate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereTransactionCurrencyId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereUserId($value)
- * @method static Builder|AvailableBudget withTrashed()
- * @method static Builder|AvailableBudget withoutTrashed()
- * @mixin Eloquent
- * @property int|null $user_group_id
- * @method static \Illuminate\Database\Eloquent\Builder|AvailableBudget whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereEndDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereEndDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereNativeAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereStartDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereStartDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereTransactionCurrencyId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AvailableBudget withoutTrashed()
  */
-class AvailableBudget extends Model
+#[ObservedBy([AvailableBudgetObserver::class])]
+final class AvailableBudget extends Model
 {
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
     use SoftDeletes;
 
+    #[Override]
+    protected $fillable = [
+        'user_id',
+        'user_group_id',
+        'transaction_currency_id',
+        'amount',
+        'start_date',
+        'end_date',
+        'start_date_tz',
+        'end_date_tz',
+        'native_amount',
+    ];
+
     /**
-     * The attributes that should be casted to native types.
+     * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @var array
+     * @throws NotFoundHttpException
      */
-    protected $casts
-        = [
+    public static function routeBinder(self|string $value): self
+    {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
+        if (auth()->check()) {
+            $availableBudgetId = clamp((int) $value, 0, 2_147_483_646);
+
+            /** @var User $user */
+            $user              = auth()->user();
+
+            /** @var null|AvailableBudget $availableBudget */
+            $availableBudget   = $user->availableBudgets()->find($availableBudgetId);
+            if (null !== $availableBudget) {
+                return $availableBudget;
+            }
+
+            throw new NotFoundHttpException();
+        }
+
+        throw new AuthenticationException();
+    }
+
+    public function amount(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
+    public function endDate(): Attribute
+    {
+        return Attribute::make(get: static fn (string $value): Carbon => Carbon::parse($value), set: static fn (Carbon $value): string => $value->format('Y-m-d'));
+    }
+
+    public function startDate(): Attribute
+    {
+        return Attribute::make(get: static fn (string $value): Carbon => Carbon::parse($value), set: static fn (Carbon $value): string => $value->format('Y-m-d'));
+    }
+
+    public function transactionCurrency(): BelongsTo
+    {
+        return $this->belongsTo(TransactionCurrency::class);
+    }
+
+    public function transactionCurrencyId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
             'created_at'              => 'datetime',
             'updated_at'              => 'datetime',
             'deleted_at'              => 'datetime',
             'start_date'              => 'date',
             'end_date'                => 'date',
             'transaction_currency_id' => 'int',
+            'amount'                  => 'string',
+            'native_amount'           => 'string',
+            'user_id'                 => 'integer',
+            'user_group_id'           => 'integer',
         ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['user_id', 'transaction_currency_id', 'amount', 'start_date', 'end_date'];
-
-    /**
-     * Route binder. Converts the key in the URL to the specified object (or throw 404).
-     *
-     * @param  string  $value
-     *
-     * @return AvailableBudget
-     * @throws NotFoundHttpException
-     */
-    public static function routeBinder(string $value): AvailableBudget
-    {
-        if (auth()->check()) {
-            $availableBudgetId = (int)$value;
-            /** @var User $user */
-            $user = auth()->user();
-            /** @var AvailableBudget $availableBudget */
-            $availableBudget = $user->availableBudgets()->find($availableBudgetId);
-            if (null !== $availableBudget) {
-                return $availableBudget;
-            }
-        }
-        throw new NotFoundHttpException();
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function transactionCurrency(): BelongsTo
-    {
-        return $this->belongsTo(TransactionCurrency::class);
-    }
-
-    protected function amount(): Attribute
-    {
-        return Attribute::make(
-            get: fn ($value) => (string)$value,
-        );
     }
 }

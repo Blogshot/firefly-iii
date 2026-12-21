@@ -26,20 +26,22 @@ namespace FireflyIII\Http\Requests;
 use FireflyIII\Models\TransactionCurrency;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class CurrencyFormRequest.
  */
-class CurrencyFormRequest extends FormRequest
+final class CurrencyFormRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Returns the data required by the controller.
-     *
-     * @return array
      */
     public function getCurrencyData(): array
     {
@@ -47,40 +49,45 @@ class CurrencyFormRequest extends FormRequest
             'name'           => $this->convertString('name'),
             'code'           => $this->convertString('code'),
             'symbol'         => $this->convertString('symbol'),
-            'decimal_places' => $this->convertInteger('decimal_places'),
+            'decimal_places' => $this->convertIntegerPost('decimal_places'),
             'enabled'        => $this->boolean('enabled'),
         ];
     }
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
         // fixed
-        $rules = [
-            'name'           => 'required|max:48|min:1|uniqueCurrencyName',
-            'code'           => 'required|min:3|max:51|uniqueCurrencyCode',
-            'symbol'         => 'required|min:1|max:51|uniqueCurrencySymbol',
-            'decimal_places' => 'required|min:0|max:12|numeric',
+        $rules    = [
+            'name'           => ['required', 'max:48', 'min:1', 'uniqueCurrencyName'],
+            'code'           => ['required', 'min:3', 'max:51', 'uniqueCurrencyCode'],
+            'symbol'         => ['required', 'min:1', 'max:51', 'uniqueCurrencySymbol'],
+            'decimal_places' => ['required', 'min:0', 'max:12', 'numeric'],
             'enabled'        => 'in:0,1',
         ];
 
-        /** @var TransactionCurrency $currency */
+        /** @var null|TransactionCurrency $currency */
         $currency = $this->route()->parameter('currency');
 
         if (null !== $currency) {
-            $rules = [
-                'name'           => 'required|max:48|min:1',
-                'code'           => 'required|min:3|max:51',
-                'symbol'         => 'required|min:1|max:51',
-                'decimal_places' => 'required|min:0|max:12|numeric',
+            return [
+                'name'           => ['required', 'max:48', 'min:1'],
+                'code'           => ['required', 'min:3', 'max:51'],
+                'symbol'         => ['required', 'min:1', 'max:51'],
+                'decimal_places' => ['required', 'min:0', 'max:12', 'numeric'],
                 'enabled'        => 'in:0,1',
             ];
         }
 
         return $rules;
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

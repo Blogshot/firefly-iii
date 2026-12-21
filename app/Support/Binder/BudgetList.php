@@ -26,45 +26,35 @@ namespace FireflyIII\Support\Binder;
 use FireflyIII\Models\Budget;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class BudgetList.
  */
-class BudgetList implements BinderInterface
+final class BudgetList implements BinderInterface
 {
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return Collection
      * @throws NotFoundHttpException
-     *
      */
+    #[Override]
     public static function routeBinder(string $value, Route $route): Collection
     {
         if (auth()->check()) {
             if ('allBudgets' === $value) {
-                return auth()->user()->budgets()->where('active', true)
-                             ->orderBy('order', 'ASC')
-                             ->orderBy('name', 'ASC')
-                             ->get();
+                return auth()->user()->budgets()->where('active', true)->orderBy('order', 'ASC')->orderBy('name', 'ASC')->get();
             }
+            if ('' === $value) {
+                Log::warning('Budget list count is zero, return 404.');
 
-            $list = array_unique(array_map('\intval', explode(',', $value)));
-
-
-            if (0 === count($list)) {
-                app('log')->warning('Budget list count is zero, return 404.');
                 throw new NotFoundHttpException();
             }
-
+            $list       = array_unique(array_map(\intval(...), explode(',', $value)));
+            $list       = array_map(fn (int $n): int => clamp($n, 0, 2_147_483_646), $list);
 
             /** @var Collection $collection */
-            $collection = auth()->user()->budgets()
-                                ->where('active', true)
-                                ->whereIn('id', $list)
-                                ->get();
+            $collection = auth()->user()->budgets()->where('active', true)->whereIn('id', $list)->get();
 
             // add empty budget if applicable.
             if (in_array(0, $list, true)) {
@@ -75,7 +65,8 @@ class BudgetList implements BinderInterface
                 return $collection;
             }
         }
-        app('log')->warning('BudgetList fallback to 404.');
+        Log::warning('BudgetList fallback to 404.');
+
         throw new NotFoundHttpException();
     }
 }

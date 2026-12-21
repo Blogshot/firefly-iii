@@ -25,24 +25,27 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Controllers\PiggyBank;
 
 use Carbon\Carbon;
-use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Http\Controllers\Controller;
+use FireflyIII\Models\Account;
 use FireflyIII\Models\PiggyBank;
 use FireflyIII\Repositories\ObjectGroup\OrganisesObjectGroups;
 use FireflyIII\Repositories\PiggyBank\PiggyBankRepositoryInterface;
+use FireflyIII\Support\JsonApi\Enrichments\AccountEnrichment;
+use FireflyIII\Support\JsonApi\Enrichments\PiggyBankEnrichment;
 use FireflyIII\Transformers\AccountTransformer;
 use FireflyIII\Transformers\PiggyBankTransformer;
+use FireflyIII\User;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\View\View;
-use JsonException;
 use Symfony\Component\HttpFoundation\ParameterBag;
 
 /**
  * Class IndexController
  */
-class IndexController extends Controller
+final class IndexController extends Controller
 {
     use OrganisesObjectGroups;
 
@@ -50,23 +53,19 @@ class IndexController extends Controller
 
     /**
      * PiggyBankController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.piggyBanks'));
-                app('view')->share('mainTitleIcon', 'fa-bullseye');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.piggyBanks'));
+            app('view')->share('mainTitleIcon', 'bi-piggy-bank');
 
-                $this->piggyRepos = app(PiggyBankRepositoryInterface::class);
+            $this->piggyRepos = app(PiggyBankRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
@@ -74,89 +73,121 @@ class IndexController extends Controller
      *
      * TODO very complicated function.
      *
-     * @param  Request  $request
-     *
      * @return Factory|View
-     * @throws FireflyException
-     * @throws JsonException
      */
-    public function index(Request $request)
+    public function index(): Factory|\Illuminate\Contracts\View\View
     {
         $this->cleanupObjectGroups();
         $this->piggyRepos->resetOrder();
         $collection = $this->piggyRepos->getPiggyBanks();
-        $accounts   = [];
-        /** @var Carbon $end */
-        $end = session('end', Carbon::now()->endOfMonth());
 
-        // transform piggies using the transformer:
-        $parameters = new ParameterBag();
-        $parameters->set('end', $end);
-
-        // make piggy bank groups:
-        $piggyBanks = [];
-
-        /** @var PiggyBankTransformer $transformer */
-        $transformer = app(PiggyBankTransformer::class);
-        $transformer->setParameters(new ParameterBag());
-
-        /** @var AccountTransformer $accountTransformer */
-        $accountTransformer = app(AccountTransformer::class);
-        $accountTransformer->setParameters($parameters);
-        /** @var PiggyBank $piggy */
-        foreach ($collection as $piggy) {
-            $array      = $transformer->transform($piggy);
-            $groupOrder = (int)$array['object_group_order'];
-            // make group array if necessary:
-            $piggyBanks[$groupOrder] = $piggyBanks[$groupOrder] ?? [
-                'object_group_id'    => $array['object_group_id'] ?? 0,
-                'object_group_title' => $array['object_group_title'] ?? trans('firefly.default_group_title_name'),
-                'piggy_banks'        => [],
-            ];
-
-            $account              = $accountTransformer->transform($piggy->account);
-            $accountId            = (int)$account['id'];
-            $array['attachments'] = $this->piggyRepos->getAttachments($piggy);
-            if (!array_key_exists($accountId, $accounts)) {
-                // create new:
-                $accounts[$accountId] = $account;
-
-                // add some interesting details:
-                $accounts[$accountId]['left']    = $accounts[$accountId]['current_balance'];
-                $accounts[$accountId]['saved']   = 0;
-                $accounts[$accountId]['target']  = 0;
-                $accounts[$accountId]['to_save'] = 0;
-            }
-
-            // calculate new interesting fields:
-            $accounts[$accountId]['left']             -= $array['current_amount'];
-            $accounts[$accountId]['saved']            += $array['current_amount'];
-            $accounts[$accountId]['target']           += $array['target_amount'];
-            $accounts[$accountId]['to_save']          += ($array['target_amount'] - $array['current_amount']);
-            $array['account_name']                    = $account['name'];
-            $piggyBanks[$groupOrder]['piggy_banks'][] = $array;
-        }
-        // do a bunch of summaries.
+        // data
+        $piggyBanks = $this->groupPiggyBanks($collection);
+        $accounts   = $this->collectAccounts($collection);
+        $accounts   = $this->mergeAccountsAndPiggies($piggyBanks, $accounts);
         $piggyBanks = $this->makeSums($piggyBanks);
 
         ksort($piggyBanks);
 
-        return view('piggy-banks.index', compact('piggyBanks', 'accounts'));
+        return view('piggy-banks.index', ['piggyBanks' => $piggyBanks, 'accounts' => $accounts]);
     }
 
     /**
-     * @param  array  $piggyBanks
-     *
-     * @return array
+     * Set the order of a piggy bank.
      */
+    public function setOrder(Request $request, PiggyBank $piggyBank): JsonResponse
+    {
+        $objectGroupTitle = (string) $request->input('objectGroupTitle');
+        $newOrder         = (int) $request->input('order');
+        $this->piggyRepos->setOrder($piggyBank, $newOrder);
+        if ('' !== $objectGroupTitle) {
+            $this->piggyRepos->setObjectGroup($piggyBank, $objectGroupTitle);
+        }
+        if ('' === $objectGroupTitle) {
+            $this->piggyRepos->removeObjectGroup($piggyBank);
+        }
+
+        return response()->json(['data' => 'OK']);
+    }
+
+    private function collectAccounts(Collection $collection): array
+    {
+        $now                = Carbon::now();
+
+        /** @var AccountTransformer $accountTransformer */
+        $accountTransformer = app(AccountTransformer::class);
+
+        // enrich each account.
+        $enrichment         = new AccountEnrichment();
+        $enrichment->setUser(auth()->user());
+        $enrichment->setDate($now);
+        $return             = [];
+
+        /** @var PiggyBank $piggy */
+        foreach ($collection as $piggy) {
+            $accounts = $piggy->accounts;
+
+            /** @var Account $account */
+            foreach ($accounts as $account) {
+                /** @var Account $account */
+                $account   = $enrichment->enrichSingle($account);
+                $array     = $accountTransformer->transform($account);
+                $accountId = (int) $array['id'];
+                if (!array_key_exists($accountId, $return)) {
+                    $return[$accountId]            = $array;
+
+                    // add some interesting details:
+                    $return[$accountId]['left']    = $return[$accountId]['current_balance'];
+                    $return[$accountId]['saved']   = '0';
+                    $return[$accountId]['target']  = '0';
+                    $return[$accountId]['to_save'] = '0';
+                }
+            }
+        }
+
+        return $return;
+    }
+
+    private function groupPiggyBanks(Collection $collection): array
+    {
+        /** @var PiggyBankTransformer $transformer */
+        $transformer = app(PiggyBankTransformer::class);
+        $transformer->setParameters(new ParameterBag());
+        $piggyBanks  = [];
+
+        // enrich
+        /** @var User $admin */
+        $admin       = auth()->user();
+        $enrichment  = new PiggyBankEnrichment();
+        $enrichment->setUser($admin);
+        $collection  = $enrichment->enrich($collection);
+
+        /** @var PiggyBank $piggy */
+        foreach ($collection as $piggy) {
+            $array                                    = $transformer->transform($piggy);
+            $groupOrder                               = (int) $array['object_group_order'];
+            $piggyBanks[$groupOrder] ??= [
+                'object_group_id'    => $array['object_group_id'] ?? 0,
+                'object_group_title' => $array['object_group_title'] ?? trans('firefly.default_group_title_name'),
+                'piggy_banks'        => [],
+            ];
+            $array['attachments']                     = $this->piggyRepos->getAttachments($piggy);
+
+            // sum the total amount for the index.
+            $piggyBanks[$groupOrder]['piggy_banks'][] = $array;
+        }
+
+        return $piggyBanks;
+    }
+
     private function makeSums(array $piggyBanks): array
     {
         $sums = [];
         foreach ($piggyBanks as $groupOrder => $group) {
             $groupId = $group['object_group_id'];
             foreach ($group['piggy_banks'] as $piggy) {
-                $currencyId                  = $piggy['currency_id'];
-                $sums[$groupId][$currencyId] = $sums[$groupId][$currencyId] ?? [
+                $currencyId                                    = $piggy['currency_id'];
+                $sums[$groupId][$currencyId] ??= [
                     'target'                  => '0',
                     'saved'                   => '0',
                     'left_to_save'            => '0',
@@ -170,10 +201,10 @@ class IndexController extends Controller
                 // current_amount
                 // left_to_save
                 // save_per_month
-                $sums[$groupId][$currencyId]['target']         = bcadd($sums[$groupId][$currencyId]['target'], (string)$piggy['target_amount']);
-                $sums[$groupId][$currencyId]['saved']          = bcadd($sums[$groupId][$currencyId]['saved'], (string)$piggy['current_amount']);
-                $sums[$groupId][$currencyId]['left_to_save']   = bcadd($sums[$groupId][$currencyId]['left_to_save'], (string)$piggy['left_to_save']);
-                $sums[$groupId][$currencyId]['save_per_month'] = bcadd($sums[$groupId][$currencyId]['save_per_month'], (string)$piggy['save_per_month']);
+                $sums[$groupId][$currencyId]['target']         = bcadd($sums[$groupId][$currencyId]['target'], (string) $piggy['target_amount']);
+                $sums[$groupId][$currencyId]['saved']          = bcadd($sums[$groupId][$currencyId]['saved'], (string) $piggy['current_amount']);
+                $sums[$groupId][$currencyId]['left_to_save']   = bcadd($sums[$groupId][$currencyId]['left_to_save'], (string) $piggy['left_to_save']);
+                $sums[$groupId][$currencyId]['save_per_month'] = bcadd($sums[$groupId][$currencyId]['save_per_month'], (string) $piggy['save_per_month']);
             }
         }
         foreach ($piggyBanks as $groupOrder => $group) {
@@ -184,26 +215,26 @@ class IndexController extends Controller
         return $piggyBanks;
     }
 
-    /**
-     * Set the order of a piggy bank.
-     *
-     * @param  Request  $request
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return JsonResponse
-     */
-    public function setOrder(Request $request, PiggyBank $piggyBank): JsonResponse
+    private function mergeAccountsAndPiggies(array $piggyBanks, array $accounts): array
     {
-        $objectGroupTitle = (string)$request->get('objectGroupTitle');
-        $newOrder         = (int)$request->get('order');
-        $this->piggyRepos->setOrder($piggyBank, $newOrder);
-        if ('' !== $objectGroupTitle) {
-            $this->piggyRepos->setObjectGroup($piggyBank, $objectGroupTitle);
-        }
-        if ('' === $objectGroupTitle) {
-            $this->piggyRepos->removeObjectGroup($piggyBank);
+        /** @var array $group */
+        foreach ($piggyBanks as $group) {
+            /** @var array $piggyBank */
+            foreach ($group['piggy_banks'] as $piggyBank) {
+                // loop all accounts in this piggy bank subtract the current amount from "left to save" in the $accounts array.
+                /** @var array $piggyAccount */
+                foreach ($piggyBank['accounts'] as $piggyAccount) {
+                    $accountId = $piggyAccount['account_id'];
+                    if (array_key_exists($accountId, $accounts)) {
+                        $accounts[$accountId]['left']    = bcsub((string) $accounts[$accountId]['left'], (string) $piggyAccount['current_amount']);
+                        $accounts[$accountId]['saved']   = bcadd((string) $accounts[$accountId]['saved'], (string) $piggyAccount['current_amount']);
+                        $accounts[$accountId]['target']  = bcadd((string) $accounts[$accountId]['target'], (string) $piggyBank['target_amount']);
+                        $accounts[$accountId]['to_save'] = bcadd((string) $accounts[$accountId]['to_save'], bcsub((string) $piggyBank['target_amount'], (string) $piggyAccount['current_amount']));
+                    }
+                }
+            }
         }
 
-        return response()->json(['data' => 'OK']);
+        return $accounts;
     }
 }

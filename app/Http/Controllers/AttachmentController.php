@@ -27,95 +27,78 @@ use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Http\Requests\AttachmentFormRequest;
 use FireflyIII\Models\Attachment;
 use FireflyIII\Repositories\Attachment\AttachmentRepositoryInterface;
-use Illuminate\Contracts\Container\BindingResolutionException;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as LaravelResponse;
-use Illuminate\Routing\Redirector;
 use Illuminate\View\View;
 
 /**
  * Class AttachmentController.
- *
  */
-class AttachmentController extends Controller
+final class AttachmentController extends Controller
 {
-    /** @var AttachmentRepositoryInterface Attachment repository */
-    private $repository;
+    private AttachmentRepositoryInterface $repository;
 
     /**
      * AttachmentController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-paperclip');
-                app('view')->share('title', (string)trans('firefly.attachments'));
-                $this->repository = app(AttachmentRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-paperclip');
+            app('view')->share('title', (string) trans('firefly.attachments'));
+            $this->repository = app(AttachmentRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Form to delete an attachment.
      *
-     * @param  Attachment  $attachment
-     *
      * @return Factory|View
      */
-    public function delete(Attachment $attachment)
+    public function delete(Attachment $attachment): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle = (string)trans('firefly.delete_attachment', ['name' => $attachment->filename]);
+        $subTitle = (string) trans('firefly.delete_attachment', ['name' => $attachment->filename]);
+        $from     = $this->requestFrom;
 
-        // put previous url in session
-        $this->rememberPreviousUrl('attachments.delete.url');
-
-        return view('attachments.delete', compact('attachment', 'subTitle'));
+        return view('attachments.delete', ['attachment' => $attachment, 'subTitle' => $subTitle, 'from' => $from]);
     }
 
     /**
      * Destroy attachment.
-     *
-     * @param  Request  $request
-     * @param  Attachment  $attachment
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function destroy(Request $request, Attachment $attachment)
+    public function destroy(Request $request, Attachment $attachment): RedirectResponse
     {
         $name = $attachment->filename;
 
         $this->repository->destroy($attachment);
 
-        $request->session()->flash('success', (string)trans('firefly.attachment_deleted', ['name' => $name]));
-        app('preferences')->mark();
+        $request->session()->flash('success', (string) trans('firefly.attachment_deleted', ['name' => $name]));
+        Preferences::mark();
 
-        return redirect($this->getPreviousUrl('attachments.delete.url'));
+        // multi-tab redirect
+        return redirect(route('index').$this->postFrom);
     }
 
     /**
      * Download attachment to PC.
      *
-     * @param  Attachment  $attachment
-     *
-     * @return LaravelResponse
+     * @return LaravelResponse|View
      *
      * @throws FireflyException
      */
     public function download(Attachment $attachment)
     {
         if ($this->repository->exists($attachment)) {
-            $content = $this->repository->getContent($attachment);
-            $quoted  = sprintf('"%s"', addcslashes(basename($attachment->filename), '"\\'));
+            $content  = $this->repository->getContent($attachment);
+            $quoted   = sprintf('"%s"', addcslashes(basename($attachment->filename), '"\\'));
 
             /** @var LaravelResponse $response */
             $response = response($content);
@@ -128,37 +111,30 @@ class AttachmentController extends Controller
                 ->header('Expires', '0')
                 ->header('Cache-Control', 'must-revalidate, post-check=0, pre-check=0')
                 ->header('Pragma', 'public')
-                ->header('Content-Length', strlen($content));
+                ->header('Content-Length', (string) strlen($content))
+            ;
 
             return $response;
         }
-        throw new FireflyException('Could not find the indicated attachment. The file is no longer there.');
+        $message = 'Could not find the indicated attachment. The file is no longer there.';
+
+        return view('errors.error', ['message' => $message]);
     }
 
     /**
      * Edit an attachment.
      *
-     * @param  Request  $request
-     * @param  Attachment  $attachment
-     *
      * @return Factory|View
      */
-    public function edit(Request $request, Attachment $attachment)
+    public function edit(Request $request, Attachment $attachment): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitleIcon = 'fa-pencil';
-        $subTitle     = (string)trans('firefly.edit_attachment', ['name' => $attachment->filename]);
-
-        // put previous url in session if not redirect from store (not "return_to_edit").
-        if (true !== session('attachments.edit.fromUpdate')) {
-            $this->rememberPreviousUrl('attachments.edit.url');
-        }
-        $request->session()->forget('attachments.edit.fromUpdate');
-        $preFilled = [
-            'notes' => $this->repository->getNoteText($attachment),
-        ];
+        $subTitleIcon = 'bi-pencil';
+        $subTitle     = (string) trans('firefly.edit_attachment', ['name' => $attachment->filename]);
+        $preFilled    = ['notes' => $this->repository->getNoteText($attachment)];
+        $from         = $this->requestFrom;
         $request->session()->flash('preFilled', $preFilled);
 
-        return view('attachments.edit', compact('attachment', 'subTitleIcon', 'subTitle'));
+        return view('attachments.edit', ['attachment' => $attachment, 'subTitleIcon' => $subTitleIcon, 'subTitle' => $subTitle, 'from' => $from]);
     }
 
     /**
@@ -166,64 +142,49 @@ class AttachmentController extends Controller
      *
      * @return Factory|View
      */
-    public function index()
+    public function index(): Factory|\Illuminate\Contracts\View\View
     {
         $set = $this->repository->get()->reverse();
-        $set = $set->each(
-            function (Attachment $attachment) {
-                $attachment->file_exists = $this->repository->exists($attachment);
+        $set = $set->each(function (Attachment $attachment): Attachment {
+            $attachment->file_exists = $this->repository->exists($attachment);
 
-                return $attachment;
-            }
-        );
+            return $attachment;
+        });
 
-        return view('attachments.index', compact('set'));
+        return view('attachments.index', ['set' => $set]);
     }
 
     /**
      * Update attachment.
-     *
-     * @param  AttachmentFormRequest  $request
-     * @param  Attachment  $attachment
-     *
-     * @return RedirectResponse
      */
     public function update(AttachmentFormRequest $request, Attachment $attachment): RedirectResponse
     {
         $data = $request->getAttachmentData();
         $this->repository->update($attachment, $data);
 
-        $request->session()->flash('success', (string)trans('firefly.attachment_updated', ['name' => $attachment->filename]));
-        app('preferences')->mark();
+        $request->session()->flash('success', (string) trans('firefly.attachment_updated', ['name' => $attachment->filename]));
+        Preferences::mark();
 
-        $redirect = redirect($this->getPreviousUrl('attachments.edit.url'));
-        if (1 === (int)$request->get('return_to_edit')) {
-            $request->session()->put('attachments.edit.fromUpdate', true);
-
-            $redirect = redirect(route('attachments.edit', [$attachment->id]))->withInput(['return_to_edit' => 1]);
+        if (1 === (int) $request->input('return_to_edit')) {
+            return redirect(route('attachments.edit', [$attachment->id]))->withInput(['return_to_edit' => 1]);
         }
 
-        // redirect to previous URL.
-        return $redirect;
+        // multi-tab redirect
+        return redirect(route('index').$this->postFrom);
     }
 
     /**
      * View attachment in browser.
      *
-     * @param  Request  $request
-     * @param  Attachment  $attachment
-     *
-     * @return LaravelResponse
      * @throws FireflyException
-     * @throws BindingResolutionException
      */
-    public function view(Request $request, Attachment $attachment): LaravelResponse
+    public function view(Attachment $attachment): LaravelResponse|View
     {
         if ($this->repository->exists($attachment)) {
             $content = $this->repository->getContent($attachment);
 
             // prevent XSS by adding a new secure header.
-            $csp = [
+            $csp     = [
                 "default-src 'none'",
                 "object-src 'none'",
                 "script-src 'none'",
@@ -235,16 +196,15 @@ class AttachmentController extends Controller
                 "manifest-src 'none'",
             ];
 
-            return response()->make(
-                $content,
-                200,
-                [
-                    'Content-Security-Policy' => implode('; ', $csp),
-                    'Content-Type'            => $attachment->mime,
-                    'Content-Disposition'     => 'inline; filename="'.$attachment->filename.'"',
-                ]
-            );
+            return response()->make($content, 200, [
+                'Content-Security-Policy' => implode('; ', $csp),
+                'Content-Type'            => $attachment->mime,
+                'Content-Disposition'     => 'inline; filename="'.$attachment->filename.'"',
+            ]);
         }
-        throw new FireflyException('Could not find the indicated attachment. The file is no longer there.');
+
+        $message = 'Could not find the indicated attachment. The file is no longer there.';
+
+        return view('errors.error', ['message' => $message]);
     }
 }

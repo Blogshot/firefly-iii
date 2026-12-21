@@ -23,6 +23,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
@@ -31,34 +32,38 @@ use Illuminate\Support\Facades\Schema;
  *
  * @codeCoverageIgnore
  */
-class CreateOauthAccessTokensTable extends Migration
-{
-    /**
-     * Reverse the migrations.
-     */
-    public function down(): void
-    {
-        Schema::dropIfExists('oauth_access_tokens');
-    }
+return new class extends Migration {
+  /**
+   * Reverse the migrations.
+   */
+  public function down(): void
+  {
+    Schema::dropIfExists('oauth_access_tokens');
+  }
 
-    /**
-     * Run the migrations.
-     * @SuppressWarnings(PHPMD.ShortMethodName)
-     */
-    public function up(): void
-    {
-        Schema::create(
-            'oauth_access_tokens',
-            static function (Blueprint $table) {
-                $table->string('id', 100)->primary();
-                $table->integer('user_id')->index()->nullable();
-                $table->integer('client_id');
-                $table->string('name')->nullable();
-                $table->text('scopes')->nullable();
-                $table->boolean('revoked');
-                $table->timestamps();
-                $table->dateTime('expires_at')->nullable();
-            }
-        );
+  /**
+   * Run the migrations.
+   *
+   * @SuppressWarnings("PHPMD.ShortMethodName")
+   */
+  public function up(): void
+  {
+    if (!Schema::hasTable('oauth_access_tokens')) {
+      try {
+        Schema::create('oauth_access_tokens', static function (Blueprint $table): void {
+          $table->string('id', 100)->primary();
+          $table->integer('user_id')->index()->nullable();
+          $table->integer('client_id');
+          $table->string('name')->nullable();
+          $table->text('scopes')->nullable();
+          $table->boolean('revoked');
+          $table->timestamps();
+          $table->dateTime('expires_at')->nullable();
+        });
+      } catch (QueryException $e) {
+        app('log')->error(sprintf('Could not create table "oauth_access_tokens": %s', $e->getMessage()));
+        app('log')->error('If this table exists already (see the error message), this is not a problem. Other errors? Please open a discussion on GitHub.');
+      }
     }
-}
+  }
+};

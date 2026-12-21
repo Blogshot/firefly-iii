@@ -22,44 +22,22 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
 
 /**
  * Class ChangesFor3101.
  *
  * @codeCoverageIgnore
  */
-class ChangesFor3101 extends Migration
-{
-    /**
-     * Reverse the migrations.
-     */
-    public function down(): void
-    {
-        Schema::table(
-            'import_jobs',
-            static function (Blueprint $table) {
-                if (Schema::hasColumn('import_jobs', 'extended_status')) {
-                    $table->dropColumn('extended_status');
-                }
-            }
-        );
-    }
+return new class extends Migration {
+  /**
+   * Reverse the migrations.
+   */
+  public function down(): void {}
 
-    /**
-     * Run the migrations.
-     *
-     * @SuppressWarnings(PHPMD.ShortMethodName)
-     */
-    public function up(): void
-    {
-        Schema::table(
-            'import_jobs',
-            static function (Blueprint $table) {
-                if (!Schema::hasColumn('import_jobs', 'extended_status')) {
-                    $table->text('extended_status')->nullable();
-                }
-            }
-        );
-    }
-}
+  /**
+   * Run the migrations.
+   *
+   * @SuppressWarnings("PHPMD.ShortMethodName")
+   */
+  public function up(): void {}
+};

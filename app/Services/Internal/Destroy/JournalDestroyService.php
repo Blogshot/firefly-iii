@@ -1,4 +1,5 @@
 <?php
+
 /**
  * JournalDestroyService.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,69 +24,17 @@ declare(strict_types=1);
 
 namespace FireflyIII\Services\Internal\Destroy;
 
-use DB;
-use FireflyIII\Models\Attachment;
-use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionJournal;
-use FireflyIII\Models\TransactionJournalLink;
-use FireflyIII\Models\TransactionJournalMeta;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
- * @codeCoverageIgnore
  * Class JournalDestroyService
  */
-class JournalDestroyService
+final class JournalDestroyService
 {
-    /**
-     * @param  TransactionJournal  $journal
-     */
     public function destroy(TransactionJournal $journal): void
     {
         Log::debug(sprintf('Now in %s', __METHOD__));
-        /** @var Transaction $transaction */
-        foreach ($journal->transactions()->get() as $transaction) {
-            Log::debug(sprintf('Will now delete transaction #%d', $transaction->id));
-            $transaction->delete();
-        }
-
-        // also delete journal_meta entries.
-        /** @var TransactionJournalMeta $meta */
-        foreach ($journal->transactionJournalMeta()->get() as $meta) {
-            Log::debug(sprintf('Will now delete meta-entry #%d', $meta->id));
-            $meta->delete();
-        }
-
-        // also delete attachments.
-        /** @var Attachment $attachment */
-        foreach ($journal->attachments()->get() as $attachment) {
-            $attachment->delete();
-        }
-
-        // delete all from 'budget_transaction_journal'
-        DB::table('budget_transaction_journal')
-          ->where('transaction_journal_id', $journal->id)->delete();
-
-        // delete all from 'category_transaction_journal'
-        DB::table('category_transaction_journal')
-          ->where('transaction_journal_id', $journal->id)->delete();
-
-        // delete all from 'tag_transaction_journal'
-        DB::table('tag_transaction_journal')
-          ->where('transaction_journal_id', $journal->id)->delete();
-
-        // delete all links:
-        TransactionJournalLink::where('source_id', $journal->id)->delete();
-        TransactionJournalLink::where('destination_id', $journal->id)->delete();
-
-        // delete all notes
-        $journal->notes()->delete();
-
-        // update events
-        // TODO move to repository
-        $journal->piggyBankEvents()->update(['transaction_journal_id' => null]);
-
-        $journal->delete();
 
         // delete group, if group is empty:
         $group = $journal->transactionGroup;
@@ -95,5 +44,7 @@ class JournalDestroyService
                 $group->delete();
             }
         }
+
+        $journal->delete();
     }
 }

@@ -28,29 +28,31 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
 
-class InvitationMail extends Mailable
+use function Safe\parse_url;
+
+/**
+ * Class InvitationMail
+ */
+final class InvitationMail extends Mailable
 {
     use Queueable;
     use SerializesModels;
 
-    public string $admin;
     public string $host;
-    public string $invitee;
-    public string $url;
 
     /**
      * OAuthTokenCreatedMail constructor.
-     *
-     * @param  string  $invitee
-     * @param  string  $admin
-     * @param  string  $url
      */
-    public function __construct(string $invitee, string $admin, string $url)
-    {
-        $this->invitee = $invitee;
-        $this->admin   = $admin;
-        $this->url     = $url;
-        $this->host    = parse_url($url, PHP_URL_HOST);
+    public function __construct(
+        public string $invitee,
+        public string $admin,
+        public string $url,
+    ) {
+        $host       = parse_url($this->url, PHP_URL_HOST);
+        if (null === $host) {
+            $host = '';
+        }
+        $this->host = (string) $host;
     }
 
     /**
@@ -60,8 +62,6 @@ class InvitationMail extends Mailable
      */
     public function build(): self
     {
-        return $this
-            ->markdown('emails.invitation')
-            ->subject((string)trans('email.invite_user_subject'));
+        return $this->markdown('emails.invitation')->subject((string) trans('email.invite_user_subject'));
     }
 }

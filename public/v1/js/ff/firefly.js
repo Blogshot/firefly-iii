@@ -17,8 +17,29 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/** global: moment, token, dateRangeMeta,dateRangeConfig, accountingConfig, accounting, currencySymbol, mon_decimal_point, frac_digits, showFullList, showOnlyTop, mon_thousands_sep */
+$.ajaxSetup({
+    headers: {
+        'X-CSRF-Token': $('meta[name="csrf-token"]').attr('content')
+    }
+});
 
+function parseToLocalDates() {
+    "use strict";
+    $('span.date-time').each(function () {
+        var date = $(this).data('date');
+        var timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        console.log('raw date is         "' + date + '"');
+        console.log('parse to utc() is   "' + moment.utc(date).format() + '"');
+        console.log('parse to zone(Z)    "' + moment.parseZone(date).format() + '" (should be the same)');
+        console.log('browser timezone is ' + timeZone);
+        var obj = moment.utc(date).local();
+
+        console.log('auto convert to timezone is:     "' + obj.format() + '"');
+        console.log('moment.js format is:             "' + date_time_js + '"');
+
+        $(this).text(obj.format(date_time_js) + ' (' + timeZone + ')');
+    });
+}
 
 $(function () {
     "use strict";
@@ -26,65 +47,79 @@ $(function () {
     configAccounting(currencySymbol);
 
     // on submit of logout button:
-    $('.logout-link').click(function(e) {
+    $('.logout-link').click(function (e) {
         e.preventDefault();
         document.getElementById('logout-form').submit();
         return false;
     });
+
+    // save sidebar collapsed state when page loads.
+    $('[data-lte-toggle="sidebar"]').click(function () {
+        var res =  !($('body').hasClass('sidebar-collapse'));
+        console.log('Click on sidebar, new setting is ', res);
+
+        localStorage.setItem('ff3_sidebar_collapsed',res);
+    });
+
+
 
     // on submit of form, disable any button in form:
     $('form.form-horizontal:not(.nodisablebutton)').on('submit', function () {
         $('button[type="submit"]').prop('disabled', true);
     });
 
-    $.ajaxSetup({
-                    headers: {
-                        'X-CSRF-Token': $('meta[name="csrf-token"]').attr('content')
-                    }
-                });
 
     // when you click on a currency, this happens:
     $('.currency-option').on('click', currencySelect);
-
     // build the data range:
-    $('#daterange').text(dateRangeMeta.title).daterangepicker(
-        {
-            ranges: dateRangeConfig.ranges,
-            opens: 'left',
-            locale: {
-                applyLabel: dateRangeMeta.labels.apply,
-                cancelLabel: dateRangeMeta.labels.cancel,
-                fromLabel: dateRangeMeta.labels.from,
-                toLabel: dateRangeMeta.labels.to,
-                weekLabel: 'W',
-                customRangeLabel: dateRangeMeta.labels.customRange,
-                daysOfWeek: moment.weekdaysMin(),
-                monthNames: moment.monthsShort(),
-                firstDay: moment.localeData()._week.dow
-            },
-            format: 'YYYY-MM-DD',
-            startDate: dateRangeConfig.startDate,
-            endDate: dateRangeConfig.endDate
-        },
-        function (start, end, label) {
-
-            // send post.
-            $.post(dateRangeMeta.url, {
-                start: start.format('YYYY-MM-DD'),
-                end: end.format('YYYY-MM-DD'),
-                label: label,
-                _token: token
-            }).done(function () {
-                window.location.reload(true);
-            }).fail(function () {
-                console.error('Could not change date range');
-            });
-        }
-    );
+    // $('#daterange').text(dateRangeMeta.title).daterangepicker(
+    //     {
+    //         ranges: dateRangeConfig.ranges,
+    //         opens: 'left',
+    //         locale: {
+    //             applyLabel: dateRangeMeta.labels.apply,
+    //             cancelLabel: dateRangeMeta.labels.cancel,
+    //             fromLabel: dateRangeMeta.labels.from,
+    //             toLabel: dateRangeMeta.labels.to,
+    //             weekLabel: 'W',
+    //             customRangeLabel: dateRangeMeta.labels.customRange,
+    //             daysOfWeek: moment.weekdaysMin(),
+    //             monthNames: moment.monthsShort(),
+    //             firstDay: moment.localeData()._week.dow
+    //         },
+    //         format: 'YYYY-MM-DD',
+    //         startDate: dateRangeConfig.startDate,
+    //         endDate: dateRangeConfig.endDate
+    //     },
+    //     function (start, end, label) {
+    //
+    //         // send post.
+    //         $.ajax({
+    //             url: dateRangeMeta.url,
+    //             data: {
+    //                 start: start.format('YYYY-MM-DD'),
+    //                 end: end.format('YYYY-MM-DD'),
+    //                 label: label
+    //             },
+    //             type: 'POST',
+    //             headers: {
+    //                 'X-CSRF-Token': $('meta[name="csrf-token"]').attr('content'),
+    //                 'Content-Type': 'application/x-www-form-urlencoded'
+    //             }
+    //         }).done(function () {
+    //             window.location.reload(true);
+    //         }).fail(function () {
+    //             console.error('Could not change date range');
+    //         });
+    //     }
+    // );
 
 
     // trigger list thing
     listLengthInitial();
+
+    // update dates:
+    parseToLocalDates();
 
 });
 
@@ -127,8 +162,8 @@ function currencySelect(e) {
 }
 
 function configAccounting(customCurrency) {
-
-// Settings object that controls default parameters for library methods:
+    // console.log('configAccounting');
+    // Settings object that controls default parameters for library methods:
     accounting.settings = {
         currency: {
             symbol: customCurrency,   // default currency symbol is '$'
@@ -159,18 +194,20 @@ function listLengthInitial() {
 function triggerList(e) {
     "use strict";
     var link = $(e.target);
-    var table = link.parent().parent().parent().parent();
+    var table = $(link.parent().parent().parent().parent());
     if (table.attr('data-hidden') === 'no') {
         // hide all elements, return false.
         table.find('.overListLength').hide();
         table.attr('data-hidden', 'yes');
         link.text(showFullList);
+        return false;
     }
     if (table.attr('data-hidden') !== 'no') {
         // show all, return false
         table.find('.overListLength').show();
         table.attr('data-hidden', 'no');
         link.text(showOnlyTop);
+        return false;
     }
 
     return false;

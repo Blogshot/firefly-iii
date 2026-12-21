@@ -23,53 +23,39 @@ declare(strict_types=1);
 
 namespace FireflyIII\Helpers\Report;
 
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Models\Account;
 use FireflyIII\Models\Budget;
 use FireflyIII\Models\Category;
-use FireflyIII\Models\TransactionType;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Currency\CurrencyRepositoryInterface;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
 use Illuminate\Support\Collection;
+use Override;
 
 /**
  * Class PopupReport.
- *
- * @codeCoverageIgnore
  */
-class PopupReport implements PopupReportInterface
+final class PopupReport implements PopupReportInterface
 {
     /**
      * Collect the transactions for one account and one budget.
-     *
-     * @param  Budget  $budget
-     * @param  Account  $account
-     * @param  array  $attributes
-     *
-     * @return array
      */
+    #[Override]
     public function balanceForBudget(Budget $budget, Account $account, array $attributes): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setAccounts(new Collection([$account]))
-                  ->withAccountInformation()
-                  ->withBudgetInformation()
-                  ->withCategoryInformation()
-                  ->setRange($attributes['startDate'], $attributes['endDate'])->setBudget($budget);
+        $collector->setAccounts(new Collection()->push($account))->withAccountInformation()->withBudgetInformation()->withCategoryInformation()->setRange($attributes['startDate'], $attributes['endDate'])->setBudget($budget);
 
         return $collector->getExtractedJournals();
     }
 
     /**
      * Collect the transactions for one account and no budget.
-     *
-     * @param  Account  $account
-     * @param  array  $attributes
-     *
-     * @return array
      */
+    #[Override]
     public function balanceForNoBudget(Account $account, array $attributes): array
     {
         // filter by currency, if set.
@@ -78,17 +64,12 @@ class PopupReport implements PopupReportInterface
         if (null !== $currencyId) {
             /** @var CurrencyRepositoryInterface $repos */
             $repos    = app(CurrencyRepositoryInterface::class);
-            $currency = $repos->find((int)$currencyId);
+            $currency = $repos->find((int) $currencyId);
         }
+
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector
-            ->setAccounts(new Collection([$account]))
-            ->setTypes([TransactionType::WITHDRAWAL])
-            ->withAccountInformation()
-            ->withCategoryInformation()
-            ->setRange($attributes['startDate'], $attributes['endDate'])
-            ->withoutBudget();
+        $collector  = app(GroupCollectorInterface::class);
+        $collector->setAccounts(new Collection()->push($account))->setTypes([TransactionTypeEnum::WITHDRAWAL->value])->withAccountInformation()->withCategoryInformation()->setRange($attributes['startDate'], $attributes['endDate'])->withoutBudget();
 
         if (null !== $currency) {
             $collector->setCurrency($currency);
@@ -99,12 +80,8 @@ class PopupReport implements PopupReportInterface
 
     /**
      * Collect the transactions for a budget.
-     *
-     * @param  Budget  $budget
-     * @param  array  $attributes
-     *
-     * @return array
      */
+    #[Override]
     public function byBudget(Budget $budget, array $attributes): array
     {
         // filter by currency, if set.
@@ -113,24 +90,20 @@ class PopupReport implements PopupReportInterface
         if (null !== $currencyId) {
             /** @var CurrencyRepositoryInterface $repos */
             $repos    = app(CurrencyRepositoryInterface::class);
-            $currency = $repos->find((int)$currencyId);
+            $currency = $repos->find((int) $currencyId);
         }
+
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setAccounts($attributes['accounts'])
-                  ->withAccountInformation()
-                  ->withBudgetInformation()
-                  ->withCategoryInformation()
-                  ->setRange($attributes['startDate'], $attributes['endDate']);
+        $collector  = app(GroupCollectorInterface::class);
+        $collector->setAccounts($attributes['accounts'])->withAccountInformation()->withBudgetInformation()->withCategoryInformation()->setRange($attributes['startDate'], $attributes['endDate']);
 
         if (null !== $currency) {
             $collector->setCurrency($currency);
         }
-
-        if (null === $budget->id) {
-            $collector->setTypes([TransactionType::WITHDRAWAL])->withoutBudget();
+        if (0 === $budget->id) {
+            $collector->setTypes([TransactionTypeEnum::WITHDRAWAL->value])->withoutBudget();
         }
-        if (null !== $budget->id) {
+        if (0 !== $budget->id) {
             $collector->setBudget($budget);
         }
 
@@ -139,12 +112,8 @@ class PopupReport implements PopupReportInterface
 
     /**
      * Collect journals by a category.
-     *
-     * @param  Category|null  $category
-     * @param  array  $attributes
-     *
-     * @return array
      */
+    #[Override]
     public function byCategory(?Category $category, array $attributes): array
     {
         // filter by currency, if set.
@@ -153,23 +122,18 @@ class PopupReport implements PopupReportInterface
         if (null !== $currencyId) {
             /** @var CurrencyRepositoryInterface $repos */
             $repos    = app(CurrencyRepositoryInterface::class);
-            $currency = $repos->find((int)$currencyId);
+            $currency = $repos->find((int) $currencyId);
         }
 
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
+        $collector  = app(GroupCollectorInterface::class);
 
-        $collector->setAccounts($attributes['accounts'])
-                  ->setTypes([TransactionType::WITHDRAWAL, TransactionType::TRANSFER, TransactionType::DEPOSIT])
-                  ->withAccountInformation()
-                  ->withBudgetInformation()
-                  ->withCategoryInformation()
-                  ->setRange($attributes['startDate'], $attributes['endDate'])->withAccountInformation();
+        $collector->setAccounts($attributes['accounts'])->setTypes([TransactionTypeEnum::WITHDRAWAL->value, TransactionTypeEnum::TRANSFER->value, TransactionTypeEnum::DEPOSIT->value])->withAccountInformation()->withBudgetInformation()->withCategoryInformation()->setRange($attributes['startDate'], $attributes['endDate'])->withAccountInformation();
 
-        if (null !== $category) {
+        if ($category instanceof Category) {
             $collector->setCategory($category);
         }
-        if (null === $category) {
+        if (!$category instanceof Category) {
             $collector->withoutCategory();
         }
 
@@ -182,74 +146,54 @@ class PopupReport implements PopupReportInterface
 
     /**
      * Group transactions by expense.
-     *
-     * @param  Account  $account
-     * @param  array  $attributes
-     *
-     * @return array
      */
+    #[Override]
     public function byExpenses(Account $account, array $attributes): array
     {
         // filter by currency, if set.
-        $currencyId = $attributes['currencyId'] ?? null;
-        $currency   = null;
+        $currencyId        = $attributes['currencyId'] ?? null;
+        $currency          = null;
         if (null !== $currencyId) {
             /** @var CurrencyRepositoryInterface $repos */
             $repos    = app(CurrencyRepositoryInterface::class);
-            $currency = $repos->find((int)$currencyId);
+            $currency = $repos->find((int) $currencyId);
         }
 
         /** @var JournalRepositoryInterface $repository */
-        $repository = app(JournalRepositoryInterface::class);
+        $repository        = app(JournalRepositoryInterface::class);
         $repository->setUser($account->user);
 
         $accountRepository = app(AccountRepositoryInterface::class);
         $accountRepository->setUser($account->user);
 
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
+        $collector         = app(GroupCollectorInterface::class);
 
-        // set report accounts + the request accounts:
-        //$set = $attributes['accounts'] ?? new Collection;
-        //$set->push($account);
+        // the source account must be in the set.
+        $set               = $attributes['accounts'] ?? new Collection();
 
-        $collector->setDestinationAccounts(new Collection([$account]))
-                  ->setRange($attributes['startDate'], $attributes['endDate'])
-                  ->withAccountInformation()
-                  ->withBudgetInformation()
-                  ->withCategoryInformation()
-                  ->setTypes([TransactionType::WITHDRAWAL, TransactionType::TRANSFER]);
+        $collector->setDestinationAccounts(new Collection()->push($account))->setSourceAccounts($set)->setRange($attributes['startDate'], $attributes['endDate'])->withAccountInformation()->withBudgetInformation()->withCategoryInformation()->setTypes([TransactionTypeEnum::WITHDRAWAL->value, TransactionTypeEnum::TRANSFER->value]);
 
         if (null !== $currency) {
             $collector->setCurrency($currency);
         }
+
         return $collector->getExtractedJournals();
     }
 
     /**
      * Collect transactions by income.
-     *
-     * @param  Account  $account
-     * @param  array  $attributes
-     *
-     * @return array
      */
+    #[Override]
     public function byIncome(Account $account, array $attributes): array
     {
         /** @var JournalRepositoryInterface $repository */
         $repository = app(JournalRepositoryInterface::class);
         $repository->setUser($account->user);
+
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector
-            ->setSourceAccounts(new Collection([$account]))
-            ->setDestinationAccounts($attributes['accounts'])
-            ->setRange($attributes['startDate'], $attributes['endDate'])
-            ->setTypes([TransactionType::DEPOSIT, TransactionType::TRANSFER])
-            ->withAccountInformation()
-            ->withBudgetInformation()
-            ->withCategoryInformation()
-            ->withAccountInformation();
+        $collector  = app(GroupCollectorInterface::class);
+        $collector->setSourceAccounts(new Collection()->push($account))->setDestinationAccounts($attributes['accounts'])->setRange($attributes['startDate'], $attributes['endDate'])->setTypes([TransactionTypeEnum::DEPOSIT->value, TransactionTypeEnum::TRANSFER->value])->withAccountInformation()->withBudgetInformation()->withCategoryInformation()->withAccountInformation();
 
         return $collector->getExtractedJournals();
     }

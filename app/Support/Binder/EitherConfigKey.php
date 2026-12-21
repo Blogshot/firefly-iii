@@ -30,44 +30,55 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 /**
  * Class EitherConfigKey
  */
-class EitherConfigKey
+final class EitherConfigKey
 {
-    public static array $static
-        = [
-            'firefly.version',
-            'firefly.api_version',
-            'firefly.default_location',
-            'firefly.account_to_transaction',
-            'firefly.allowed_opposing_types',
-            'firefly.accountRoles',
-            'firefly.valid_liabilities',
-            'firefly.interest_periods',
-            'firefly.bill_periods',
-            'firefly.enable_external_map',
-            'firefly.expected_source_types',
-            'firefly.credit_card_types',
-            'firefly.languages',
-            'app.timezone',
-            'firefly.valid_view_ranges',
+    public static array $static = [
+        // currency conversion
+        'cer.enabled',
 
-            // triggers and actions:
-            'firefly.rule-actions',
-            'firefly.context-rule-actions',
-            'search.operators',
-        ];
+        // notifications
+        'notifications.channels',
+        'notifications.notifications.user',
+
+        // firefly iii settings
+        'firefly.version',
+        'firefly.default_location',
+        'firefly.account_to_transaction',
+        'firefly.allowed_opposing_types',
+        'firefly.accountRoles',
+        'firefly.valid_liabilities',
+        'firefly.interest_periods',
+        'firefly.bill_periods',
+        'firefly.enable_external_map',
+        'firefly.expected_source_types',
+        'firefly.credit_card_types',
+        'firefly.languages',
+        'app.timezone',
+        'firefly.valid_view_ranges',
+        'firefly.preselected_accounts',
+
+        // triggers and actions:
+        'firefly.rule-actions',
+        'firefly.context-rule-actions',
+        'search.operators',
+
+        // webhooks
+        'webhook.triggers',
+        'webhook.responses',
+        'webhook.deliveries',
+    ];
 
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return string
      * @throws NotFoundHttpException
+     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
     public static function routeBinder(string $value, Route $route): string
     {
         if (in_array($value, self::$static, true) || in_array($value, DynamicConfigKey::$accepted, true)) {
             return $value;
         }
+
         throw new NotFoundHttpException();
     }
 }

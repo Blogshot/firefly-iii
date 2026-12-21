@@ -35,23 +35,22 @@ use FireflyIII\Repositories\TransactionGroup\TransactionGroupRepository;
 use FireflyIII\Repositories\TransactionGroup\TransactionGroupRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class JournalServiceProvider.
  */
-class JournalServiceProvider extends ServiceProvider
+final class JournalServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
         $this->registerRepository();
@@ -59,51 +58,17 @@ class JournalServiceProvider extends ServiceProvider
         $this->registerGroupCollector();
     }
 
-    /**
-     * Register repository.
-     */
-    private function registerRepository(): void
+    private function registerGroupCollector(): void
     {
-        $this->app->bind(
-            JournalRepositoryInterface::class,
-            static function (Application $app) {
-                /** @var JournalRepositoryInterface $repository */
-                $repository = app(JournalRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+        $this->app->bind(static function (Application $app): GroupCollectorInterface {
+            /** @var GroupCollectorInterface $collector */
+            $collector = app(GroupCollector::class);
+            if ($app->auth->check()) {
+                $collector->setUserGroup(auth()->user()->userGroup);
             }
-        );
 
-        // also bind new API repository
-        $this->app->bind(
-            JournalAPIRepositoryInterface::class,
-            static function (Application $app) {
-                /** @var JournalAPIRepositoryInterface $repository */
-                $repository = app(JournalAPIRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
-            }
-        );
-
-        // also bind new CLI repository
-        $this->app->bind(
-            JournalCLIRepositoryInterface::class,
-            static function (Application $app) {
-                /** @var JournalCLIRepositoryInterface $repository */
-                $repository = app(JournalCLIRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
-            }
-        );
+            return $collector;
+        });
     }
 
     /**
@@ -111,36 +76,52 @@ class JournalServiceProvider extends ServiceProvider
      */
     private function registerGroupRepository(): void
     {
-        $this->app->bind(
-            TransactionGroupRepositoryInterface::class,
-            static function (Application $app) {
-                /** @var TransactionGroupRepositoryInterface $repository */
-                $repository = app(TransactionGroupRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+        $this->app->bind(static function (Application $app): TransactionGroupRepositoryInterface {
+            /** @var TransactionGroupRepositoryInterface $repository */
+            $repository = app(TransactionGroupRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 
     /**
-     *
+     * Register repository.
      */
-    private function registerGroupCollector(): void
+    private function registerRepository(): void
     {
-        $this->app->bind(
-            GroupCollectorInterface::class,
-            static function (Application $app) {
-                /** @var GroupCollectorInterface $collector */
-                $collector = app(GroupCollector::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $collector->setUser(auth()->user());
-                }
-
-                return $collector;
+        $this->app->bind(static function (Application $app): JournalRepositoryInterface {
+            /** @var JournalRepositoryInterface $repository */
+            $repository = app(JournalRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
+
+        // also bind new API repository
+        $this->app->bind(static function (Application $app): JournalAPIRepositoryInterface {
+            /** @var JournalAPIRepositoryInterface $repository */
+            $repository = app(JournalAPIRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
+            }
+
+            return $repository;
+        });
+
+        // also bind new CLI repository
+        $this->app->bind(static function (Application $app): JournalCLIRepositoryInterface {
+            /** @var JournalCLIRepositoryInterface $repository */
+            $repository = app(JournalCLIRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
+            }
+
+            return $repository;
+        });
     }
 }

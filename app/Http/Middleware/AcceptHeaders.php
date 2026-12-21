@@ -27,42 +27,65 @@ namespace FireflyIII\Http\Middleware;
 use FireflyIII\Exceptions\BadHttpHeaderException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Safe\Exceptions\PcreException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
-/**
- *
- */
-class AcceptHeaders
+use function Safe\preg_match;
+
+final class AcceptHeaders
 {
     /**
      * Handle the incoming requests.
      *
-     * @param  Request  $request
-     * @param  callable  $next
      * @return Response
+     *
      * @throws BadHttpHeaderException
+     * @throws PcreException
      */
-    public function handle($request, $next): mixed
+    public function handle(Request $request, callable $next): mixed
     {
-        $method = $request->getMethod();
+        $method       = $request->getMethod();
+        $accepts      = ['application/x-www-form-urlencoded', 'application/json', 'application/vnd.api+json', 'application/octet-stream', '*/*'];
+        $contentTypes = ['application/x-www-form-urlencoded', 'application/json', 'application/vnd.api+json', 'application/octet-stream'];
+        $submitted    = (string) $request->header('Content-Type');
 
-        if ('GET' === $method && !$request->accepts(['application/json', 'application/vdn.api+json'])) {
-            throw new BadHttpHeaderException('Your request must accept either application/json or application/vdn.api+json.');
+        // if bad Accept header, send error.
+        if (!$request->accepts($accepts)) {
+            throw new BadHttpHeaderException(sprintf('Accept header "%s" is not something this server can provide.', $request->header('Accept')));
         }
-        $allowed   = ['application/x-www-form-urlencoded', 'application/json',''];
-        $submitted = (string)$request->header('Content-Type');
-        if (('POST' === $method || 'PUT' === $method) && !in_array($submitted, $allowed, true)) {
+        // if bad 'Content-Type' header, refuse service.
+
+        // some routes are exempt from this.
+        $exempt       = ['api.v1.data.bulk.transactions', 'api.v1.attachments.upload'];
+
+        if (('POST' === $method || 'PUT' === $method) && !$request->hasHeader('Content-Type') && !in_array($request->route()->getName(), $exempt, true)) {
+            $error             = new BadHttpHeaderException('Content-Type header cannot be empty.');
+            $error->statusCode = 415;
+
+            throw $error;
+        }
+        if (('POST' === $method || 'PUT' === $method) && !$this->acceptsHeader($submitted, $contentTypes) && !in_array($request->route()->getName(), $exempt, true)) {
             $error             = new BadHttpHeaderException(sprintf('Content-Type cannot be "%s"', $submitted));
             $error->statusCode = 415;
+
             throw $error;
         }
 
         // throw bad request if trace id is not a UUID
-        $uuid = $request->header('X-Trace-Id', null);
-        if (is_string($uuid) && '' !== trim($uuid) && (preg_match('/^[a-f\d]{8}(-[a-f\d]{4}){4}[a-f\d]{8}$/i', trim($uuid)) !== 1)) {
+        $uuid         = $request->header('X-Trace-Id');
+        if (is_string($uuid) && '' !== trim($uuid) && 1 !== preg_match('/^[a-f\d]{8}(-[a-f\d]{4}){4}[a-f\d]{8}$/i', trim($uuid))) {
             throw new BadRequestHttpException('Bad X-Trace-Id header.');
         }
 
         return $next($request);
+    }
+
+    private function acceptsHeader(string $content, array $accepted): bool
+    {
+        if (str_contains($content, ';')) {
+            $content = trim(explode(';', $content)[0]);
+        }
+
+        return in_array($content, $accepted, true);
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DepositValidation.php
  * Copyright (c) 2020 james@firefly-iii.org
@@ -23,36 +24,37 @@ declare(strict_types=1);
 
 namespace FireflyIII\Validation\Account;
 
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Models\Account;
 use FireflyIII\Models\AccountType;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait DepositValidation
  */
 trait DepositValidation
 {
-    /**
-     * @param  array  $array
-     *
-     * @return bool
-     */
+    abstract protected function canCreateTypes(array $accountTypes): bool;
+
+    abstract protected function findExistingAccount(array $validTypes, array $data): ?Account;
+
     protected function validateDepositDestination(array $array): bool
     {
         $result      = null;
-        $accountId   = array_key_exists('id', $array) ? $array['id'] : null;
-        $accountName = array_key_exists('name', $array) ? $array['name'] : null;
+        $accountId   = $array['id'] ?? null;
+        $accountName = $array['name'] ?? null;
+        $accountIban = $array['iban'] ?? null;
 
         Log::debug('Now in validateDepositDestination', $array);
 
         // source can be any of the following types.
-        $validTypes = $this->combinations[$this->transactionType][$this->source->accountType->type] ?? [];
-        if (null === $accountId && null === $accountName && false === $this->canCreateTypes($validTypes)) {
+        $validTypes  = $this->combinations[$this->transactionType][$this->source->accountType->type] ?? [];
+        if (null === $accountId && null === $accountName && null === $accountIban && false === $this->canCreateTypes($validTypes)) {
             // if both values are NULL we return false,
             // because the destination of a deposit can't be created.
-            $this->destError = (string)trans('validation.deposit_dest_need_data');
+            $this->destError = (string) trans('validation.deposit_dest_need_data');
             Log::error('Both values are NULL, cant create deposit destination.');
-            $result = false;
+            $result          = false;
         }
         // if the account can be created anyway we don't need to search.
         if (null === $result && true === $this->canCreateTypes($validTypes)) {
@@ -65,13 +67,13 @@ trait DepositValidation
             $search = $this->findExistingAccount($validTypes, $array);
             if (null === $search) {
                 Log::debug('findExistingAccount() returned NULL, so the result is false.');
-                $this->destError = (string)trans('validation.deposit_dest_bad_data', ['id' => $accountId, 'name' => $accountName]);
+                $this->destError = (string) trans('validation.deposit_dest_bad_data', ['id' => $accountId, 'name' => $accountName]);
                 $result          = false;
             }
             if (null !== $search) {
                 Log::debug(sprintf('findExistingAccount() returned #%d ("%s"), so the result is true.', $search->id, $search->name));
-                $this->destination = $search;
-                $result            = true;
+                $this->setDestination($search);
+                $result = true;
             }
         }
         Log::debug(sprintf('validateDepositDestination will return %s', var_export($result, true)));
@@ -80,41 +82,42 @@ trait DepositValidation
     }
 
     /**
-     * @param  array  $accountTypes
+     * Pretty complex unfortunately.
      *
-     * @return bool
-     */
-    abstract protected function canCreateTypes(array $accountTypes): bool;
-
-    /**
-     * @param  array  $validTypes
-     * @param  array  $data
-     *
-     * @return Account|null
-     */
-    abstract protected function findExistingAccount(array $validTypes, array $data): ?Account;
-
-    /**
-     * @param  array  $array
-     *
-     * @return bool
+     * @SuppressWarnings("PHPMD.NPathComplexity")
+     * @SuppressWarnings("PHPMD.CyclomaticComplexity")
      */
     protected function validateDepositSource(array $array): bool
     {
-        $accountId     = array_key_exists('id', $array) ? $array['id'] : null;
-        $accountName   = array_key_exists('name', $array) ? $array['name'] : null;
-        $accountIban   = array_key_exists('iban', $array) ? $array['iban'] : null;
-        $accountNumber = array_key_exists('number', $array) ? $array['number'] : null;
+        $accountId     = $array['id'] ?? null;
+        $accountName   = $array['name'] ?? null;
+        $accountIban   = $array['iban'] ?? null;
+        $accountNumber = $array['number'] ?? null;
         Log::debug('Now in validateDepositSource', $array);
-        $result = null;
+
+        // null = we found nothing at all or didn't even search
+        // false = invalid results
+        $result        = null;
+
         // source can be any of the following types.
-        $validTypes = array_keys($this->combinations[$this->transactionType]);
-        if (null === $accountId && null === $accountName && false === $this->canCreateTypes($validTypes)) {
+        $validTypes    = array_keys($this->combinations[$this->transactionType]);
+        if (null === $accountId && null === $accountName && null === $accountIban && null === $accountNumber && false === $this->canCreateTypes($validTypes)) {
             // if both values are NULL return false,
             // because the source of a deposit can't be created.
             // (this never happens).
-            $this->sourceError = (string)trans('validation.deposit_source_need_data');
+            $this->sourceError = (string) trans('validation.deposit_source_need_data');
             $result            = false;
+        }
+
+        // if there is an iban, it can only be in use by a valid source type, or we will fail.
+        if (null !== $accountIban && '' !== $accountIban) {
+            Log::debug('Check if there is not already another account with this IBAN');
+            $existing = $this->findExistingAccount($validTypes, ['iban' => $accountIban], true);
+            if (null !== $existing) {
+                $this->sourceError = (string) trans('validation.deposit_src_iban_exists');
+
+                return false;
+            }
         }
 
         // if the user submits an ID, but that ID is not of the correct type,
@@ -123,7 +126,15 @@ trait DepositValidation
             $search = $this->accountRepository->find($accountId);
             if (null !== $search && !in_array($search->accountType->type, $validTypes, true)) {
                 Log::debug(sprintf('User submitted an ID (#%d), which is a "%s", so this is not a valid source.', $accountId, $search->accountType->type));
-                $result = false;
+                Log::debug(sprintf('Firefly III does not accept ID #%d as valid account data.', $accountId));
+                // #10921 Set result false
+                $this->sourceError = (string) trans('validation.withdrawal_source_bad_data', ['id' => $accountId, 'name' => $accountName]);
+                $result            = false;
+            }
+            if (null !== $search && in_array($search->accountType->type, $validTypes, true)) {
+                Log::debug('ID result is not null and seems valid, save as source account.');
+                $this->setSource($search);
+                $result = true;
             }
         }
 
@@ -134,30 +145,38 @@ trait DepositValidation
                 Log::debug(sprintf('User submitted IBAN ("%s"), which is a "%s", so this is not a valid source.', $accountIban, $search->accountType->type));
                 $result = false;
             }
+            if (null !== $search && in_array($search->accountType->type, $validTypes, true)) {
+                Log::debug('IBAN result is not null and seems valid, save as source account.');
+                $this->setSource($search);
+                $result = true;
+            }
         }
 
         // if user submits a number:
-        if (null !== $accountNumber) {
+        if (null !== $accountNumber && '' !== $accountNumber) {
             $search = $this->accountRepository->findByAccountNumber($accountNumber, $validTypes);
             if (null !== $search && !in_array($search->accountType->type, $validTypes, true)) {
-                Log::debug(
-                    sprintf('User submitted number ("%s"), which is a "%s", so this is not a valid source.', $accountNumber, $search->accountType->type)
-                );
+                Log::debug(sprintf('User submitted number ("%s"), which is a "%s", so this is not a valid source.', $accountNumber, $search->accountType->type));
                 $result = false;
+            }
+            if (null !== $search && in_array($search->accountType->type, $validTypes, true)) {
+                Log::debug('Number result is not null and seems valid, save as source account.');
+                $this->setSource($search);
+                $result = true;
             }
         }
 
         // if the account can be created anyway we don't need to search.
         if (null === $result && true === $this->canCreateTypes($validTypes)) {
-            $result = true;
+            $result               = true;
 
             // set the source to be a (dummy) revenue account.
             $account              = new Account();
-            $accountType          = AccountType::whereType(AccountType::REVENUE)->first();
+            $accountType          = AccountType::whereType(AccountTypeEnum::REVENUE->value)->first();
             $account->accountType = $accountType;
-            $this->source         = $account;
+            $this->setSource($account);
         }
 
-        return $result ?? false;
+        return null === $result ? false : $result;
     }
 }

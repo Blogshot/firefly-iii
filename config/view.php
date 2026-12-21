@@ -1,4 +1,5 @@
 <?php
+
 /**
  * view.php
  * Copyright (c) 2019 james@firefly-iii.org.
@@ -20,6 +21,7 @@
  */
 
 declare(strict_types=1);
+use function Safe\realpath;
 
 return [
     /*
@@ -32,10 +34,7 @@ return [
     | the usual Laravel view path has already been registered for you.
     |
     */
-
-    'paths' => [
-        realpath(base_path('resources/views')),
-    ],
+    'paths'    => [realpath(base_path('resources/views'))],
 
     /*
     |--------------------------------------------------------------------------
@@ -49,5 +48,4 @@ return [
     */
 
     'compiled' => realpath(storage_path('framework/views')),
-
 ];

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DeleteController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -26,73 +27,59 @@ namespace FireflyIII\Http\Controllers\Category;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\Category;
 use FireflyIII\Repositories\Category\CategoryRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
 use Illuminate\View\View;
 
 /**
  * Class DeleteController
  */
-class DeleteController extends Controller
+final class DeleteController extends Controller
 {
     /** @var CategoryRepositoryInterface The category repository */
     private $repository;
 
     /**
      * CategoryController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.categories'));
-                app('view')->share('mainTitleIcon', 'fa-bookmark');
-                $this->repository = app(CategoryRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.categories'));
+            app('view')->share('mainTitleIcon', 'bi-bookmark');
+            $this->repository = app(CategoryRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Delete a category.
      *
-     * @param  Category  $category
-     *
      * @return Factory|View
      */
-    public function delete(Category $category)
+    public function delete(Category $category): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle = (string)trans('firefly.delete_category', ['name' => $category->name]);
+        $subTitle = (string) trans('firefly.delete_category', ['name' => $category->name]);
 
-        // put previous url in session
-        $this->rememberPreviousUrl('categories.delete.url');
-
-        return view('categories.delete', compact('category', 'subTitle'));
+        return view('categories.delete', ['category' => $category, 'subTitle' => $subTitle, 'from' => $this->requestFrom]);
     }
 
     /**
      * Destroy a category.
-     *
-     * @param  Request  $request
-     * @param  Category  $category
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function destroy(Request $request, Category $category)
+    public function destroy(Request $request, Category $category): RedirectResponse
     {
         $name = $category->name;
         $this->repository->destroy($category);
 
-        $request->session()->flash('success', (string)trans('firefly.deleted_category', ['name' => $name]));
-        app('preferences')->mark();
+        $request->session()->flash('success', (string) trans('firefly.deleted_category', ['name' => $name]));
+        Preferences::mark();
 
-        return redirect($this->getPreviousUrl('categories.delete.url'));
+        return redirect(route('index').$this->postFrom);
     }
 }

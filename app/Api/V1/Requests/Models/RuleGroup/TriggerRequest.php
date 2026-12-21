@@ -32,49 +32,43 @@ use Illuminate\Foundation\Http\FormRequest;
 /**
  * Class TriggerRequest
  */
-class TriggerRequest extends FormRequest
+final class TriggerRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
 
-    /**
-     * @return array
-     */
+    protected array $acceptedRoles = [];
+
     public function getTriggerParameters(): array
     {
-        return [
-            'start'    => $this->getDate('start'),
-            'end'      => $this->getDate('end'),
-            'accounts' => $this->getAccounts(),
-        ];
+        return ['start' => $this->getDate('start'), 'end' => $this->getDate('end'), 'accounts' => $this->getAccounts()];
     }
 
-    /**
-     * @param  string  $field
-     *
-     * @return Carbon|null
-     */
-    private function getDate(string $field): ?Carbon
-    {
-        return null === $this->query($field) ? null : Carbon::createFromFormat('Y-m-d', $this->query($field));
-    }
-
-    /**
-     * @return array
-     */
-    private function getAccounts(): array
-    {
-        return $this->get('accounts');
-    }
-
-    /**
-     * @return array
-     */
     public function rules(): array
     {
         return [
-            'start' => 'date',
-            'end'   => 'date|after_or_equal:start',
+            'start' => ['date', 'after:1970-01-02', 'before:2038-01-17'],
+            'end'   => ['date', 'after_or_equal:start', 'after:1970-01-02', 'before:2038-01-17'],
         ];
+    }
+
+    private function getAccounts(): array
+    {
+        if (null === $this->get('accounts')) {
+            return [];
+        }
+
+        return $this->get('accounts');
+    }
+
+    private function getDate(string $field): ?Carbon
+    {
+        $value = $this->query($field);
+        if (is_array($value)) {
+            return null;
+        }
+        $value = (string) $value;
+
+        return null === $this->query($field) ? null : Carbon::createFromFormat('Y-m-d', substr($value, 0, 10));
     }
 }

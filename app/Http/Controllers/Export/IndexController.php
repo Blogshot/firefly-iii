@@ -24,50 +24,56 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers\Export;
 
+use Carbon\Carbon;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Middleware\IsDemoUser;
+use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
 use FireflyIII\Support\Export\ExportDataGenerator;
 use Illuminate\Contracts\View\Factory;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response as LaravelResponse;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 /**
  * Class IndexController
  */
-class IndexController extends Controller
+final class IndexController extends Controller
 {
     private JournalRepositoryInterface $journalRepository;
 
     /**
      * IndexController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-life-bouy');
-                app('view')->share('title', (string)trans('firefly.export_data_title'));
-                $this->journalRepository = app(JournalRepositoryInterface::class);
-                $this->middleware(IsDemoUser::class)->except(['index']);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-upload');
+            app('view')->share('title', (string) trans('firefly.export_data_title'));
+            $this->journalRepository = app(JournalRepositoryInterface::class);
+            $this->middleware(IsDemoUser::class)->except(['index']);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
-     * @return LaravelResponse
      * @throws FireflyException
      */
-    public function export(): LaravelResponse
+    public function export(): LaravelResponse|RedirectResponse
     {
+        if (auth()->user()->hasRole('demo')) {
+            session()->flash('info', (string) trans('firefly.demo_user_export'));
+
+            return redirect(route('export.index'));
+        }
+        Log::debug('Will export from the UI.');
+
         /** @var ExportDataGenerator $generator */
         $generator = app(ExportDataGenerator::class);
         $generator->setUser(auth()->user());
@@ -77,28 +83,31 @@ class IndexController extends Controller
         // get first transaction in DB:
         $firstDate = today(config('app.timezone'));
         $firstDate->subYear();
-        $journal = $this->journalRepository->firstNull();
-        if (null !== $journal) {
+        $journal   = $this->journalRepository->firstNull();
+        if ($journal instanceof TransactionJournal) {
+            Log::debug('First journal is NULL, using today() - 1 year.');
             $firstDate = clone $journal->date;
         }
         $generator->setStart($firstDate);
-        $result = $generator->export();
+        $result    = $generator->export();
 
-        $name   = sprintf('%s_transaction_export.csv', date('Y_m_d'));
-        $quoted = sprintf('"%s"', addcslashes($name, '"\\'));
+        $name      = sprintf('%s_transaction_export.csv', Carbon::now()->format('Y_m_d'));
+        $quoted    = sprintf('"%s"', addcslashes($name, '"\\'));
+
         // headers for CSV file.
         /** @var LaravelResponse $response */
-        $response = response($result['transactions']);
+        $response  = response($result['transactions']);
         $response
             ->header('Content-Description', 'File Transfer')
             ->header('Content-Type', 'text/x-csv')
             ->header('Content-Disposition', 'attachment; filename='.$quoted)
-            //->header('Content-Transfer-Encoding', 'binary')
+          // ->header('Content-Transfer-Encoding', 'binary')
             ->header('Connection', 'Keep-Alive')
             ->header('Expires', '0')
             ->header('Cache-Control', 'must-revalidate, post-check=0, pre-check=0')
             ->header('Pragma', 'public')
-            ->header('Content-Length', strlen($result['transactions']));
+            ->header('Content-Length', (string) strlen((string) $result['transactions']))
+        ;
 
         // return CSV file made from 'transactions' array.
         return $response;
@@ -107,7 +116,7 @@ class IndexController extends Controller
     /**
      * @return Factory|View
      */
-    public function index()
+    public function index(): Factory|\Illuminate\Contracts\View\View
     {
         return view('export.index');
     }

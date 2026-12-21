@@ -23,92 +23,82 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\LinkType
+ * @property int                                     $id
+ * @property null|Carbon                             $created_at
+ * @property null|Carbon                             $updated_at
+ * @property null|Carbon                             $deleted_at
+ * @property string                                  $name
+ * @property string                                  $outward
+ * @property string                                  $inward
+ * @property bool                                    $editable
+ * @property Collection<int, TransactionJournalLink> $transactionJournalLinks
+ * @property null|int                                $transaction_journal_links_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property string $name
- * @property string $outward
- * @property string $inward
- * @property int $journalCount
- * @property bool $editable
- * @property-read Collection|TransactionJournalLink[] $transactionJournalLinks
- * @property-read int|null $transaction_journal_links_count
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType newQuery()
- * @method static Builder|LinkType onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType query()
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType whereEditable($value)
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType whereInward($value)
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType whereName($value)
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType whereOutward($value)
- * @method static \Illuminate\Database\Eloquent\Builder|LinkType whereUpdatedAt($value)
- * @method static Builder|LinkType withTrashed()
- * @method static Builder|LinkType withoutTrashed()
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType whereEditable($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType whereInward($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType whereName($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType whereOutward($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|LinkType withoutTrashed()
  */
-class LinkType extends Model
+final class LinkType extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-            'editable'   => 'boolean',
-        ];
-
-    /** @var array Fields that can be filled */
+    #[Override]
     protected $fillable = ['name', 'inward', 'outward', 'editable'];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return LinkType
-     *
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): LinkType
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $linkTypeId = (int)$value;
+            $linkTypeId = clamp((int) $value, 0, 2_147_483_646);
             $linkType   = self::find($linkTypeId);
             if (null !== $linkType) {
                 return $linkType;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return HasMany
-     */
     public function transactionJournalLinks(): HasMany
     {
         return $this->hasMany(TransactionJournalLink::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime', 'deleted_at' => 'datetime', 'editable' => 'boolean'];
     }
 }

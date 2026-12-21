@@ -31,25 +31,18 @@ use Illuminate\Queue\SerializesModels;
  * Sends newly registered user an email message.
  *
  * Class RegisteredUser
- *
- * @codeCoverageIgnore
  */
-class RegisteredUser extends Mailable
+final class RegisteredUser extends Mailable
 {
     use Queueable;
     use SerializesModels;
 
-    public string $address;
-
     /**
      * Create a new message instance.
-     *
-     * @param  string  $address
      */
-    public function __construct(string $address)
-    {
-        $this->address = $address;
-    }
+    public function __construct(
+        public string $address,
+    ) {}
 
     /**
      * Build the message.
@@ -58,8 +51,6 @@ class RegisteredUser extends Mailable
      */
     public function build(): self
     {
-        return $this
-            ->markdown('emails.registered')
-            ->subject((string)trans('email.registered_subject'));
+        return $this->markdown('emails.registered')->subject((string) trans('email.registered_subject'));
     }
 }

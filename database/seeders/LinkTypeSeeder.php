@@ -25,47 +25,30 @@ namespace Database\Seeders;
 
 use FireflyIII\Models\LinkType;
 use Illuminate\Database\Seeder;
-use PDOEXception;
+use Illuminate\Support\Facades\Log;
+use PDOException;
 
 /**
  * Class LinkTypeSeeder.
  */
-class LinkTypeSeeder extends Seeder
+final class LinkTypeSeeder extends Seeder
 {
-    public function run()
-    {
-        $types = [
-            [
-                'name'     => 'Related',
-                'inward'   => 'relates to',
-                'outward'  => 'relates to',
-                'editable' => false,
-            ],
-            [
-                'name'     => 'Refund',
-                'inward'   => 'is (partially) refunded by',
-                'outward'  => '(partially) refunds',
-                'editable' => false,
-            ],
-            [
-                'name'     => 'Paid',
-                'inward'   => 'is (partially) paid for by',
-                'outward'  => '(partially) pays for',
-                'editable' => false,
-            ],
-            [
-                'name'     => 'Reimbursement',
-                'inward'   => 'is (partially) reimbursed by',
-                'outward'  => '(partially) reimburses',
-                'editable' => false,
-            ],
-        ];
-        foreach ($types as $type) {
-            try {
-                LinkType::create($type);
-            } catch (PDOException $e) {
-                // @ignoreException
-            }
+  public function run(): void
+  {
+    $types = [
+      ['name' => 'Related', 'inward' => 'relates to', 'outward' => 'relates to', 'editable' => false],
+      ['name' => 'Refund', 'inward' => 'is (partially) refunded by', 'outward' => '(partially) refunds', 'editable' => false],
+      ['name' => 'Paid', 'inward' => 'is (partially) paid for by', 'outward' => '(partially) pays for', 'editable' => false],
+      ['name' => 'Reimbursement', 'inward' => 'is (partially) reimbursed by', 'outward' => '(partially) reimburses', 'editable' => false],
+    ];
+    foreach ($types as $type) {
+      if (null === LinkType::query()->where('name', $type['name'])->first()) {
+        try {
+          LinkType::create($type);
+        } catch (PDOException) {
+          Log::debug(sprintf('Link type with name "%s" already exists and that is OK.', $type['name']));
         }
+      }
     }
+  }
 }

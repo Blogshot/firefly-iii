@@ -27,329 +27,42 @@ use Carbon\Carbon;
 use Exception;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\BudgetLimit;
+use FireflyIII\Models\GroupMembership;
 use FireflyIII\Models\InvitedUser;
 use FireflyIII\Models\Role;
 use FireflyIII\Models\UserGroup;
+use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\User;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
-use Log;
-use Str;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Override;
+use SensitiveParameter;
 
 /**
  * Class UserRepository.
- *
  */
-class UserRepository implements UserRepositoryInterface
+final class UserRepository implements UserRepositoryInterface
 {
-    /**
-     * This updates the users email address and records some things so it can be confirmed or undone later.
-     * The user is blocked until the change is confirmed.
-     *
-     * @param  User  $user
-     * @param  string  $newEmail
-     *
-     * @return bool
-     * @throws Exception
-     * @see updateEmail
-     *
-     */
-    public function changeEmail(User $user, string $newEmail): bool
-    {
-        $oldEmail = $user->email;
-
-        // save old email as pref
-        app('preferences')->setForUser($user, 'previous_email_latest', $oldEmail);
-        app('preferences')->setForUser($user, 'previous_email_'.date('Y-m-d-H-i-s'), $oldEmail);
-
-        // set undo and confirm token:
-        app('preferences')->setForUser($user, 'email_change_undo_token', bin2hex(random_bytes(16)));
-        app('preferences')->setForUser($user, 'email_change_confirm_token', bin2hex(random_bytes(16)));
-        // update user
-
-        $user->email        = $newEmail;
-        $user->blocked      = true;
-        $user->blocked_code = 'email_changed';
-        $user->save();
-
-        return true;
-    }
-
-    /**
-     * @param  User  $user
-     * @param  string  $password
-     *
-     * @return bool
-     */
-    public function changePassword(User $user, string $password): bool
-    {
-        $user->password = bcrypt($password);
-        $user->save();
-
-        return true;
-    }
-
-    /**
-     * @param  User  $user
-     * @param  bool  $isBlocked
-     * @param  string  $code
-     *
-     * @return bool
-     */
-    public function changeStatus(User $user, bool $isBlocked, string $code): bool
-    {
-        // change blocked status and code:
-        $user->blocked      = $isBlocked;
-        $user->blocked_code = $code;
-        $user->save();
-
-        return true;
-    }
-
-    /**
-     * @param  string  $name
-     * @param  string  $displayName
-     * @param  string  $description
-     *
-     * @return Role
-     */
-    public function createRole(string $name, string $displayName, string $description): Role
-    {
-        return Role::create(['name' => $name, 'display_name' => $displayName, 'description' => $description]);
-    }
-
-    /**
-     * @param  User  $user
-     *
-     * @return bool
-     * @throws Exception
-     */
-    public function destroy(User $user): bool
-    {
-        Log::debug(sprintf('Calling delete() on user %d', $user->id));
-
-        $user->groupMemberships()->delete();
-        $user->delete();
-        $this->deleteEmptyGroups();
-
-        return true;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function deleteEmptyGroups(): void
-    {
-        $groups = UserGroup::get();
-        /** @var UserGroup $group */
-        foreach ($groups as $group) {
-            $count = $group->groupMemberships()->count();
-            if (0 === $count) {
-                Log::info(sprintf('Deleted empty group #%d ("%s")', $group->id, $group->title));
-                $group->delete();
-            }
-        }
-    }
-
-    /**
-     * @return int
-     */
-    public function count(): int
-    {
-        return $this->all()->count();
-    }
-
-    /**
-     * @return Collection
-     */
+    #[Override]
     public function all(): Collection
     {
-        return User::orderBy('id', 'DESC')->get(['users.*']);
+        return User::query()->orderBy('id', 'DESC')->get(['users.*']);
     }
 
-    /**
-     * @param  int  $userId
-     *
-     * @return User|null
-     */
-    public function find(int $userId): ?User
+    #[Override]
+    public function allAvailable(): Collection
     {
-        return User::find($userId);
+        return User::query()->orderBy('id', 'DESC')->where('users.blocked', false)->get(['users.*']);
     }
 
-    /**
-     * @param  string  $email
-     *
-     * @return User|null
-     */
-    public function findByEmail(string $email): ?User
-    {
-        return User::where('email', $email)->first();
-    }
-
-    /**
-     * Returns the first user in the DB. Generally only works when there is just one.
-     *
-     * @return null|User
-     */
-    public function first(): ?User
-    {
-        return User::orderBy('id', 'ASC')->first();
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function getInvitedUsers(): Collection
-    {
-        return InvitedUser::with('user')->get();
-    }
-
-    /**
-     * @param  User  $user
-     *
-     * @return string|null
-     */
-    public function getRoleByUser(User $user): ?string
-    {
-        /** @var Role|null $role */
-        $role = $user->roles()->first();
-        if (null !== $role) {
-            return $role->name;
-        }
-
-        return null;
-    }
-
-    /**
-     * Return basic user information.
-     *
-     * @param  User  $user
-     *
-     * @return array
-     */
-    public function getUserData(User $user): array
-    {
-        $return = [];
-
-        // two factor:
-        $return['has_2fa']             = $user->mfa_secret !== null;
-        $return['is_admin']            = $this->hasRole($user, 'owner');
-        $return['blocked']             = 1 === (int)$user->blocked;
-        $return['blocked_code']        = $user->blocked_code;
-        $return['accounts']            = $user->accounts()->count();
-        $return['journals']            = $user->transactionJournals()->count();
-        $return['transactions']        = $user->transactions()->count();
-        $return['attachments']         = $user->attachments()->count();
-        $return['attachments_size']    = $user->attachments()->sum('size');
-        $return['bills']               = $user->bills()->count();
-        $return['categories']          = $user->categories()->count();
-        $return['budgets']             = $user->budgets()->count();
-        $return['budgets_with_limits'] = BudgetLimit::distinct()
-                                                    ->leftJoin('budgets', 'budgets.id', '=', 'budget_limits.budget_id')
-                                                    ->where('amount', '>', 0)
-                                                    ->whereNull('budgets.deleted_at')
-                                                    ->where('budgets.user_id', $user->id)
-                                                    ->count('budget_limits.budget_id');
-        $return['rule_groups']         = $user->ruleGroups()->count();
-        $return['rules']               = $user->rules()->count();
-        $return['tags']                = $user->tags()->count();
-
-        return $return;
-    }
-
-    /**
-     * @param  User  $user
-     * @param  string  $role
-     *
-     * @return bool
-     */
-    public function hasRole(User $user, string $role): bool
-    {
-        /** @var Role $userRole */
-        foreach ($user->roles as $userRole) {
-            if ($userRole->name === $role) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function inviteUser(User $user, string $email): InvitedUser
-    {
-        $now = Carbon::now();
-        $now->addDays(2);
-        $invitee = new InvitedUser();
-        $invitee->user()->associate($user);
-        $invitee->invite_code = Str::random(64);
-        $invitee->email       = $email;
-        $invitee->redeemed    = false;
-        $invitee->expires     = $now;
-        $invitee->save();
-
-        return $invitee;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function redeemCode(string $code): void
-    {
-        $obj = InvitedUser::where('invite_code', $code)->where('redeemed', 0)->first();
-        if ($obj) {
-            $obj->redeemed = true;
-            $obj->save();
-        }
-    }
-
-    /**
-     * Set MFA code.
-     *
-     * @param  User  $user
-     * @param  string|null  $code
-     */
-    public function setMFACode(User $user, ?string $code): void
-    {
-        $user->mfa_secret = $code;
-        $user->save();
-    }
-
-    /**
-     * @param  array  $data
-     *
-     * @return User
-     */
-    public function store(array $data): User
-    {
-        $user = User::create(
-            [
-                'blocked'      => $data['blocked'] ?? false,
-                'blocked_code' => $data['blocked_code'] ?? null,
-                'email'        => $data['email'],
-                'password'     => Str::random(24),
-            ]
-        );
-        $role = $data['role'] ?? '';
-        if ('' !== $role) {
-            $this->attachRole($user, $role);
-        }
-
-        return $user;
-    }
-
-    /**
-     * @param  User  $user
-     * @param  string  $role
-     *
-     * @return bool
-     */
+    #[Override]
     public function attachRole(User $user, string $role): bool
     {
-        $roleObject = Role::where('name', $role)->first();
+        $roleObject = Role::query()->where('name', $role)->first();
         if (null === $roleObject) {
             Log::error(sprintf('Could not find role "%s" in attachRole()', $role));
 
@@ -367,8 +80,328 @@ class UserRepository implements UserRepositoryInterface
     }
 
     /**
-     * @param  User  $user
+     * This updates the users email address and records some things so it can be confirmed or undone later.
+     * The user is blocked until the change is confirmed.
+     *
+     * @throws Exception
+     *
+     * @see updateEmail
      */
+    #[Override]
+    public function changeEmail(User $user, string $newEmail): bool
+    {
+        $oldEmail           = $user->email;
+
+        // save old email as pref
+        Preferences::setForUser($user, 'previous_email_latest', $oldEmail, true);
+        Preferences::setForUser($user, 'previous_email_'.Carbon::now()->format('Y-m-d-H-i-s'), $oldEmail, true);
+
+        // set undo and confirm token:
+        Preferences::setForUser($user, 'email_change_undo_token', bin2hex(random_bytes(16)), true);
+        Preferences::setForUser($user, 'email_change_confirm_token', bin2hex(random_bytes(16)), true);
+        // update user
+
+        $user->email        = $newEmail;
+        $user->blocked      = true;
+        $user->blocked_code = 'email_changed';
+        $user->save();
+
+        return true;
+    }
+
+    #[Override]
+    public function changePassword(User $user, #[SensitiveParameter] string $password): bool
+    {
+        $user->password = bcrypt($password);
+        $user->save();
+
+        return true;
+    }
+
+    #[Override]
+    public function changeStatus(User $user, bool $isBlocked, string $code): bool
+    {
+        // change blocked status and code:
+        $user->blocked      = $isBlocked;
+        $user->blocked_code = $code;
+        $user->save();
+
+        return true;
+    }
+
+    #[Override]
+    public function count(): int
+    {
+        return $this->all()->count();
+    }
+
+    #[Override]
+    public function createRole(string $name, string $displayName, string $description): Role
+    {
+        return Role::create(['name' => $name, 'display_name' => $displayName, 'description' => $description]);
+    }
+
+    #[Override]
+    public function deleteEmptyGroups(): void
+    {
+        $groups = UserGroup::get();
+
+        /** @var UserGroup $group */
+        foreach ($groups as $group) {
+            $count = $group->groupMemberships()->count();
+            if (0 === $count) {
+                Log::info(sprintf('Deleted empty group #%d ("%s")', $group->id, $group->title));
+                $group->delete();
+            }
+        }
+    }
+
+    #[Override]
+    public function deleteInvite(InvitedUser $invite): void
+    {
+        Log::debug(sprintf('Deleting invite #%d', $invite->id));
+        $invite->delete();
+    }
+
+    public function deleteMFATokens(User $user): void
+    {
+        DB::table('2fa_tokens')
+            ->where('user_id', (int) $user->id)
+            ->delete()
+        ;
+    }
+
+    /**
+     * @throws Exception
+     */
+    #[Override]
+    public function destroy(User $user): bool
+    {
+        Log::debug(sprintf('Calling delete() on user %d', $user->id));
+
+        $user->groupMemberships()->delete();
+        $user->delete();
+        $this->deleteEmptyGroups();
+
+        return true;
+    }
+
+    #[Override]
+    public function find(int $userId): ?User
+    {
+        return User::find($userId);
+    }
+
+    #[Override]
+    public function findByEmail(string $email): ?User
+    {
+        return User::query()->where('email', $email)->first();
+    }
+
+    /**
+     * Returns the first user in the DB. Generally only works when there is just one.
+     */
+    #[Override]
+    public function first(): ?User
+    {
+        return User::query()->orderBy('id', 'ASC')->first();
+    }
+
+    #[Override]
+    public function getInvitedUsers(): Collection
+    {
+        return InvitedUser::query()->with('user')->get();
+    }
+
+    #[Override]
+    public function getRole(string $role): ?Role
+    {
+        return Role::query()->where('name', $role)->first();
+    }
+
+    #[Override]
+    public function getRoleByUser(User $user): ?string
+    {
+        /** @var null|Role $role */
+        $role = $user->roles()->first();
+
+        return $role?->name;
+    }
+
+    /**
+     * @throws FireflyException
+     */
+    #[Override]
+    public function getRolesInGroup(User $user, int $groupId): array
+    {
+        /** @var null|UserGroup $group */
+        $group       = UserGroup::find($groupId);
+        if (null === $group) {
+            throw new FireflyException(sprintf('Could not find group #%d', $groupId));
+        }
+        $memberships = $group->groupMemberships()->where('user_id', $user->id)->get();
+        $roles       = [];
+
+        /** @var GroupMembership $membership */
+        foreach ($memberships as $membership) {
+            $role    = $membership->userRole;
+            $roles[] = $role->title;
+        }
+
+        return $roles;
+    }
+
+    /**
+     * Return basic user information.
+     */
+    #[Override]
+    public function getUserData(User $user): array
+    {
+        return [
+            'has_2fa'             => null !== $user->mfa_secret,
+            'is_admin'            => $this->hasRole($user, 'owner'),
+            'blocked'             => 1 === (int) $user->blocked,
+            'blocked_code'        => $user->blocked_code,
+            'accounts'            => $user->accounts()->count(),
+            'journals'            => $user->transactionJournals()->count(),
+            'transactions'        => $user->transactions()->count(),
+            'attachments'         => $user->attachments()->count(),
+            'attachments_size'    => $user->attachments()->sum('size'),
+            'bills'               => $user->bills()->count(),
+            'categories'          => $user->categories()->count(),
+            'budgets'             => $user->budgets()->count(),
+            'budgets_with_limits' => BudgetLimit::query()
+                ->distinct()
+                ->leftJoin('budgets', 'budgets.id', '=', 'budget_limits.budget_id')
+                ->where('amount', '>', 0)
+                ->whereNull('budgets.deleted_at')
+                ->where('budgets.user_id', $user->id)
+                ->count('budget_limits.budget_id'),
+            'rule_groups'         => $user->ruleGroups()->count(),
+            'rules'               => $user->rules()->count(),
+            'tags'                => $user->tags()->count(),
+        ];
+    }
+
+    #[Override]
+    public function getUserGroups(User $user): Collection
+    {
+        $memberships = $user->groupMemberships()->get();
+        $set         = [];
+        $collection  = new Collection();
+
+        /** @var GroupMembership $membership */
+        foreach ($memberships as $membership) {
+            /** @var null|UserGroup $group */
+            $group = $membership->userGroup()->first();
+            if (null !== $group) {
+                $groupId       = $group->id;
+                if (in_array($groupId, array_keys($set), true)) {
+                    continue;
+                }
+                $set[$groupId] = $group;
+            }
+        }
+        $collection->push(...$set);
+
+        return $collection;
+    }
+
+    #[Override]
+    public function getUsersByRole(string $role): Collection
+    {
+        return User::leftJoin('role_user', 'role_user.user_id', '=', 'users.id')->leftJoin('roles', 'roles.id', 'role_user.role_id')->where('roles.name', $role)->get();
+    }
+
+    #[Override]
+    public function hasRole(Authenticatable|User|null $user, string $role): bool
+    {
+        if (!$user instanceof Authenticatable) {
+            return false;
+        }
+        if ($user instanceof User) {
+            /** @var Role $userRole */
+            foreach ($user->roles as $userRole) {
+                if ($userRole->name === $role) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    #[Override]
+    public function inviteUser(Authenticatable|User|null $user, string $email): InvitedUser
+    {
+        if (!$user instanceof User) {
+            throw new FireflyException('User is not a User object.');
+        }
+        $now                  = now(config('app.timezone'));
+        $now->addDays(2);
+        $invitee              = new InvitedUser();
+        $invitee->user()->associate($user);
+        $invitee->invite_code = Str::random(64);
+        $invitee->email       = $email;
+        $invitee->redeemed    = false;
+        $invitee->expires     = $now;
+        $invitee->expires_tz  = $now->format('e');
+        $invitee->save();
+
+        return $invitee;
+    }
+
+    #[Override]
+    public function redeemCode(string $code): void
+    {
+        $obj = InvitedUser::query()->where('invite_code', $code)->where('redeemed', 0)->first();
+        if (null !== $obj) {
+            $obj->redeemed = true;
+            $obj->save();
+        }
+    }
+
+    /**
+     * Remove any role the user has.
+     */
+    #[Override]
+    public function removeRole(User $user, string $role): void
+    {
+        $roleObj = $this->getRole($role);
+        if (!$roleObj instanceof Role) {
+            return;
+        }
+        $user->roles()->detach($roleObj->id);
+    }
+
+    /**
+     * Set MFA code.
+     */
+    #[Override]
+    public function setMFACode(User $user, ?string $code): void
+    {
+        $user->mfa_secret = $code;
+        $user->save();
+    }
+
+    #[Override]
+    public function store(array $data): User
+    {
+        $user = User::create([
+            'blocked'      => $data['blocked'] ?? false,
+            'blocked_code' => $data['blocked_code'] ?? null,
+            'email'        => $data['email'],
+            'password'     => Str::random(24),
+        ]);
+        $role = $data['role'] ?? '';
+        if ('' !== $role) {
+            $this->attachRole($user, $role);
+        }
+
+        return $user;
+    }
+
+    #[Override]
     public function unblockUser(User $user): void
     {
         $user->blocked      = false;
@@ -379,12 +412,9 @@ class UserRepository implements UserRepositoryInterface
     /**
      * Update user info.
      *
-     * @param  User  $user
-     * @param  array  $data
-     *
-     * @return User
      * @throws FireflyException
      */
+    #[Override]
     public function update(User $user, array $data): User
     {
         $this->updateEmail($user, $data['email'] ?? '');
@@ -405,26 +435,22 @@ class UserRepository implements UserRepositoryInterface
     }
 
     /**
-     * This updates the users email address. Same as changeEmail just without most logging. This makes sure that the undo/confirm routine can't catch this one.
-     * The user is NOT blocked.
+     * This updates the users email address. Same as changeEmail just without most logging. This makes sure that the
+     * undo/confirm routine can't catch this one. The user is NOT blocked.
      *
-     * @param  User  $user
-     * @param  string  $newEmail
-     *
-     * @return bool
-     * @throws FireflyException
      * @see changeEmail
      */
+    #[Override]
     public function updateEmail(User $user, string $newEmail): bool
     {
         if ('' === $newEmail) {
             return true;
         }
-        $oldEmail = $user->email;
+        $oldEmail    = $user->email;
 
         // save old email as pref
-        app('preferences')->setForUser($user, 'admin_previous_email_latest', $oldEmail);
-        app('preferences')->setForUser($user, 'admin_previous_email_'.date('Y-m-d-H-i-s'), $oldEmail);
+        Preferences::setForUser($user, 'admin_previous_email_latest', $oldEmail, true);
+        Preferences::setForUser($user, 'admin_previous_email_'.Carbon::now()->format('Y-m-d-H-i-s'), $oldEmail, true);
 
         $user->email = $newEmail;
         $user->save();
@@ -432,38 +458,16 @@ class UserRepository implements UserRepositoryInterface
         return true;
     }
 
-    /**
-     * Remove any role the user has.
-     *
-     * @param  User  $user
-     * @param  string  $role
-     */
-    public function removeRole(User $user, string $role): void
+    #[Override]
+    public function validateInviteCode(string $code, ?string $email = null): bool
     {
-        $roleObj = $this->getRole($role);
-        if (null === $roleObj) {
-            return;
+        $now     = today(config('app.timezone'));
+        $query   = InvitedUser::query()->where('invite_code', $code)->where('expires', '>', $now->format('Y-m-d H:i:s'))->where('redeemed', 0);
+        if (null !== $email) {
+            $query->where('email', $email);
         }
-        $user->roles()->detach($roleObj->id);
-    }
+        $invitee = $query->first();
 
-    /**
-     * @param  string  $role
-     *
-     * @return Role|null
-     */
-    public function getRole(string $role): ?Role
-    {
-        return Role::where('name', $role)->first();
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function validateInviteCode(string $code): bool
-    {
-        $now     = Carbon::now();
-        $invitee = InvitedUser::where('invite_code', $code)->where('expires', '>', $now->format('Y-m-d H:i:s'))->where('redeemed', 0)->first();
         return null !== $invitee;
     }
 }

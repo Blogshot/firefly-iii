@@ -23,120 +23,95 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Enums\TransactionTypeEnum;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\TransactionType
+ * @property int                                 $id
+ * @property null|Carbon                         $created_at
+ * @property null|Carbon                         $updated_at
+ * @property null|Carbon                         $deleted_at
+ * @property string                              $type
+ * @property Collection<int, TransactionJournal> $transactionJournals
+ * @property null|int                            $transaction_journals_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property string $type
- * @property-read Collection|TransactionJournal[] $transactionJournals
- * @property-read int|null $transaction_journals_count
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionType newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionType newQuery()
- * @method static Builder|TransactionType onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionType query()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionType whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionType whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionType whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionType whereType($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionType whereUpdatedAt($value)
- * @method static Builder|TransactionType withTrashed()
- * @method static Builder|TransactionType withoutTrashed()
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType whereType($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionType withoutTrashed()
  */
-class TransactionType extends Model
+final class TransactionType extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
-
-    public const DEPOSIT          = 'Deposit';
-    public const INVALID          = 'Invalid';
-    public const LIABILITY_CREDIT = 'Liability credit';
-    public const OPENING_BALANCE  = 'Opening balance';
-    public const RECONCILIATION   = 'Reconciliation';
-    public const TRANSFER         = 'Transfer';
-    public const WITHDRAWAL       = 'Withdrawal';
-
-    protected $casts
-                        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-        ];
-    protected $fillable = ['type'];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $type
-     *
-     * @return TransactionType
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $type): TransactionType
+    public static function routeBinder(self|string $value): self
     {
         if (!auth()->check()) {
-            throw new NotFoundHttpException();
+            throw new AuthenticationException();
         }
-        $transactionType = self::where('type', ucfirst($type))->first();
+        if ($value instanceof self) {
+            $value = (string) $value->type;
+        }
+        $transactionType = self::where('type', ucfirst($value))->first();
         if (null !== $transactionType) {
             return $transactionType;
         }
+
         throw new NotFoundHttpException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return bool
-     */
+    #[Override]
+    protected $fillable = ['type'];
+
     public function isDeposit(): bool
     {
-        return self::DEPOSIT === $this->type;
+        return TransactionTypeEnum::DEPOSIT->value === $this->type;
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return bool
-     */
     public function isOpeningBalance(): bool
     {
-        return self::OPENING_BALANCE === $this->type;
+        return TransactionTypeEnum::OPENING_BALANCE->value === $this->type;
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return bool
-     */
     public function isTransfer(): bool
     {
-        return self::TRANSFER === $this->type;
+        return TransactionTypeEnum::TRANSFER->value === $this->type;
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return bool
-     */
     public function isWithdrawal(): bool
     {
-        return self::WITHDRAWAL === $this->type;
+        return TransactionTypeEnum::WITHDRAWAL->value === $this->type;
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return HasMany
-     */
     public function transactionJournals(): HasMany
     {
         return $this->hasMany(TransactionJournal::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime', 'deleted_at' => 'datetime'];
     }
 }

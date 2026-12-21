@@ -1,4 +1,5 @@
 <?php
+
 /**
  * JournalAPIRepository.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,65 +25,54 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Journal;
 
 use FireflyIII\Models\Attachment;
+use FireflyIII\Models\PiggyBank;
 use FireflyIII\Models\PiggyBankEvent;
 use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionJournal;
-use FireflyIII\User;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use Illuminate\Support\Collection;
-use Storage;
+use Illuminate\Support\Facades\Storage;
+use Override;
 
 /**
  * Class JournalAPIRepository
  */
-class JournalAPIRepository implements JournalAPIRepositoryInterface
+final class JournalAPIRepository implements JournalAPIRepositoryInterface, UserGroupInterface
 {
-    private User $user;
+    use UserGroupTrait;
 
     /**
      * Returns transaction by ID. Used to validate attachments.
-     *
-     * @param  int  $transactionId
-     *
-     * @return Transaction|null
      */
+    #[Override]
     public function findTransaction(int $transactionId): ?Transaction
     {
-        return Transaction::leftJoin('transaction_journals', 'transaction_journals.id', '=', 'transactions.transaction_journal_id')
-                          ->where('transaction_journals.user_id', $this->user->id)
-                          ->where('transactions.id', $transactionId)
-                          ->first(['transactions.*']);
+        return Transaction::leftJoin('transaction_journals', 'transaction_journals.id', '=', 'transactions.transaction_journal_id')->where('transaction_journals.user_id', $this->user->id)->where('transactions.id', $transactionId)->first(['transactions.*']);
     }
 
     /**
      * TODO pretty sure method duplicated.
      *
      * Return all attachments for journal.
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return Collection
      */
+    #[Override]
     public function getAttachments(TransactionJournal $journal): Collection
     {
-        $set = $journal->attachments;
+        $set  = $journal->attachments;
 
-        /** @var Storage $disk */
         $disk = Storage::disk('upload');
 
-        return $set->each(
-            static function (Attachment $attachment) use ($disk) {
-                $notes                   = $attachment->notes()->first();
-                $attachment->file_exists = $disk->exists($attachment->fileName());
-                $attachment->notes       = $notes ? $notes->text : ''; // TODO should not set notes like this.
+        return $set->each(static function (Attachment $attachment) use ($disk): Attachment {
+            $notes                   = $attachment->notes()->first();
+            $attachment->file_exists = $disk->exists($attachment->fileName());
+            $attachment->notes_text  = null !== $notes ? $notes->text : ''; // TODO should not set notes like this.
 
-                return $attachment;
-            }
-        );
+            return $attachment;
+        });
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function getJournalLinks(TransactionJournal $journal): Collection
     {
         $collection = $journal->destJournalLinks()->get();
@@ -92,28 +82,15 @@ class JournalAPIRepository implements JournalAPIRepositoryInterface
 
     /**
      * Get all piggy bank events for a journal.
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return Collection
      */
+    #[Override]
     public function getPiggyBankEvents(TransactionJournal $journal): Collection
     {
         $events = $journal->piggyBankEvents()->get();
-        $events->each(
-            function (PiggyBankEvent $event) {
-                $event->piggyBank = $event->piggyBank()->withTrashed()->first();
-            }
-        );
+        $events->each(static function (PiggyBankEvent $event): void {
+            $event->piggyBank = PiggyBank::query()->withTrashed()->find($event->piggy_bank_id);
+        });
 
         return $events;
-    }
-
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
     }
 }

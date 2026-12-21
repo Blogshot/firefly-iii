@@ -24,98 +24,91 @@ declare(strict_types=1);
 
 namespace FireflyIII\Notifications\User;
 
-use Exception;
-use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Notifications\ReturnsAvailableChannels;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Messages\SlackMessage;
 use Illuminate\Notifications\Notification;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Request;
+use NotificationChannels\Pushover\PushoverMessage;
 
-class UserLogin extends Notification
+/**
+ * Class UserLogin
+ */
+final class UserLogin extends Notification
 {
     use Queueable;
 
-    private string $ip;
-
-    /**
-     * Create a new notification instance.
-     *
-     * @return void
-     */
-    public function __construct(string $ip)
+    public function toArray(User $notifiable): array
     {
-        $this->ip = $ip;
+        return [];
     }
 
     /**
-     * Get the array representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return array
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toArray($notifiable)
+    public function toMail(User $notifiable): MailMessage
     {
-        return [
-            //
-        ];
+        $ip        = Request::ip();
+        $host      = Steam::getHostName($ip);
+        $userAgent = Request::userAgent();
+        $time      = now(config('app.timezone'))->isoFormat((string) trans('config.date_time_js'));
+        $link      = route('index');
+
+        return new MailMessage()
+            ->markdown('emails.new-ip', [
+                'ip'        => $ip,
+                'host'      => $host,
+                'userAgent' => $userAgent,
+                'time'      => $time,
+                'link'      => $link,
+            ])
+            ->subject((string) trans('email.login_from_new_ip'))
+        ;
+    }
+
+    //    public function toNtfy(User $notifiable): Message
+    //    {
+    //        $ip       = Request::ip();
+    //        $host     = Steam::getHostName($ip);
+    //        $settings = ReturnsSettings::getSettings('ntfy', 'user', $notifiable);
+    //        $message  = new Message();
+    //        $message->topic($settings['ntfy_topic']);
+    //        $message->title((string) trans('email.login_from_new_ip'));
+    //        $message->body((string) trans('email.slack_login_from_new_ip', ['ip' => $ip, 'host' => $host]));
+    //
+    //        return $message;
+    //    }
+
+    /**
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+     */
+    public function toPushover(User $notifiable): PushoverMessage
+    {
+        $ip   = Request::ip();
+        $host = Steam::getHostName($ip);
+
+        return PushoverMessage::create((string) trans('email.slack_login_from_new_ip', ['ip' => $ip, 'host' => $host]))->title((string) trans('email.login_from_new_ip'));
     }
 
     /**
-     * Get the mail representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return MailMessage
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toMail($notifiable)
+    public function toSlack(User $notifiable): SlackMessage
     {
-        $time = now(config('app.timezone'))->isoFormat((string)trans('config.date_time_js'));
-        $host = '';
-        try {
-            $hostName = app('steam')->getHostName($this->ip);
-        } catch (FireflyException $e) {
-            Log::error($e->getMessage());
-            $hostName = $this->ip;
-        }
-        if ($hostName !== $this->ip) {
-            $host = $hostName;
-        }
+        $ip   = Request::ip();
+        $host = Steam::getHostName($ip);
 
-        return (new MailMessage())
-            ->markdown('emails.new-ip', ['time' => $time, 'ipAddress' => $this->ip, 'host' => $host])
-            ->subject((string)trans('email.login_from_new_ip'));
+        return new SlackMessage()->content((string) trans('email.slack_login_from_new_ip', ['ip' => $ip, 'host' => $host]));
     }
 
     /**
-     * Get the Slack representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return SlackMessage
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toSlack($notifiable)
+    public function via(User $notifiable): array
     {
-        $host = '';
-        try {
-            $hostName = app('steam')->getHostName($this->ip);
-        } catch (FireflyException $e) {
-            Log::error($e->getMessage());
-            $hostName = $this->ip;
-        }
-        if ($hostName !== $this->ip) {
-            $host = $hostName;
-        }
-
-        return (new SlackMessage())->content((string)trans('email.slack_login_from_new_ip', ['host' => $host, 'ip' => $this->ip]));
-    }
-
-    /**
-     * Get the notification's delivery channels.
-     *
-     * @param  mixed  $notifiable
-     * @return array
-     */
-    public function via($notifiable)
-    {
-        return ['mail', 'slack'];
+        return ReturnsAvailableChannels::returnChannels('user', $notifiable);
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RenderPartialViews.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,54 +24,57 @@ declare(strict_types=1);
 
 namespace FireflyIII\Support\Http\Controllers;
 
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Helpers\Report\PopupReportInterface;
 use FireflyIII\Models\Account;
-use FireflyIII\Models\AccountType;
 use FireflyIII\Models\Budget;
 use FireflyIII\Models\Rule;
 use FireflyIII\Models\RuleAction;
 use FireflyIII\Models\RuleTrigger;
+use FireflyIII\Models\Tag;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Budget\BudgetRepositoryInterface;
 use FireflyIII\Repositories\Category\CategoryRepositoryInterface;
 use FireflyIII\Repositories\Tag\TagRepositoryInterface;
 use FireflyIII\Support\Search\OperatorQuerySearch;
-use Log;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Trait RenderPartialViews
- *
  */
 trait RenderPartialViews
 {
     /**
      * View for transactions in a budget for an account.
      *
-     * @param  array  $attributes
-     *
-     * @return string
+     * @throws FireflyException
      */
     protected function budgetEntry(array $attributes): string // generate view for report.
     {
         /** @var PopupReportInterface $popupHelper */
-        $popupHelper = app(PopupReportInterface::class);
+        $popupHelper      = app(PopupReportInterface::class);
 
         /** @var BudgetRepositoryInterface $budgetRepository */
         $budgetRepository = app(BudgetRepositoryInterface::class);
-        $budget           = $budgetRepository->find((int)$attributes['budgetId']);
+        $budget           = $budgetRepository->find((int) $attributes['budgetId']);
 
-        $accountRepos = app(AccountRepositoryInterface::class);
-        $account      = $accountRepos->find((int)$attributes['accountId']);
+        $accountRepos     = app(AccountRepositoryInterface::class);
+        $account          = $accountRepos->find((int) $attributes['accountId']);
 
-        $journals = $popupHelper->balanceForBudget($budget, $account, $attributes);
+        if (null === $budget || null === $account) {
+            throw new FireflyException('Could not render popup.report.balance-amount because budget or account is null.');
+        }
+
+        $journals         = $popupHelper->balanceForBudget($budget, $account, $attributes);
 
         try {
-            $view = view('popup.report.balance-amount', compact('journals', 'budget', 'account'))->render();
+            $view = view('popup.report.balance-amount', ['journals' => $journals, 'budget' => $budget, 'account' => $account])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Could not render: %s', $e->getMessage()));
-            $view = 'Firefly III could not render the view. Please see the log files.';
+            $view = sprintf('Firefly III could not render the view: %s', $e->getMessage());
+
             throw new FireflyException($view, 0, $e);
         }
 
@@ -80,19 +84,20 @@ trait RenderPartialViews
     /**
      * Get options for budget report.
      *
-     * @return string
+     * @throws FireflyException
      */
     protected function budgetReportOptions(): string // render a view
     {
         /** @var BudgetRepositoryInterface $repository */
         $repository = app(BudgetRepositoryInterface::class);
-        $budgets    = $repository->getBudgets();
+        $budgets    = $repository->getActiveBudgets();
 
         try {
-            $result = view('reports.options.budget', compact('budgets'))->render();
+            $result = view('reports.options.budget', ['budgets' => $budgets])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.options.tag: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -102,9 +107,7 @@ trait RenderPartialViews
     /**
      * View for spent in a single budget.
      *
-     * @param  array  $attributes
-     *
-     * @return string
+     * @throws FireflyException
      */
     protected function budgetSpentAmount(array $attributes): string // generate view for report.
     {
@@ -112,19 +115,22 @@ trait RenderPartialViews
         $budgetRepository = app(BudgetRepositoryInterface::class);
 
         /** @var PopupReportInterface $popupHelper */
-        $popupHelper = app(PopupReportInterface::class);
+        $popupHelper      = app(PopupReportInterface::class);
 
-        $budget = $budgetRepository->find((int)$attributes['budgetId']);
+        $budget           = $budgetRepository->find((int) $attributes['budgetId']);
         if (null === $budget) {
-            $budget = new Budget();
+            // transactions without a budget.
+            $budget     = new Budget();
+            $budget->id = 0;
         }
-        $journals = $popupHelper->byBudget($budget, $attributes);
+        $journals         = $popupHelper->byBudget($budget, $attributes);
 
         try {
-            $view = view('popup.report.budget-spent-amount', compact('journals', 'budget'))->render();
+            $view = view('popup.report.budget-spent-amount', ['journals' => $journals, 'budget' => $budget])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Could not render: %s', $e->getMessage()));
-            $view = 'Firefly III could not render the view. Please see the log files.';
+            $view = sprintf('Firefly III could not render the view: %s', $e->getMessage());
+
             throw new FireflyException($view, 0, $e);
         }
 
@@ -134,25 +140,24 @@ trait RenderPartialViews
     /**
      * View for transactions in a category.
      *
-     * @param  array  $attributes
-     *
-     * @return string
+     * @throws FireflyException
      */
     protected function categoryEntry(array $attributes): string // generate view for report.
     {
         /** @var PopupReportInterface $popupHelper */
-        $popupHelper = app(PopupReportInterface::class);
+        $popupHelper        = app(PopupReportInterface::class);
 
         /** @var CategoryRepositoryInterface $categoryRepository */
         $categoryRepository = app(CategoryRepositoryInterface::class);
-        $category           = $categoryRepository->find((int)$attributes['categoryId']);
+        $category           = $categoryRepository->find((int) $attributes['categoryId']);
         $journals           = $popupHelper->byCategory($category, $attributes);
 
         try {
-            $view = view('popup.report.category-entry', compact('journals', 'category'))->render();
+            $view = view('popup.report.category-entry', ['journals' => $journals, 'category' => $category])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Could not render: %s', $e->getMessage()));
-            $view = 'Firefly III could not render the view. Please see the log files.';
+            $view = sprintf('Firefly III could not render the view: %s', $e->getMessage());
+
             throw new FireflyException($view, 0, $e);
         }
 
@@ -162,7 +167,7 @@ trait RenderPartialViews
     /**
      * Get options for category report.
      *
-     * @return string
+     * @throws FireflyException
      */
     protected function categoryReportOptions(): string // render a view
     {
@@ -171,10 +176,11 @@ trait RenderPartialViews
         $categories = $repository->getCategories();
 
         try {
-            $result = view('reports.options.category', compact('categories'))->render();
+            $result = view('reports.options.category', ['categories' => $categories])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.options.category: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -184,14 +190,24 @@ trait RenderPartialViews
     /**
      * Get options for double report.
      *
-     * @return string
+     * @throws FireflyException
      */
     protected function doubleReportOptions(): string // render a view
     {
         /** @var AccountRepositoryInterface $repository */
         $repository = app(AccountRepositoryInterface::class);
-        $expense    = $repository->getActiveAccountsByType([AccountType::EXPENSE, AccountType::LOAN, AccountType::DEBT, AccountType::MORTGAGE]);
-        $revenue    = $repository->getActiveAccountsByType([AccountType::REVENUE, AccountType::LOAN, AccountType::DEBT, AccountType::MORTGAGE]);
+        $expense    = $repository->getActiveAccountsByType([
+            AccountTypeEnum::EXPENSE->value,
+            AccountTypeEnum::LOAN->value,
+            AccountTypeEnum::DEBT->value,
+            AccountTypeEnum::MORTGAGE->value,
+        ]);
+        $revenue    = $repository->getActiveAccountsByType([
+            AccountTypeEnum::REVENUE->value,
+            AccountTypeEnum::LOAN->value,
+            AccountTypeEnum::DEBT->value,
+            AccountTypeEnum::MORTGAGE->value,
+        ]);
         $set        = [];
 
         /** @var Account $account */
@@ -199,24 +215,18 @@ trait RenderPartialViews
             // loop revenue, find same account:
             /** @var Account $otherAccount */
             foreach ($revenue as $otherAccount) {
-                if (
-                    (
-                        ($otherAccount->name === $account->name)
-                        || (null !== $account->iban && null !== $otherAccount->iban && $otherAccount->iban === $account->iban)
-                    )
-                    && $otherAccount->id !== $account->id
-                ) {
-                    $set[] = $account;
+                if (($otherAccount->name === $account->name || null !== $account->iban && null !== $otherAccount->iban && $otherAccount->iban === $account->iban) && $otherAccount->id !== $account->id) {
+                    $set[(int) $account->id] = $account;
                 }
             }
         }
 
-
         try {
-            $result = view('reports.options.double', compact('set'))->render();
+            $result = view('reports.options.double', ['set' => $set])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.options.tag: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -226,9 +236,7 @@ trait RenderPartialViews
     /**
      * Returns all the expenses that went to the given expense account.
      *
-     * @param  array  $attributes
-     *
-     * @return string
+     * @throws FireflyException
      */
     protected function expenseEntry(array $attributes): string // generate view for report.
     {
@@ -236,21 +244,21 @@ trait RenderPartialViews
         $accountRepository = app(AccountRepositoryInterface::class);
 
         /** @var PopupReportInterface $popupHelper */
-        $popupHelper = app(PopupReportInterface::class);
+        $popupHelper       = app(PopupReportInterface::class);
 
-        $account = $accountRepository->find((int)$attributes['accountId']);
+        $account           = $accountRepository->find((int) $attributes['accountId']);
 
         if (null === $account) {
             return 'This is an unknown account. Apologies.';
         }
-
-        $journals = $popupHelper->byExpenses($account, $attributes);
+        $journals          = $popupHelper->byExpenses($account, $attributes);
 
         try {
-            $view = view('popup.report.expense-entry', compact('journals', 'account'))->render();
+            $view = view('popup.report.expense-entry', ['journals' => $journals, 'account' => $account])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Could not render: %s', $e->getMessage()));
-            $view = 'Firefly III could not render the view. Please see the log files.';
+            $view = sprintf('Firefly III could not render the view: %s', $e->getMessage());
+
             throw new FireflyException($view, 0, $e);
         }
 
@@ -260,33 +268,31 @@ trait RenderPartialViews
     /**
      * Get current (from system) rule actions.
      *
-     * @param  Rule  $rule
-     *
-     * @return array
+     * @throws FireflyException
      */
     protected function getCurrentActions(Rule $rule): array // get info from object and present.
     {
-        $index   = 0;
-        $actions = [];
+        $index          = 0;
+        $actions        = [];
         // must be repos
         $currentActions = $rule->ruleActions()->orderBy('order', 'ASC')->get();
+
         /** @var RuleAction $entry */
         foreach ($currentActions as $entry) {
-            $count = ($index + 1);
+            $count = $index + 1;
+
             try {
-                $actions[] = view(
-                    'rules.partials.action',
-                    [
-                        'oldAction'  => $entry->action_type,
-                        'oldValue'   => $entry->action_value,
-                        'oldChecked' => $entry->stop_processing,
-                        'count'      => $count,
-                    ]
-                )->render();
+                $actions[] = view('rules.partials.action', [
+                    'oldAction'  => $entry->action_type,
+                    'oldValue'   => $entry->action_value,
+                    'oldChecked' => $entry->stop_processing,
+                    'count'      => $count,
+                ])->render();
             } catch (Throwable $e) {
                 Log::debug(sprintf('Throwable was thrown in getCurrentActions(): %s', $e->getMessage()));
                 Log::error($e->getTraceAsString());
-                throw new FireflyException('Could not render', 0, $e);
+
+                throw new FireflyException(sprintf('Could not render: %s', $e->getMessage()), 0, $e);
             }
 
             ++$index;
@@ -298,19 +304,16 @@ trait RenderPartialViews
     /**
      * Get current (from DB) rule triggers.
      *
-     * @param  Rule  $rule
-     *
-     * @return array
-     *
+     * @throws FireflyException
      */
     protected function getCurrentTriggers(Rule $rule): array // get info from object and present.
     {
         // TODO duplicated code.
-        $operators = config('search.operators');
-        $triggers  = [];
+        $operators       = config('search.operators');
+        $triggers        = [];
         foreach ($operators as $key => $operator) {
             if ('user_action' !== $key && false === $operator['alias']) {
-                $triggers[$key] = (string)trans(sprintf('firefly.rule_trigger_%s_choice', $key));
+                $triggers[$key] = (string) trans(sprintf('firefly.rule_trigger_%s_choice', $key));
             }
         }
         asort($triggers);
@@ -318,30 +321,30 @@ trait RenderPartialViews
         $renderedEntries = [];
         // must be repos
         $currentTriggers = $rule->ruleTriggers()->orderBy('order', 'ASC')->get();
+
         /** @var RuleTrigger $entry */
         foreach ($currentTriggers as $entry) {
             if ('user_action' !== $entry->trigger_type) {
-                $count = ($index + 1);
+                $count = $index + 1;
+
                 try {
-                    $rootOperator = OperatorQuerySearch::getRootOperator($entry->trigger_type);
+                    $rootOperator      = OperatorQuerySearch::getRootOperator((string) $entry->trigger_type);
                     if (str_starts_with($rootOperator, '-')) {
                         $rootOperator = substr($rootOperator, 1);
                     }
-                    $renderedEntries[] = view(
-                        'rules.partials.trigger',
-                        [
-                            'oldTrigger'    => $rootOperator,
-                            'oldValue'      => $entry->trigger_value,
-                            'oldChecked'    => $entry->stop_processing,
-                            'oldProhibited' => str_starts_with($entry->trigger_type, '-'),
-                            'count'         => $count,
-                            'triggers'      => $triggers,
-                        ]
-                    )->render();
+                    $renderedEntries[] = view('rules.partials.trigger', [
+                        'oldTrigger'    => $rootOperator,
+                        'oldValue'      => $entry->trigger_value,
+                        'oldChecked'    => $entry->stop_processing,
+                        'oldProhibited' => str_starts_with((string) $entry->trigger_type, '-'),
+                        'count'         => $count,
+                        'triggers'      => $triggers,
+                    ])->render();
                 } catch (Throwable $e) {
                     Log::debug(sprintf('Throwable was thrown in getCurrentTriggers(): %s', $e->getMessage()));
                     Log::error($e->getTraceAsString());
-                    throw new FireflyException('Could not render', 0, $e);
+
+                    throw new FireflyException(sprintf('Could not render: %s', $e->getMessage()), 0, $e);
                 }
 
                 ++$index;
@@ -354,9 +357,7 @@ trait RenderPartialViews
     /**
      * Returns all the incomes that went to the given asset account.
      *
-     * @param  array  $attributes
-     *
-     * @return string
+     * @throws FireflyException
      */
     protected function incomeEntry(array $attributes): string // generate view for report.
     {
@@ -364,20 +365,21 @@ trait RenderPartialViews
         $accountRepository = app(AccountRepositoryInterface::class);
 
         /** @var PopupReportInterface $popupHelper */
-        $popupHelper = app(PopupReportInterface::class);
-        $account     = $accountRepository->find((int)$attributes['accountId']);
+        $popupHelper       = app(PopupReportInterface::class);
+        $account           = $accountRepository->find((int) $attributes['accountId']);
 
         if (null === $account) {
             return 'This is an unknown category. Apologies.';
         }
 
-        $journals = $popupHelper->byIncome($account, $attributes);
+        $journals          = $popupHelper->byIncome($account, $attributes);
 
         try {
-            $view = view('popup.report.income-entry', compact('journals', 'account'))->render();
+            $view = view('popup.report.income-entry', ['journals' => $journals, 'account' => $account])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Could not render: %s', $e->getMessage()));
-            $view = 'Firefly III could not render the view. Please see the log files.';
+            $view = sprintf('Firefly III could not render the view: %s', $e->getMessage());
+
             throw new FireflyException($view, 0, $e);
         }
 
@@ -387,7 +389,7 @@ trait RenderPartialViews
     /**
      * Get options for default report.
      *
-     * @return string
+     * @throws FireflyException
      */
     protected function noReportOptions(): string // render a view
     {
@@ -395,7 +397,8 @@ trait RenderPartialViews
             $result = view('reports.options.no-options')->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.options.no-options: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -405,7 +408,7 @@ trait RenderPartialViews
     /**
      * Get options for tag report.
      *
-     * @return string
+     * @throws FireflyException
      */
     protected function tagReportOptions(): string // render a view
     {
@@ -413,12 +416,22 @@ trait RenderPartialViews
         $repository = app(TagRepositoryInterface::class);
         $tags       = $repository->get();
 
+        $grouped    = [];
+
+        /** @var Tag $tag */
+        foreach ($tags as $tag) {
+            $year                     = (int) $tag->date?->year;
+            $grouped[$year] ??= ['tags' => [], 'year' => 0 === $year ? trans('firefly.no_date') : $year];
+            $grouped[$year]['tags'][] = $tag;
+        }
+        ksort($grouped);
 
         try {
-            $result = view('reports.options.tag', compact('tags'))->render();
+            $result = view('reports.options.tag', ['tags' => $grouped])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.options.tag: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 

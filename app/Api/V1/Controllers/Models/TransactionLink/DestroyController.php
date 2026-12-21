@@ -27,50 +27,45 @@ namespace FireflyIII\Api\V1\Controllers\Models\TransactionLink;
 use FireflyIII\Api\V1\Controllers\Controller;
 use FireflyIII\Models\TransactionJournalLink;
 use FireflyIII\Repositories\LinkType\LinkTypeRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\User;
 use Illuminate\Http\JsonResponse;
 
-class DestroyController extends Controller
+/**
+ * Class DestroyController
+ */
+final class DestroyController extends Controller
 {
     private LinkTypeRepositoryInterface $repository;
 
     /**
      * TransactionLinkController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
-        $this->middleware(
-            function ($request, $next) {
-                /** @var User $user */
-                $user = auth()->user();
+        $this->middleware(function ($request, $next) {
+            /** @var User $user */
+            $user             = auth()->user();
 
-                $this->repository = app(LinkTypeRepositoryInterface::class);
+            $this->repository = app(LinkTypeRepositoryInterface::class);
 
-                $this->repository->setUser($user);
+            $this->repository->setUser($user);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * This endpoint is documented at:
-     * https://api-docs.firefly-iii.org/#/links/deleteTransactionLink
+     * https://api-docs.firefly-iii.org/?urls.primaryName=2.0.0%20(v1)#/links/deleteTransactionLink
      *
      * Delete the resource.
-     *
-     * @param  TransactionJournalLink  $link
-     *
-     * @return JsonResponse
-     * @codeCoverageIgnore
      */
     public function destroy(TransactionJournalLink $link): JsonResponse
     {
         $this->repository->destroyLink($link);
-        app('preferences')->mark();
+        Preferences::mark();
 
         return response()->json([], 204);
     }

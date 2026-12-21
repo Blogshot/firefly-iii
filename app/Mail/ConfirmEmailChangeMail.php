@@ -31,31 +31,20 @@ use Illuminate\Queue\SerializesModels;
  * Class ConfirmEmailChangeMail
  *
  * Sends message to new address to confirm change.
- *
- * @codeCoverageIgnore
  */
-class ConfirmEmailChangeMail extends Mailable
+final class ConfirmEmailChangeMail extends Mailable
 {
     use Queueable;
     use SerializesModels;
 
-    public string $newEmail;
-    public string $oldEmail;
-    public string $url;
-
     /**
      * ConfirmEmailChangeMail constructor.
-     *
-     * @param  string  $newEmail
-     * @param  string  $oldEmail
-     * @param  string  $url
      */
-    public function __construct(string $newEmail, string $oldEmail, string $url)
-    {
-        $this->newEmail = $newEmail;
-        $this->oldEmail = $oldEmail;
-        $this->url      = $url;
-    }
+    public function __construct(
+        public string $newEmail,
+        public string $oldEmail,
+        public string $url,
+    ) {}
 
     /**
      * Build the message.
@@ -65,9 +54,10 @@ class ConfirmEmailChangeMail extends Mailable
     public function build(): self
     {
         return $this
-            //->view('emails.confirm-email-change-html')
-            //->text('emails.confirm-email-change-text')
+          // ->view('emails.confirm-email-change-html')
+          // ->text('emails.confirm-email-change-text')
             ->markdown('emails.confirm-email-change')
-            ->subject((string)trans('email.email_change_subject'));
+            ->subject((string) trans('email.email_change_subject'))
+        ;
     }
 }

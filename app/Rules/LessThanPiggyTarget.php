@@ -24,33 +24,29 @@ declare(strict_types=1);
 
 namespace FireflyIII\Rules;
 
-use Illuminate\Contracts\Validation\Rule;
+use Closure;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Override;
 
 /**
  * Class LessThanPiggyTarget
  */
-class LessThanPiggyTarget implements Rule
+final class LessThanPiggyTarget implements ValidationRule
 {
     /**
      * Get the validation error message.
-     *
-     * @return string
      */
     public function message(): string
     {
-        return (string)trans('validation.current_target_amount');
+        return (string) trans('validation.current_target_amount');
     }
 
     /**
-     * Determine if the validation rule passes.
-     *
-     * @param  string  $attribute
-     * @param  mixed  $value
-     *
-     * @return bool
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function passes($attribute, $value): bool
+    #[Override]
+    public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        return true;
+        // TODO not sure if this is still used.
     }
 }

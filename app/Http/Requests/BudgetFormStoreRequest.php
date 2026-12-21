@@ -23,34 +23,35 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Requests;
 
+use FireflyIII\Rules\IsValidPositiveAmount;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
 use FireflyIII\Validation\AutoBudget\ValidatesAutoBudgetRequest;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Validator;
+use Illuminate\Support\Facades\Log;
 
 /**
- * @codeCoverageIgnore
  * Class BudgetFormStoreRequest
  */
-class BudgetFormStoreRequest extends FormRequest
+final class BudgetFormStoreRequest extends FormRequest
 {
+    use ChecksLogin;
     use ConvertsDataTypes;
     use ValidatesAutoBudgetRequest;
-    use ChecksLogin;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Returns the data required by the controller.
-     *
-     * @return array
      */
     public function getBudgetData(): array
     {
         return [
             'name'               => $this->convertString('name'),
             'active'             => $this->boolean('active'),
-            'auto_budget_type'   => $this->convertInteger('auto_budget_type'),
-            'currency_id'        => $this->convertInteger('auto_budget_currency_id'),
+            'auto_budget_type'   => $this->convertIntegerPost('auto_budget_type'),
+            'currency_id'        => $this->convertIntegerPost('auto_budget_currency_id'),
             'auto_budget_amount' => $this->convertString('auto_budget_amount'),
             'auto_budget_period' => $this->convertString('auto_budget_period'),
         ];
@@ -58,35 +59,32 @@ class BudgetFormStoreRequest extends FormRequest
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
         return [
-            'name'                    => 'required|between:1,100|uniqueObjectForUser:budgets,name',
-            'active'                  => 'numeric|between:0,1',
-            'auto_budget_type'        => 'numeric|integer|gte:0|lte:2',
+            'name'                    => ['required', 'min:1', 'max:255', 'uniqueObjectForUser:budgets,name'],
+            'active'                  => ['numeric', 'min:0', 'max:1'],
+            'auto_budget_type'        => ['numeric', 'integer', 'gte:0', 'lte:3'],
             'auto_budget_currency_id' => 'exists:transaction_currencies,id',
-            'auto_budget_amount'      => 'min:0|max:1000000000|required_if:auto_budget_type,1|required_if:auto_budget_type,2',
+            'auto_budget_amount'      => ['required_if:auto_budget_type,1', 'required_if:auto_budget_type,2', new IsValidPositiveAmount()],
             'auto_budget_period'      => 'in:daily,weekly,monthly,quarterly,half_year,yearly',
+            'notes'                   => ['min:1', 'max:32768', 'nullable'],
         ];
     }
 
     /**
      * Configure the validator instance with special rules for after the basic validation rules.
-     *
-     * @param  Validator  $validator
-     *
-     * @return void
      */
     public function withValidator(Validator $validator): void
     {
-        $validator->after(
-            function (Validator $validator) {
-                // validate all account info
-                $this->validateAutoBudgetAmount($validator);
-            }
-        );
+        $validator->after(function (Validator $validator): void {
+            // validate all account info
+            $this->validateAutoBudgetAmount($validator);
+        });
+
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

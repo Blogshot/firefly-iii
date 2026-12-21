@@ -25,154 +25,191 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Authentication;
 
 use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\User;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Auth\UserProvider;
-use Illuminate\Contracts\Foundation\Application;
-use Illuminate\Http\Request;
-use Log;
+use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class RemoteUserGuard
  */
-class RemoteUserGuard implements Guard
+final class RemoteUserGuard implements Guard
 {
-    protected Application $application;
-    protected $provider;
-    protected $user;
+    // protected Application $application;
+    private ?User $user      = null;
+    private bool      $tried = false;
 
     /**
      * Create a new authentication guard.
-     *
-     * @param  UserProvider  $provider
-     * @param  Application  $app
      */
-    public function __construct(UserProvider $provider, Application $app)
-    {
-        /** @var Request $request */
-        $request = $app->get('request');
-        Log::debug(sprintf('Created RemoteUserGuard for "%s"', $request?->getRequestUri()));
-        $this->application = $app;
-        $this->provider    = $provider;
-        $this->user        = null;
+    public function __construct(
+        private UserProvider $provider,
+    ) {
+        Log::debug(sprintf('Created RemoteUserGuard for %s "%s"', app()->get('request')?->getMethod(), app()->get('request')?->getRequestUri()));
     }
 
-    /**
-     * @return bool
-     */
-    public function viaRemember(): bool
-    {
-        Log::debug(sprintf('Now at %s', __METHOD__));
-        return false;
-    }
-
-    /**
-     *
-     */
     public function authenticate(): void
     {
+        $this->tried   = true;
         Log::debug(sprintf('Now at %s', __METHOD__));
-        if (null !== $this->user) {
-            Log::debug(sprintf('%s is found: #%d, "%s".', get_class($this->user), $this->user->id, $this->user->email));
+        if (App::runningInConsole()) {
+            Log::debug('Running in console, will not authenticate.');
+
+            return;
+        }
+        if ($this->user instanceof User) {
+            Log::debug(sprintf('%s is found: #%d, "%s".', $this->user::class, $this->user->id, $this->user->email));
 
             return;
         }
         // Get the user identifier from $_SERVER or apache filtered headers
-        $header = config('auth.guard_header', 'REMOTE_USER');
-        $userID = request()->server($header) ?? null;
+        $header        = config('auth.guard_header', 'REMOTE_USER');
+        $userID        = request()->server($header) ?? null;
+
         if (function_exists('apache_request_headers')) {
+            Log::debug('Use apache_request_headers to find user ID.');
             $userID = request()->server($header) ?? apache_request_headers()[$header] ?? null;
         }
-        if (null === $userID) {
+
+        // test value for development
+        // $userID = 'jàmes@firefly-iii.org';
+
+        if (null === $userID || '' === $userID) {
             Log::error(sprintf('No user in header "%s".', $header));
-            throw new FireflyException('The guard header was unexpectedly empty. See the logs.');
+
+            // throw new FireflyException('The guard header was unexpectedly empty. See the logs.');
+            return;
         }
+
+        Log::debug(sprintf('User ID found in header is "%s"', $userID));
 
         /** @var User $retrievedUser */
         $retrievedUser = $this->provider->retrieveById($userID);
 
         // store email address if present in header and not already set.
-        $header = config('auth.guard_email');
+        $header        = config('auth.guard_email');
 
         if (null !== $header) {
-            $emailAddress = (string)(request()->server($header) ?? apache_request_headers()[$header] ?? null);
-            $preference   = app('preferences')->getForUser($retrievedUser, 'remote_guard_alt_email');
+            $emailAddress = (string) (request()->server($header) ?? apache_request_headers()[$header] ?? null);
+            $preference   = Preferences::getForUser($retrievedUser, 'remote_guard_alt_email');
 
             if ('' !== $emailAddress && null === $preference && $emailAddress !== $userID) {
-                app('preferences')->setForUser($retrievedUser, 'remote_guard_alt_email', $emailAddress);
+                Preferences::setForUser($retrievedUser, 'remote_guard_alt_email', $emailAddress, true);
             }
             // if the pref isn't null and the object returned isn't null, update the email address.
             if ('' !== $emailAddress && null !== $preference && $emailAddress !== $preference->data) {
-                app('preferences')->setForUser($retrievedUser, 'remote_guard_alt_email', $emailAddress);
+                Preferences::setForUser($retrievedUser, 'remote_guard_alt_email', $emailAddress, true);
             }
         }
 
         Log::debug(sprintf('Result of getting user from provider: %s', $retrievedUser->email));
-        $this->user = $retrievedUser;
+        $this->user    = $retrievedUser;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
+    public function check(): bool
+    {
+        // Log::debug(sprintf('Now at %s', __METHOD__));
+
+        return $this->user() instanceof User;
+    }
+
+    #[Override]
     public function guest(): bool
     {
-        Log::debug(sprintf('Now at %s', __METHOD__));
+        // Log::debug(sprintf('Now at %s', __METHOD__));
+
         return !$this->check();
     }
 
-    /**
-     * @inheritDoc
-     */
-    public function check(): bool
+    public function hashPasswordForCookie(?string $passwordHash): string
     {
-        Log::debug(sprintf('Now at %s', __METHOD__));
-        return !is_null($this->user());
+        return hash_hmac('sha256', $passwordHash ?? '', $this->hashKey ?? 'base-key-for-password-hash-mac');
     }
 
-    /**
-     * @inheritDoc
-     */
-    public function user(): ?User
-    {
-        Log::debug(sprintf('Now at %s', __METHOD__));
-        //$this->authenticate();
-        return $this->user;
-    }
-
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function hasUser(): bool
     {
-        Log::debug(sprintf('Now at %s', __METHOD__));
-        // TODO: Implement hasUser() method.
+        // Log::debug(sprintf('Now at %s', __METHOD__));
+
+        throw new FireflyException('Did not implement RemoteUserGuard::hasUser()');
     }
 
     /**
-     * @inheritDoc
+     * @SuppressWarnings("PHPMD.ShortMethodName")
      */
-    public function id(): ?User
+    #[Override]
+    public function id(): ?int
     {
-        Log::debug(sprintf('Now at %s', __METHOD__));
-        return $this->user;
+        // Log::debug(sprintf('Now at %s', __METHOD__));
+        if (null === $this->user) {
+            Log::debug('User is NULL');
+
+            return null;
+        }
+
+        return (int) $this->user->id;
+    }
+
+    #[Override]
+    public function setUser(Authenticatable|User|null $user): Guard
+    {
+        // Log::debug(sprintf('Now at %s', __METHOD__));
+        if ($user instanceof User) {
+            $this->user = $user;
+
+            return $this;
+        }
+        Log::error(sprintf('Did not set user at %s', __METHOD__));
+
+        return $this;
+    }
+
+    #[Override]
+    public function user(): ?User
+    {
+        if (App::runningInConsole()) {
+            Log::debug('Running in console, will not authenticate.');
+
+            return null;
+        }
+        if (false === $this->tried) {
+            Log::debug('Have not tried authentication, do it now.');
+            $this->authenticate();
+        }
+        // Log::debug(sprintf('Now at %s', __METHOD__));
+        $user = $this->user;
+
+        if (!$user instanceof User) {
+            Log::debug('User is NULL');
+
+            return null;
+        }
+
+        return $user;
     }
 
     /**
-     * @inheritDoc
+     * @throws FireflyException
+     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function setUser(Authenticatable $user)
+    #[Override]
+    public function validate(array $credentials = []): bool
     {
-        Log::debug(sprintf('Now at %s', __METHOD__));
-        $this->user = $user;
-    }
+        // Log::debug(sprintf('Now at %s', __METHOD__));
 
-    /**
-     * @inheritDoc
-     */
-    public function validate(array $credentials = [])
-    {
-        Log::debug(sprintf('Now at %s', __METHOD__));
         throw new FireflyException('Did not implement RemoteUserGuard::validate()');
+    }
+
+    public function viaRemember(): bool
+    {
+        // Log::debug(sprintf('Now at %s', __METHOD__));
+
+        return false;
     }
 }

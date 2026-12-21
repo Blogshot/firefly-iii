@@ -24,113 +24,122 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\ObjectGroup
+ * @property int                        $id
+ * @property int                        $user_id
+ * @property int                        $user_group_id
+ * @property null|Carbon                $created_at
+ * @property null|Carbon                $updated_at
+ * @property null|Carbon                $deleted_at
+ * @property string                     $title
+ * @property int                        $order
+ * @property Collection<int, Account>   $accounts
+ * @property null|int                   $accounts_count
+ * @property Collection<int, Bill>      $bills
+ * @property null|int                   $bills_count
+ * @property Collection<int, Category>  $categories
+ * @property null|int                   $categories_count
+ * @property Collection<int, PiggyBank> $piggyBanks
+ * @property null|int                   $piggy_banks_count
+ * @property User                       $user
  *
- * @property int $id
- * @property int $user_id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property string $title
- * @property int $order
- * @property-read Collection|Account[] $accounts
- * @property-read int|null $accounts_count
- * @property-read Collection|Bill[] $bills
- * @property-read int|null $bills_count
- * @property-read Collection|PiggyBank[] $piggyBanks
- * @property-read int|null $piggy_banks_count
- * @property-read User $user
- * @method static Builder|ObjectGroup newModelQuery()
- * @method static Builder|ObjectGroup newQuery()
- * @method static Builder|ObjectGroup query()
- * @method static Builder|ObjectGroup whereCreatedAt($value)
- * @method static Builder|ObjectGroup whereDeletedAt($value)
- * @method static Builder|ObjectGroup whereId($value)
- * @method static Builder|ObjectGroup whereOrder($value)
- * @method static Builder|ObjectGroup whereTitle($value)
- * @method static Builder|ObjectGroup whereUpdatedAt($value)
- * @method static Builder|ObjectGroup whereUserId($value)
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup whereOrder($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup whereTitle($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ObjectGroup whereUserId($value)
  */
-class ObjectGroup extends Model
+final class ObjectGroup extends Model
 {
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-                        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'user_id'    => 'integer',
-            'deleted_at' => 'datetime',
-        ];
-    protected $fillable = ['title', 'order', 'user_id'];
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
+
+    #[Override]
+    protected $fillable = ['title', 'order', 'user_id', 'user_group_id'];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return ObjectGroup
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): ObjectGroup
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $objectGroupId = (int)$value;
-            /** @var ObjectGroup $objectGroup */
-            $objectGroup = self::where('object_groups.id', $objectGroupId)
-                               ->where('object_groups.user_id', auth()->user()->id)->first();
+            $objectGroupId = clamp((int) $value, 0, 2_147_483_646);
+
+            /** @var null|ObjectGroup $objectGroup */
+            $objectGroup   = self::where('object_groups.id', $objectGroupId)->where('object_groups.user_id', auth()->user()->id)->first();
             if (null !== $objectGroup) {
                 return $objectGroup;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @return BelongsTo
-     * @codeCoverageIgnore
-     */
+    public function accounts(): MorphToMany
+    {
+        return $this->morphedByMany(Account::class, 'object_groupable');
+    }
+
+    public function bills(): MorphToMany
+    {
+        return $this->morphedByMany(Bill::class, 'object_groupable');
+    }
+
+    public function categories(): MorphToMany
+    {
+        return $this->morphedByMany(Category::class, 'object_groupable');
+    }
+
+    public function order(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function piggyBanks(): MorphToMany
+    {
+        return $this->morphedByMany(PiggyBank::class, 'object_groupable');
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /**
-     * @return MorphToMany
-     */
-    public function accounts()
+    #[Override]
+    protected function casts(): array
     {
-        return $this->morphedByMany(Account::class, 'object_groupable');
-    }
-
-    /**
-     * @return MorphToMany
-     */
-    public function bills()
-    {
-        return $this->morphedByMany(Bill::class, 'object_groupable');
-    }
-
-    /**
-     * @return MorphToMany
-     */
-    public function piggyBanks()
-    {
-        return $this->morphedByMany(PiggyBank::class, 'object_groupable');
+        return [
+            'created_at'    => 'datetime',
+            'updated_at'    => 'datetime',
+            'user_id'       => 'integer',
+            'user_group_id' => 'integer',
+            'deleted_at'    => 'datetime',
+        ];
     }
 }

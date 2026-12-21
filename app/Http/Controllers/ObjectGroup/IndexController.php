@@ -31,61 +31,51 @@ use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class IndexController
  */
-class IndexController extends Controller
+final class IndexController extends Controller
 {
     private ObjectGroupRepositoryInterface $repository;
 
     /**
      * IndexController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-envelope-o');
-                app('view')->share('title', (string)trans('firefly.object_groups_page_title'));
-                $this->repository = app(ObjectGroupRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-envelope');
+            app('view')->share('title', (string) trans('firefly.object_groups_page_title'));
+            $this->repository = app(ObjectGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
-    /**
-     * @return Factory|View
-     */
-    public function index()
+    public function index(): Factory|View
     {
         $this->repository->deleteEmpty();
         $this->repository->resetOrder();
-        $subTitle     = (string)trans('firefly.object_groups_index');
+        $subTitle     = (string) trans('firefly.object_groups_index');
         $objectGroups = $this->repository->get();
 
-        return view('object-groups.index', compact('subTitle', 'objectGroups'));
+        return view('object-groups.index', ['subTitle' => $subTitle, 'objectGroups' => $objectGroups]);
     }
 
     /**
-     * @param  Request  $request
-     * @param  ObjectGroup  $objectGroup
-     *
      * @return JsonResponse
      */
     public function setOrder(Request $request, ObjectGroup $objectGroup)
     {
         Log::debug(sprintf('Found object group #%d "%s"', $objectGroup->id, $objectGroup->title));
-        $newOrder = (int)$request->get('order');
+        $newOrder = (int) $request->input('order');
         $this->repository->setOrder($objectGroup, $newOrder);
 
-        return response()->json([]);
+        return response()->json();
     }
 }

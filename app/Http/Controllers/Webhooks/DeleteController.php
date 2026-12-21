@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DeleteController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -25,50 +26,45 @@ namespace FireflyIII\Http\Controllers\Webhooks;
 
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\Webhook;
+use FireflyIII\Support\Facades\AppConfiguration;
 use Illuminate\Contracts\View\Factory;
-use Illuminate\Http\RedirectResponse;
-use Illuminate\Routing\Redirector;
-use Illuminate\View\View;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class DeleteController
  */
-class DeleteController extends Controller
+final class DeleteController extends Controller
 {
     /**
      * DeleteController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-bolt');
-                app('view')->share('subTitleIcon', 'fa-trash');
-                app('view')->share('title', (string)trans('firefly.webhooks'));
-                app('view')->share('subTitle', (string)trans('firefly.delete_webhook'));
+        $this->middleware(static function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-lightning');
+            app('view')->share('subTitleIcon', 'bi-trash');
+            app('view')->share('title', (string) trans('firefly.webhooks'));
+            app('view')->share('subTitle', (string) trans('firefly.delete_webhook'));
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
-    /**
-     * Delete account screen.
-     *
-     * @param  Webhook  $webhook
-     *
-     * @return Factory|RedirectResponse|Redirector|View
-     */
-    public function index(Webhook $webhook)
+    public function index(Webhook $webhook): Factory|View
     {
-        $subTitle = (string)trans('firefly.delete_webhook', ['title' => $webhook->title]);
-        $this->rememberPreviousUrl('webhooks.delete.url');
+        if (false === AppConfiguration::get('allow_webhooks', config('firefly.allow_webhooks'))->data) {
+            Log::channel('audit')->warning('User visits webhook delete page, but webhooks are DISABLED.');
 
-        return view('webhooks.delete', compact('webhook', 'subTitle'));
+            throw new NotFoundHttpException('Webhooks are not enabled.');
+        }
+        Log::channel('audit')->info('User visits webhook delete page.');
+        $subTitle = (string) trans('firefly.delete_webhook', ['title' => $webhook->title]);
+
+        return view('webhooks.delete', ['webhook' => $webhook, 'subTitle' => $subTitle, 'from' => $this->requestFrom]);
     }
 }

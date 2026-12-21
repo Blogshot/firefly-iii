@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ChartGeneration.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -28,11 +29,12 @@ use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Generator\Chart\Basic\GeneratorInterface;
 use FireflyIII\Models\Account;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
-use FireflyIII\Repositories\Currency\CurrencyRepositoryInterface;
 use FireflyIII\Support\CacheProperties;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\Support\Http\Api\ExchangeRateConverter;
 use Illuminate\Support\Collection;
-use JsonException;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait ChartGeneration
@@ -42,64 +44,64 @@ trait ChartGeneration
     /**
      * Shows an overview of the account balances for a set of accounts.
      *
-     * @param  Collection  $accounts
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return array
      * @throws FireflyException
-     * @throws JsonException
      */
-    protected function accountBalanceChart(Collection $accounts, Carbon $start, Carbon $end): array // chart helper method.
-    {
+    protected function accountBalanceChart(Collection $accounts, Carbon $start, Carbon $end): array
+    { // chart helper method.
         // chart properties for cache:
-        $cache = new CacheProperties();
+        $convertToPrimary = Amount::convertToPrimary();
+        $cache            = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty('chart.account.account-balance-chart');
         $cache->addProperty($accounts);
+        $cache->addProperty($convertToPrimary);
         if ($cache->has()) {
             return $cache->get();
         }
         Log::debug('Regenerate chart.account.account-balance-chart from scratch.');
-        $locale = app('steam')->getLocale();
+        $locale           = Steam::getLocale();
+        $converter        = new ExchangeRateConverter();
+
         /** @var GeneratorInterface $generator */
-        $generator = app(GeneratorInterface::class);
+        $generator        = app(GeneratorInterface::class);
 
-        /** @var CurrencyRepositoryInterface $repository */
-        $repository = app(CurrencyRepositoryInterface::class);
         /** @var AccountRepositoryInterface $accountRepos */
-        $accountRepos = app(AccountRepositoryInterface::class);
+        $accountRepos     = app(AccountRepositoryInterface::class);
 
-        $default   = app('amount')->getDefaultCurrency();
-        $chartData = [];
+        $primary          = Amount::getPrimaryCurrency();
+        $chartData        = [];
+
+        Log::debug(sprintf('Start of accountBalanceChart(list, %s, %s)', $start->format('Y-m-d H:i:s'), $end->format('Y-m-d H:i:s')));
+
         /** @var Account $account */
         foreach ($accounts as $account) {
-            // TODO we can use getAccountCurrency instead.
-            $currency = $repository->find((int)$accountRepos->getMetaValue($account, 'currency_id'));
-            if (null === $currency) {
-                $currency = $default;
-            }
-            $currentSet = [
-                'label'           => $account->name,
-                'currency_symbol' => $currency->symbol,
-                'entries'         => [],
-            ];
+            Log::debug(sprintf('Now at account #%d ("%s)', $account->id, $account->name));
+            $currency     = $accountRepos->getAccountCurrency($account) ?? $primary;
+            $currentSet   = ['label' => $account->name, 'currency_symbol' => $currency->symbol, 'entries' => []];
 
             $currentStart = clone $start;
-            $range        = app('steam')->balanceInRange($account, $start, clone $end);
+            $range        = Steam::finalAccountBalanceInRange($account, clone $start, clone $end, $this->convertToPrimary);
             $previous     = array_values($range)[0];
+            Log::debug(sprintf('Start balance for account #%d ("%s) is', $account->id, $account->name), $previous);
             while ($currentStart <= $end) {
-                $format   = $currentStart->format('Y-m-d');
-                $label    = trim($currentStart->isoFormat((string)trans('config.month_and_day_js', [], $locale)));
-                $balance  = $range[$format] ?? $previous;
-                $previous = $balance;
+                $format                        = $currentStart->format('Y-m-d');
+                $label                         = trim($currentStart->isoFormat((string) trans('config.month_and_day_js', [], $locale)));
+                $balance                       = $range[$format] ?? $previous;
+                $converted                     = $balance['balance'] ?? '0';
+
+                // convert balance if necessary:
+                if ($convertToPrimary) {
+                    $converted = $converter->convert($currency, $primary, $currentStart, $balance['balance']);
+                }
+
+                $previous                      = $balance;
                 $currentStart->addDay();
-                $currentSet['entries'][$label] = $balance;
+                $currentSet['entries'][$label] = $converted;
             }
-            $chartData[] = $currentSet;
+            $chartData[]  = $currentSet;
         }
-        $data = $generator->multiSet($chartData);
+        $data             = $generator->multiSet($chartData);
         $cache->store($data);
 
         return $data;

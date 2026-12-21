@@ -28,76 +28,80 @@ use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\Recurrence;
 use FireflyIII\Repositories\Recurring\RecurringRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\Support\Http\Controllers\GetConfigurationData;
+use FireflyIII\Support\JsonApi\Enrichments\RecurringEnrichment;
 use FireflyIII\Transformers\RecurrenceTransformer;
+use FireflyIII\User;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\View\View;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
-use Symfony\Component\HttpFoundation\ParameterBag;
 
 /**
- *
  * Class IndexController
  */
-class IndexController extends Controller
+final class IndexController extends Controller
 {
     use GetConfigurationData;
 
-    private RecurringRepositoryInterface $recurringRepos;
+    private RecurringRepositoryInterface $repository;
 
     /**
      * IndexController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-paint-brush');
-                app('view')->share('title', (string)trans('firefly.recurrences'));
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-paint-bucket');
+            app('view')->share('title', (string) trans('firefly.recurrences'));
 
-                $this->recurringRepos = app(RecurringRepositoryInterface::class);
+            $this->repository = app(RecurringRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * TODO the notes of a recurrence are pretty pointless at this moment.
      * Show all recurring transactions.
      *
-     * @param  Request  $request
-     *
      * @return Factory|View
+     *
      * @throws FireflyException
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      */
-    public function index(Request $request)
+    public function index(Request $request): Factory|\Illuminate\Contracts\View\View
     {
-        $page       = 0 === (int)$request->get('page') ? 1 : (int)$request->get('page');
-        $pageSize   = (int)app('preferences')->get('listPageSize', 50)->data;
-        $collection = $this->recurringRepos->get();
-        $today      = today(config('app.timezone'));
-        $year       = today(config('app.timezone'));
+        $page        = 0 === (int) $request->input('page') ? 1 : (int) $request->input('page');
+        $page        = clamp($page, 1, 2 ** 16);
+        $pageSize    = (int) Preferences::get('listPageSize', 50)->data;
+        $collection  = $this->repository->get();
+        $today       = today(config('app.timezone'));
+        $year        = today(config('app.timezone'));
 
         // split collection
         $total       = $collection->count();
         $recurrences = $collection->slice(($page - 1) * $pageSize, $pageSize);
 
+        // enrich
+        /** @var User $admin */
+        $admin       = auth()->user();
+        $enrichment  = new RecurringEnrichment();
+        $enrichment->setUser($admin);
+        $recurrences = $enrichment->enrich($recurrences);
+
         /** @var RecurrenceTransformer $transformer */
         $transformer = app(RecurrenceTransformer::class);
-        $transformer->setParameters(new ParameterBag());
 
-        $recurring = [];
+        $recurring   = [];
+
         /** @var Recurrence $recurrence */
         foreach ($recurrences as $recurrence) {
             $year->addYear();
@@ -111,7 +115,7 @@ class IndexController extends Controller
             $array['repeat_until'] = null === $array['repeat_until'] ? null : new Carbon($array['repeat_until']);
             $array['latest_date']  = null === $array['latest_date'] ? null : new Carbon($array['latest_date']);
             // lazy but OK
-            $array['attachments'] = $recurrence->attachments()->count();
+            $array['attachments']  = $recurrence->attachments()->count();
 
             // make carbon objects out of occurrences
             foreach ($array['repetitions'] as $repIndex => $repetition) {
@@ -120,14 +124,20 @@ class IndexController extends Controller
                 }
             }
 
-            $recurring[] = $array;
+            $recurring[]           = $array;
         }
-        $paginator = new LengthAwarePaginator($recurring, $total, $pageSize, $page);
+        $paginator   = new LengthAwarePaginator($recurring, $total, $pageSize, $page);
         $paginator->setPath(route('recurring.index'));
-        $today = today(config('app.timezone'));
+        $today       = today(config('app.timezone'));
 
         $this->verifyRecurringCronJob();
 
-        return view('recurring.index', compact('paginator', 'today', 'page', 'pageSize', 'total'));
+        return view('recurring.index', [
+            'paginator' => $paginator,
+            'today'     => $today,
+            'page'      => $page,
+            'pageSize'  => $pageSize,
+            'total'     => $total,
+        ]);
     }
 }

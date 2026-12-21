@@ -1,4 +1,5 @@
 <?php
+
 /**
  * MonthReportGenerator.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -30,9 +31,11 @@ use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Models\Account;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\Steam;
 use Illuminate\Support\Collection;
-use JsonException;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Throwable;
 
 /**
@@ -41,22 +44,23 @@ use Throwable;
 class MonthReportGenerator implements ReportGeneratorInterface
 {
     private Collection $accounts;
-    private Carbon     $end;
-    private Carbon     $start;
+    private Carbon $end;
+    private Carbon $start;
 
     /**
      * Generates the report.
      *
-     * @return string
      * @throws FireflyException
-     * @throws JsonException
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function generate(): string
     {
-        $auditData = [];
-        $dayBefore = clone $this->start;
-        $dayBefore->subDay();
+        $auditData   = [];
+        $dayBefore   = clone $this->start;
+
+        // set date to subday + end-of-day for account balance. so it is at $date 23:59:59
+        $dayBefore->subDay()->endOfDay();
+
         /** @var Account $account */
         foreach ($this->accounts as $account) {
             // balance the day before:
@@ -86,6 +90,9 @@ class MonthReportGenerator implements ReportGeneratorInterface
             'create_date',
             'update_date',
 
+            // more
+            'notes',
+
             // date fields.
             'interest_date',
             'book_date',
@@ -94,14 +101,25 @@ class MonthReportGenerator implements ReportGeneratorInterface
             'payment_date',
             'invoice_date',
         ];
+
         try {
-            $result = view('reports.audit.report', compact('reportType', 'accountIds', 'auditData', 'hideable', 'defaultShow'))
-                ->with('start', $this->start)->with('end', $this->end)->with('accounts', $this->accounts)
-                ->render();
+            $result = view('reports.audit.report', [
+                'reportType'  => $reportType,
+                'accountIds'  => $accountIds,
+                'auditData'   => $auditData,
+                'hideable'    => $hideable,
+                'defaultShow' => $defaultShow,
+            ])
+                ->with('start', $this->start)
+                ->with('end', $this->end)
+                ->with('accounts', $this->accounts)
+                ->render()
+            ;
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.audit.report: %s', $e->getMessage()));
             Log::error($e->getTraceAsString());
             $result = sprintf('Could not render report view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -111,12 +129,7 @@ class MonthReportGenerator implements ReportGeneratorInterface
     /**
      * Get the audit report.
      *
-     * @param  Account  $account
-     * @param  Carbon  $date
-     *
-     * @return array
      * @throws FireflyException
-     * @throws JsonException
      */
     public function getAuditReport(Account $account, Carbon $date): array
     {
@@ -129,15 +142,19 @@ class MonthReportGenerator implements ReportGeneratorInterface
         $journalRepository->setUser($account->user);
 
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setAccounts(new Collection([$account]))->setRange($this->start, $this->end)->withAccountInformation()
-                  ->withBudgetInformation()->withCategoryInformation()->withBillInformation();
-        $journals         = $collector->getExtractedJournals();
-        $journals         = array_reverse($journals, true);
-        $dayBeforeBalance = app('steam')->balance($account, $date);
-        $startBalance     = $dayBeforeBalance;
-        $defaultCurrency  = app('amount')->getDefaultCurrencyByUser($account->user);
-        $currency         = $accountRepository->getAccountCurrency($account) ?? $defaultCurrency;
+        $collector         = app(GroupCollectorInterface::class);
+        $collector->setAccounts(new Collection()->push($account))->setRange($this->start, $this->end)->withAccountInformation()->withBudgetInformation()->withCategoryInformation()->withBillInformation()->withNotes();
+        $journals          = $collector->getExtractedJournals();
+        $journals          = array_reverse($journals, true);
+
+        Log::debug(sprintf('getAuditReport: Call accountsBalancesOptimized with date/time "%s"', $date->toIso8601String()));
+        // 2025-10-08 replace with accountsBalancesOptimized.
+        // $dayBeforeBalance  = Steam::finalAccountBalance($account, $date);
+        $dayBeforeBalance  = Steam::accountsBalancesOptimized(new Collection()->push($account), $date)[$account->id];
+
+        $startBalance      = $dayBeforeBalance['balance'];
+        $primaryCurrency   = Amount::getPrimaryCurrencyByUserGroup($account->user->userGroup);
+        $currency          = $accountRepository->getAccountCurrency($account) ?? $primaryCurrency;
 
         foreach ($journals as $index => $journal) {
             $journals[$index]['balance_before'] = $startBalance;
@@ -145,49 +162,49 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
             // make sure amount is in the right "direction".
             if ($account->id === $journal['destination_account_id']) {
-                $transactionAmount = app('steam')->positive($journal['amount']);
+                $transactionAmount = Steam::positive($journal['amount']);
             }
 
             if ($currency->id === $journal['foreign_currency_id']) {
                 $transactionAmount = $journal['foreign_amount'];
                 if ($account->id === $journal['destination_account_id']) {
-                    $transactionAmount = app('steam')->positive($journal['foreign_amount']);
+                    $transactionAmount = Steam::positive($journal['foreign_amount']);
                 }
             }
 
-            $newBalance                        = bcadd($startBalance, $transactionAmount);
-            $journals[$index]['balance_after'] = $newBalance;
-            $startBalance                      = $newBalance;
+            $newBalance                         = bcadd((string) $startBalance, (string) $transactionAmount);
+            $journals[$index]['balance_after']  = $newBalance;
+            $startBalance                       = $newBalance;
 
             // add meta dates for each journal.
-            $journals[$index]['interest_date'] = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'interest_date');
-            $journals[$index]['book_date']     = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'book_date');
-            $journals[$index]['process_date']  = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'process_date');
-            $journals[$index]['due_date']      = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'due_date');
-            $journals[$index]['payment_date']  = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'payment_date');
-            $journals[$index]['invoice_date']  = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'invoice_date');
+            $journals[$index]['interest_date']  = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'interest_date');
+            $journals[$index]['book_date']      = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'book_date');
+            $journals[$index]['process_date']   = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'process_date');
+            $journals[$index]['due_date']       = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'due_date');
+            $journals[$index]['payment_date']   = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'payment_date');
+            $journals[$index]['invoice_date']   = $journalRepository->getMetaDateById($journal['transaction_journal_id'], 'invoice_date');
         }
-        $locale = app('steam')->getLocale();
+        $locale            = Steam::getLocale();
+        // call is correct.
+        Log::debug(sprintf('getAuditReport end: Call finalAccountBalance with date/time "%s"', $this->end->toIso8601String()));
 
+        // 2025-10-08 replace with accountsBalancesOptimized:
         return [
             'journals'         => $journals,
             'currency'         => $currency,
             'exists'           => 0 !== count($journals),
-            'end'              => $this->end->isoFormat((string)trans('config.month_and_day_moment_js', [], $locale)),
-            'endBalance'       => app('steam')->balance($account, $this->end),
-            'dayBefore'        => $date->isoFormat((string)trans('config.month_and_day_moment_js', [], $locale)),
+            'end'              => $this->end->isoFormat((string) trans('config.month_and_day_moment_js', [], $locale)),
+            // 'endBalance'       => Steam::finalAccountBalance($account, $this->end)['balance'],
+            'endBalance'       => Steam::accountsBalancesOptimized(new Collection()->push($account), $this->end)[$account->id]['balance'],
+            'dayBefore'        => $date->isoFormat((string) trans('config.month_and_day_moment_js', [], $locale)),
             'dayBeforeBalance' => $dayBeforeBalance,
         ];
     }
 
     /**
      * Account collection setter.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return ReportGeneratorInterface
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function setAccounts(Collection $accounts): ReportGeneratorInterface
     {
         $this->accounts = $accounts;
@@ -197,12 +214,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Budget collection setter.
-     *
-     * @param  Collection  $budgets
-     *
-     * @return ReportGeneratorInterface
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function setBudgets(Collection $budgets): ReportGeneratorInterface
     {
         return $this;
@@ -210,12 +223,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Category collection setter.
-     *
-     * @param  Collection  $categories
-     *
-     * @return ReportGeneratorInterface
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function setCategories(Collection $categories): ReportGeneratorInterface
     {
         return $this;
@@ -223,12 +232,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * End date setter.
-     *
-     * @param  Carbon  $date
-     *
-     * @return ReportGeneratorInterface
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function setEndDate(Carbon $date): ReportGeneratorInterface
     {
         $this->end = $date;
@@ -238,12 +243,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Expenses collection setter.
-     *
-     * @param  Collection  $expense
-     *
-     * @return ReportGeneratorInterface
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function setExpense(Collection $expense): ReportGeneratorInterface
     {
         // doesn't use expense collection.
@@ -252,12 +253,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Start date collection setter.
-     *
-     * @param  Carbon  $date
-     *
-     * @return ReportGeneratorInterface
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function setStartDate(Carbon $date): ReportGeneratorInterface
     {
         $this->start = $date;
@@ -267,12 +264,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Tags collection setter.
-     *
-     * @param  Collection  $tags
-     *
-     * @return ReportGeneratorInterface
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function setTags(Collection $tags): ReportGeneratorInterface
     {
         return $this;

@@ -25,35 +25,31 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Middleware;
 
 use Closure;
-use DB;
 use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Support\System\IsOldVersion;
 use FireflyIII\Support\System\OAuthKeys;
-use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class Installer
- *
- * @codeCoverageIgnore
- *
  */
-class Installer
+final class Installer
 {
+    use IsOldVersion;
+
     /**
      * Handle an incoming request.
      *
-     * @param  Request  $request
-     * @param  Closure  $next
+     * @param Request $request
      *
      * @return mixed
      *
      * @throws FireflyException
-     *
      */
     public function handle($request, Closure $next)
     {
-        Log::debug(sprintf('Installer middleware for URL %s', $request->url()));
+        // Log::debug(sprintf('Installer middleware for URL %s', $request->url()));
         // ignore installer in test environment.
         if ('testing' === config('app.env')) {
             return $next($request);
@@ -62,7 +58,7 @@ class Installer
         $url    = $request->url();
         $strpos = stripos($url, '/install');
         if (false !== $strpos) {
-            Log::debug(sprintf('URL is %s, will NOT run installer middleware', $url));
+            // Log::debug(sprintf('URL is %s, will NOT run installer middleware', $url));
 
             return $next($request);
         }
@@ -70,126 +66,15 @@ class Installer
         // run installer when no tables are present,
         // or when old scheme version
         // or when old firefly version
-        if ($this->hasNoTables() || $this->oldDBVersion() || $this->oldVersion()) {
+        if ($this->hasNoTables() || $this->isOldVersionInstalled()) {
+            Log::debug('Will redirect to installer.');
+
             return response()->redirectTo(route('installer.index'));
         }
         OAuthKeys::verifyKeysRoutine();
+
         // update scheme version
         // update firefly version
         return $next($request);
-    }
-
-    /**
-     * Check if the tables are created and accounted for.
-     *
-     * @return bool
-     * @throws FireflyException
-     */
-    private function hasNoTables(): bool
-    {
-        //Log::debug('Now in routine hasNoTables()');
-
-        try {
-            DB::table('users')->count();
-        } catch (QueryException $e) {
-            $message = $e->getMessage();
-            Log::error(sprintf('Error message trying to access users-table: %s', $message));
-            if ($this->isAccessDenied($message)) {
-                throw new FireflyException(
-                    'It seems your database configuration is not correct. Please verify the username and password in your .env file.',
-                    0,
-                    $e
-                );
-            }
-            if ($this->noTablesExist($message)) {
-                // redirect to UpdateController
-                app('log')->warning('There are no Firefly III tables present. Redirect to migrate routine.');
-
-                return true;
-            }
-            throw new FireflyException(sprintf('Could not access the database: %s', $message), 0, $e);
-        }
-
-        //Log::debug('Everything seems OK with the tables.');
-
-        return false;
-    }
-
-    /**
-     * Is access denied error.
-     *
-     * @param  string  $message
-     *
-     * @return bool
-     */
-    protected function isAccessDenied(string $message): bool
-    {
-        return false !== stripos($message, 'Access denied');
-    }
-
-    /**
-     * Is no tables exist error.
-     *
-     * @param  string  $message
-     *
-     * @return bool
-     */
-    protected function noTablesExist(string $message): bool
-    {
-        return false !== stripos($message, 'Base table or view not found');
-    }
-
-    /**
-     * Check if the "db_version" variable is correct.
-     *
-     * @return bool
-     */
-    private function oldDBVersion(): bool
-    {
-        // older version in config than database?
-        $configVersion = (int)config('firefly.db_version');
-        $dbVersion     = (int)app('fireflyconfig')->getFresh('db_version', 1)->data;
-        if ($configVersion > $dbVersion) {
-            app('log')->warning(
-                sprintf(
-                    'The current configured version (%d) is older than the required version (%d). Redirect to migrate routine.',
-                    $dbVersion,
-                    $configVersion
-                )
-            );
-
-            return true;
-        }
-
-        //Log::info(sprintf('Configured DB version (%d) equals expected DB version (%d)', $dbVersion, $configVersion));
-
-        return false;
-    }
-
-    /**
-     * Check if the "firefly_version" variable is correct.
-     *
-     * @return bool
-     */
-    private function oldVersion(): bool
-    {
-        // version compare thing.
-        $configVersion = (string)config('firefly.version');
-        $dbVersion     = (string)app('fireflyconfig')->getFresh('ff3_version', '1.0')->data;
-        if (1 === version_compare($configVersion, $dbVersion)) {
-            app('log')->warning(
-                sprintf(
-                    'The current configured Firefly III version (%s) is older than the required version (%s). Redirect to migrate routine.',
-                    $dbVersion,
-                    $configVersion
-                )
-            );
-
-            return true;
-        }
-
-        //Log::info(sprintf('Installed Firefly III version (%s) equals expected Firefly III version (%s)', $dbVersion, $configVersion));
-
-        return false;
     }
 }

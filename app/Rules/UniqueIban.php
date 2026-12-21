@@ -1,4 +1,5 @@
 <?php
+
 /**
  * UniqueIban.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,87 +24,85 @@ declare(strict_types=1);
 
 namespace FireflyIII\Rules;
 
+use Closure;
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Models\Account;
-use FireflyIII\Models\AccountType;
-use Illuminate\Contracts\Validation\Rule;
-use Log;
+use FireflyIII\Support\Facades\Steam;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class UniqueIban
  */
-class UniqueIban implements Rule
+final class UniqueIban implements ValidationRule
 {
-    private ?Account $account;
-    private ?string  $expectedType;
+    private array $expectedTypes = [];
 
     /**
      * Create a new rule instance.
-     *
-     * @codeCoverageIgnore
-     *
-     * @param  Account|null  $account
-     * @param  string|null  $expectedType
      */
-    public function __construct(?Account $account, ?string $expectedType)
-    {
-        $this->account      = $account;
-        $this->expectedType = $expectedType;
+    public function __construct(
+        private readonly ?Account $account,
+        ?string $expectedType,
+    ) {
+        if (null === $expectedType) {
+            return;
+        }
+        $this->expectedTypes = [$expectedType];
         // a very basic fix to make sure we get the correct account type:
         if ('expense' === $expectedType) {
-            $this->expectedType = AccountType::EXPENSE;
+            $this->expectedTypes = [AccountTypeEnum::EXPENSE->value];
         }
         if ('revenue' === $expectedType) {
-            $this->expectedType = AccountType::REVENUE;
+            $this->expectedTypes = [AccountTypeEnum::REVENUE->value];
         }
         if ('asset' === $expectedType) {
-            $this->expectedType = AccountType::ASSET;
+            $this->expectedTypes = [AccountTypeEnum::ASSET->value];
+        }
+        if ('liabilities' === $expectedType) {
+            $this->expectedTypes = [AccountTypeEnum::LOAN->value, AccountTypeEnum::DEBT->value, AccountTypeEnum::MORTGAGE->value];
         }
     }
 
     /**
      * Get the validation error message.
-     *
-     * @codeCoverageIgnore
-     *
-     * @return string
      */
     public function message(): string
     {
-        return (string)trans('validation.unique_iban_for_user');
+        return (string) trans('validation.unique_iban_for_user');
     }
 
     /**
      * Determine if the validation rule passes.
      *
-     * @param  string  $attribute
-     * @param  mixed  $value
+     * @param string $attribute
+     * @param mixed  $value
      *
-     * @return bool
-     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
     public function passes($attribute, $value): bool
     {
         if (!auth()->check()) {
             return true;
         }
-        if (null === $this->expectedType) {
+        if (0 === count($this->expectedTypes)) {
             return true;
         }
+        if (is_array($value)) {
+            return false;
+        }
+        $value     = (string) $value;
         $maxCounts = $this->getMaxOccurrences();
 
         foreach ($maxCounts as $type => $max) {
+            // make sure to trim the value of $value so all spaces are removed.
+            $value = Steam::filterSpaces($value);
+
             $count = $this->countHits($type, $value);
             Log::debug(sprintf('Count for "%s" and IBAN "%s" is %d', $type, $value, $count));
             if ($count > $max) {
-                Log::debug(
-                    sprintf(
-                        'IBAN "%s" is in use with %d account(s) of type "%s", which is too much for expected type "%s"',
-                        $value,
-                        $count,
-                        $type,
-                        $this->expectedType
-                    )
-                );
+                Log::debug(sprintf('IBAN "%s" is in use with %d account(s) of type "%s", which is too much for expected types "%s"', $value, $count, $type, implode(', ', $this->expectedTypes)));
 
                 return false;
             }
@@ -112,51 +111,49 @@ class UniqueIban implements Rule
         return true;
     }
 
-    /**
-     * @return array
-     *
-     */
-    private function getMaxOccurrences(): array
+    #[Override]
+    public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        $maxCounts = [
-            AccountType::ASSET   => 0,
-            AccountType::EXPENSE => 0,
-            AccountType::REVENUE => 0,
-        ];
-
-        if ('expense' === $this->expectedType || AccountType::EXPENSE === $this->expectedType) {
-            // IBAN should be unique amongst expense and asset accounts.
-            // may appear once in revenue accounts
-            $maxCounts[AccountType::REVENUE] = 1;
+        if (!$this->passes($attribute, $value)) {
+            $fail((string) trans('validation.unique_iban_for_user'));
         }
-        if ('revenue' === $this->expectedType || AccountType::REVENUE === $this->expectedType) {
-            // IBAN should be unique amongst revenue and asset accounts.
-            // may appear once in expense accounts
-            $maxCounts[AccountType::EXPENSE] = 1;
-        }
-
-        return $maxCounts;
     }
 
-    /**
-     * @param  string  $type
-     * @param  string  $iban
-     *
-     * @return int
-     */
     private function countHits(string $type, string $iban): int
     {
-        $query
-            = auth()->user()
-                    ->accounts()
-                    ->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id')
-                    ->where('accounts.iban', $iban)
-                    ->where('account_types.type', $type);
+        $typesArray = [$type];
+        if ('liabilities' === $type) {
+            $typesArray = [AccountTypeEnum::LOAN->value, AccountTypeEnum::DEBT->value, AccountTypeEnum::MORTGAGE->value];
+        }
+        $query      = auth()->user()->accounts()->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id')->where('accounts.iban', $iban)->whereIn('account_types.type', $typesArray);
 
-        if (null !== $this->account) {
+        if ($this->account instanceof Account) {
             $query->where('accounts.id', '!=', $this->account->id);
         }
 
         return $query->count();
+    }
+
+    private function getMaxOccurrences(): array
+    {
+        $maxCounts = [
+            AccountTypeEnum::ASSET->value   => 0,
+            AccountTypeEnum::EXPENSE->value => 0,
+            AccountTypeEnum::REVENUE->value => 0,
+            'liabilities'                   => 0,
+        ];
+
+        if (in_array('expense', $this->expectedTypes, true) || in_array(AccountTypeEnum::EXPENSE->value, $this->expectedTypes, true)) {
+            // IBAN should be unique amongst expense and asset accounts.
+            // may appear once in revenue accounts
+            $maxCounts[AccountTypeEnum::REVENUE->value] = 1;
+        }
+        if (in_array('revenue', $this->expectedTypes, true) || in_array(AccountTypeEnum::REVENUE->value, $this->expectedTypes, true)) {
+            // IBAN should be unique amongst revenue and asset accounts.
+            // may appear once in expense accounts
+            $maxCounts[AccountTypeEnum::EXPENSE->value] = 1;
+        }
+
+        return $maxCounts;
     }
 }

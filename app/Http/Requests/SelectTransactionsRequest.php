@@ -23,37 +23,32 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Requests;
 
-use Carbon\Carbon;
 use FireflyIII\Support\Request\ChecksLogin;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class SelectTransactionsRequest.
- *
- * @codeCoverageIgnore
  */
-class SelectTransactionsRequest extends FormRequest
+final class SelectTransactionsRequest extends FormRequest
 {
     use ChecksLogin;
 
+    protected array $acceptedRoles = [];
+
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
-        // fixed
-        /** @var Carbon $sessionFirst */
-        $sessionFirst = clone session('first');
-        $first        = $sessionFirst->subDay()->format('Y-m-d');
-        $today        = Carbon::now()->addDay()->format('Y-m-d');
+        return ['accounts' => 'required', 'accounts.*' => ['required', 'exists:accounts,id', 'belongsToUser:accounts']];
+    }
 
-        return [
-            'start'      => 'required|date|after:'.$first,
-            'end'        => 'required|date|before:'.$today,
-            'accounts'   => 'required',
-            'accounts.*' => 'required|exists:accounts,id|belongsToUser:accounts',
-        ];
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

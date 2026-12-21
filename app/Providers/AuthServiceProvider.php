@@ -23,50 +23,20 @@ declare(strict_types=1);
 
 namespace FireflyIII\Providers;
 
-use FireflyIII\Support\Authentication\RemoteUserGuard;
-use FireflyIII\Support\Authentication\RemoteUserProvider;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
-use Illuminate\Support\Facades\Auth;
-use Laravel\Passport\Passport;
 
 /**
- * @codeCoverageIgnore
  * Class AuthServiceProvider
  */
-class AuthServiceProvider extends ServiceProvider
+final class AuthServiceProvider extends ServiceProvider
 {
-    /**
-     * The policy mappings for the application.
-     *
-     * @var array
-     */
-    protected $policies
-        = [
-            // 'FireflyIII\Model' => 'FireflyIII\Policies\ModelPolicy',
-        ];
-
     /**
      * Register any authentication / authorization services.
      *
-     * @return void
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
     public function boot(): void
     {
-        Auth::provider(
-            'remote_user_provider',
-            function ($app, array $config) {
-                return new RemoteUserProvider();
-            }
-        );
-
-        Auth::extend(
-            'remote_user_guard',
-            static function ($app, string $name, array $config) {
-                return new RemoteUserGuard(Auth::createUserProvider($config['provider']), $app);
-            }
-        );
-
-        $this->registerPolicies();
-        Passport::tokensExpireIn(now()->addDays(14));
+        // Passport::tokensExpireIn(now()->addDays(14));
     }
 }

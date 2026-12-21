@@ -23,132 +23,143 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use Carbon\Carbon;
+use FireflyIII\Handlers\Observer\PiggyBankObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\PiggyBank
+ * @property null|Carbon                          $target_date
+ * @property null|Carbon                          $start_date
+ * @property TransactionCurrency                  $transactionCurrency
+ * @property string                               $target_amount
+ * @property int                                  $id
+ * @property null|\Illuminate\Support\Carbon      $created_at
+ * @property null|\Illuminate\Support\Carbon      $updated_at
+ * @property null|\Illuminate\Support\Carbon      $deleted_at
+ * @property null|int                             $account_id
+ * @property null|int                             $transaction_currency_id
+ * @property string                               $name
+ * @property null|string                          $start_date_tz
+ * @property null|string                          $target_date_tz
+ * @property int                                  $order
+ * @property bool                                 $active
+ * @property bool                                 $encrypted
+ * @property null|string                          $native_target_amount
+ * @property null|Account                         $account
+ * @property Collection<int, Account>             $accounts
+ * @property null|int                             $accounts_count
+ * @property Collection<int, Attachment>          $attachments
+ * @property null|int                             $attachments_count
+ * @property Collection<int, Note>                $notes
+ * @property null|int                             $notes_count
+ * @property Collection<int, ObjectGroup>         $objectGroups
+ * @property null|int                             $object_groups_count
+ * @property Collection<int, PiggyBankEvent>      $piggyBankEvents
+ * @property null|int                             $piggy_bank_events_count
+ * @property Collection<int, PiggyBankRepetition> $piggyBankRepetitions
+ * @property null|int                             $piggy_bank_repetitions_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $account_id
- * @property string $name
- * @property string $targetamount
- * @property Carbon|null $startdate
- * @property Carbon|null $targetdate
- * @property int $order
- * @property bool $active
- * @property bool $encrypted
- * @property-read Account $account
- * @property-read Collection|Attachment[] $attachments
- * @property-read int|null $attachments_count
- * @property-read Collection|Note[] $notes
- * @property-read int|null $notes_count
- * @property-read Collection|ObjectGroup[] $objectGroups
- * @property-read int|null $object_groups_count
- * @property-read Collection|PiggyBankEvent[] $piggyBankEvents
- * @property-read int|null $piggy_bank_events_count
- * @property-read Collection|PiggyBankRepetition[] $piggyBankRepetitions
- * @property-read int|null $piggy_bank_repetitions_count
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank newQuery()
- * @method static Builder|PiggyBank onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank query()
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereAccountId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereActive($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereEncrypted($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereName($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereOrder($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereStartdate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereTargetamount($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereTargetdate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|PiggyBank whereUpdatedAt($value)
- * @method static Builder|PiggyBank withTrashed()
- * @method static Builder|PiggyBank withoutTrashed()
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereAccountId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereActive($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereEncrypted($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereName($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereNativeTargetAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereOrder($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereStartDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereStartDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereTargetAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereTargetDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereTargetDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereTransactionCurrencyId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBank withoutTrashed()
  */
-class PiggyBank extends Model
+#[ObservedBy([PiggyBankObserver::class])]
+final class PiggyBank extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-            'startdate'  => 'date',
-            'targetdate' => 'date',
-            'order'      => 'int',
-            'active'     => 'boolean',
-            'encrypted'  => 'boolean',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['name', 'account_id', 'order', 'targetamount', 'startdate', 'targetdate', 'active'];
-    /** @var array Hidden from view */
-    protected $hidden = ['targetamount_encrypted', 'encrypted'];
+    #[Override]
+    protected $fillable = [
+        'name',
+        'order',
+        'target_amount',
+        'start_date',
+        'start_date_tz',
+        'target_date',
+        'target_date_tz',
+        'active',
+        'transaction_currency_id',
+        'native_target_amount',
+    ];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return PiggyBank
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): PiggyBank
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $piggyBankId = (int)$value;
-            $piggyBank   = self::where('piggy_banks.id', $piggyBankId)
-                               ->leftJoin('accounts', 'accounts.id', '=', 'piggy_banks.account_id')
-                               ->where('accounts.user_id', auth()->user()->id)->first(['piggy_banks.*']);
+            $piggyBankId = clamp((int) $value, 0, 2_147_483_646);
+            $piggyBank   = self::where('piggy_banks.id', $piggyBankId)->leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')->where('accounts.user_id', auth()->user()->id)->first(['piggy_banks.*']);
             if (null !== $piggyBank) {
                 return $piggyBank;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return MorphMany
-     */
+    public function accountId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function accounts(): BelongsToMany
+    {
+        return $this->belongsToMany(Account::class)->withPivot(['current_amount', 'native_current_amount']);
+    }
+
     public function attachments(): MorphMany
     {
         return $this->morphMany(Attachment::class, 'attachable');
     }
 
     /**
-     * @codeCoverageIgnore
-     * Get all of the piggy bank's notes.
+     * Get all the piggy bank's notes.
      */
     public function notes(): MorphMany
     {
@@ -158,48 +169,61 @@ class PiggyBank extends Model
     /**
      * Get all the tags for the post.
      */
-    public function objectGroups()
+    public function objectGroups(): MorphToMany
     {
         return $this->morphToMany(ObjectGroup::class, 'object_groupable');
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return HasMany
-     */
+    public function order(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     public function piggyBankEvents(): HasMany
     {
         return $this->hasMany(PiggyBankEvent::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return HasMany
-     */
     public function piggyBankRepetitions(): HasMany
     {
         return $this->hasMany(PiggyBankRepetition::class);
     }
 
     /**
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
+     * @param mixed $value
      */
-    public function setTargetamountAttribute($value): void
+    public function setTargetAmountAttribute($value): void
     {
-        $this->attributes['targetamount'] = (string)$value;
+        $this->attributes['target_amount'] = (string) $value;
     }
 
     /**
      * Get the max amount
-     *
-     * @return Attribute
      */
-    protected function targetamount(): Attribute
+    public function targetAmount(): Attribute
     {
-        return Attribute::make(
-            get: fn ($value) => (string)$value,
-        );
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
+    public function transactionCurrency(): BelongsTo
+    {
+        return $this->belongsTo(TransactionCurrency::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
+            'created_at'           => 'datetime',
+            'updated_at'           => 'datetime',
+            'deleted_at'           => 'datetime',
+            'start_date'           => 'date',
+            'target_date'          => 'date',
+            'order'                => 'int',
+            'active'               => 'boolean',
+            'encrypted'            => 'boolean',
+            'target_amount'        => 'string',
+            'native_target_amount' => 'string',
+        ];
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * BillServiceTrait.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -26,29 +27,20 @@ namespace FireflyIII\Services\Internal\Support;
 use FireflyIII\Models\Bill;
 use FireflyIII\Models\Note;
 use FireflyIII\Models\RuleAction;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait BillServiceTrait
- *
- * @codeCoverageIgnore
  */
 trait BillServiceTrait
 {
-    /**
-     * @param  Bill  $bill
-     * @param  string  $oldName
-     * @param  string  $newName
-     */
     public function updateBillActions(Bill $bill, string $oldName, string $newName): void
     {
         if ($oldName === $newName) {
             return;
         }
         $ruleIds = $bill->user->rules()->get(['id'])->pluck('id')->toArray();
-        $set     = RuleAction::whereIn('rule_id', $ruleIds)
-                             ->where('action_type', 'link_to_bill')
-                             ->where('action_value', $oldName)->get();
+        $set     = RuleAction::query()->whereIn('rule_id', $ruleIds)->where('action_type', 'link_to_bill')->where('action_value', $oldName)->get();
 
         /** @var RuleAction $ruleAction */
         foreach ($set as $ruleAction) {
@@ -58,23 +50,15 @@ trait BillServiceTrait
         }
     }
 
-    /**
-     * @param  Bill  $bill
-     * @param  string  $note
-     *
-     * @return bool
-     */
     public function updateNote(Bill $bill, string $note): bool
     {
         if ('' === $note) {
             $dbNote = $bill->notes()->first();
-            if (null !== $dbNote) {
-                $dbNote->delete();
-            }
+            $dbNote?->delete();
 
             return true;
         }
-        $dbNote = $bill->notes()->first();
+        $dbNote       = $bill->notes()->first();
         if (null === $dbNote) {
             $dbNote = new Note();
             $dbNote->noteable()->associate($bill);

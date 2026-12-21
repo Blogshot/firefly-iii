@@ -25,19 +25,21 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Controllers\Chart;
 
 use Carbon\Carbon;
-use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Generator\Chart\Basic\GeneratorInterface;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Http\Controllers\Controller;
-use FireflyIII\Models\TransactionType;
 use FireflyIII\Support\CacheProperties;
+use FireflyIII\Support\Http\Controllers\ResolvesJournalAmountAndCurrency;
 use Illuminate\Http\JsonResponse;
 
 /**
  * Class TransactionController
  */
-class TransactionController extends Controller
+final class TransactionController extends Controller
 {
+    use ResolvesJournalAmountAndCurrency;
+
     /** @var GeneratorInterface Chart generation methods. */
     protected $generator;
 
@@ -51,204 +53,198 @@ class TransactionController extends Controller
     }
 
     /**
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
      * @return JsonResponse
      */
     public function budgets(Carbon $start, Carbon $end)
     {
-        $cache = new CacheProperties();
+        $cache     = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
+        $cache->addProperty($this->convertToPrimary);
         $cache->addProperty('chart.transactions.budgets');
         if ($cache->has()) {
             return response()->json($cache->get());
         }
+
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
         $collector->setRange($start, $end);
         $collector->withBudgetInformation();
-        $collector->setTypes([TransactionType::WITHDRAWAL]);
+        $collector->setTypes([TransactionTypeEnum::WITHDRAWAL->value]);
 
-        $result = $collector->getExtractedJournals();
-        $data   = [];
+        $result    = $collector->getExtractedJournals();
+        $data      = [];
 
         // group by category.
         /** @var array $journal */
         foreach ($result as $journal) {
-            $budget                 = $journal['budget_name'] ?? (string)trans('firefly.no_budget');
-            $title                  = sprintf('%s (%s)', $budget, $journal['currency_symbol']);
-            $data[$title]           = $data[$title] ?? [
+            $resolved               = $this->resolveJournalAmountAndCurrency($journal);
+            $budget                 = $journal['budget_name'] ?? (string) trans('firefly.no_budget');
+            $title                  = sprintf('%s (%s)', $budget, $resolved['currency_symbol']);
+            $data[$title] ??= [
                 'amount'          => '0',
-                'currency_symbol' => $journal['currency_symbol'],
-                'currency_code'   => $journal['currency_code'],
+                'currency_symbol' => $resolved['currency_symbol'],
+                'currency_code'   => $resolved['currency_code'],
             ];
-            $data[$title]['amount'] = bcadd($data[$title]['amount'], $journal['amount']);
+            $data[$title]['amount'] = bcadd($data[$title]['amount'], $resolved['amount']);
         }
-        $chart = $this->generator->multiCurrencyPieChart($data);
+        $chart     = $this->generator->multiCurrencyPieChart($data);
         $cache->store($chart);
 
         return response()->json($chart);
     }
 
     /**
-     * @param  string  $objectType
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
      * @return JsonResponse
-     * @throws FireflyException
      */
     public function categories(string $objectType, Carbon $start, Carbon $end)
     {
-        $cache = new CacheProperties();
+        $cache     = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty($objectType);
+        $cache->addProperty($this->convertToPrimary);
         $cache->addProperty('chart.transactions.categories');
         if ($cache->has()) {
             return response()->json($cache->get());
         }
+
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
         $collector->setRange($start, $end);
         $collector->withCategoryInformation();
 
         if ('withdrawal' === $objectType) {
-            $collector->setTypes([TransactionType::WITHDRAWAL]);
+            $collector->setTypes([TransactionTypeEnum::WITHDRAWAL->value]);
         }
         if ('deposit' === $objectType) {
-            $collector->setTypes([TransactionType::DEPOSIT]);
+            $collector->setTypes([TransactionTypeEnum::DEPOSIT->value]);
         }
         if ('transfer' === $objectType || 'transfers' === $objectType) {
-            $collector->setTypes([TransactionType::TRANSFER]);
+            $collector->setTypes([TransactionTypeEnum::TRANSFER->value]);
         }
 
-        $result = $collector->getExtractedJournals();
-        $data   = [];
+        $result    = $collector->getExtractedJournals();
+        $data      = [];
 
         // group by category.
         /** @var array $journal */
         foreach ($result as $journal) {
-            $category               = $journal['category_name'] ?? (string)trans('firefly.no_category');
-            $title                  = sprintf('%s (%s)', $category, $journal['currency_symbol']);
-            $data[$title]           = $data[$title] ?? [
+            $resolved               = $this->resolveJournalAmountAndCurrency($journal);
+            $category               = $journal['category_name'] ?? (string) trans('firefly.no_category');
+            $title                  = sprintf('%s (%s)', $category, $resolved['currency_symbol']);
+            $data[$title] ??= [
                 'amount'          => '0',
-                'currency_symbol' => $journal['currency_symbol'],
-                'currency_code'   => $journal['currency_code'],
+                'currency_symbol' => $resolved['currency_symbol'],
+                'currency_code'   => $resolved['currency_code'],
             ];
-            $data[$title]['amount'] = bcadd($data[$title]['amount'], $journal['amount']);
+            $data[$title]['amount'] = bcadd($data[$title]['amount'], $resolved['amount']);
         }
-        $chart = $this->generator->multiCurrencyPieChart($data);
+        $chart     = $this->generator->multiCurrencyPieChart($data);
         $cache->store($chart);
 
         return response()->json($chart);
     }
 
     /**
-     * @param  string  $objectType
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
      * @return JsonResponse
-     * @throws FireflyException
      */
     public function destinationAccounts(string $objectType, Carbon $start, Carbon $end)
     {
-        $cache = new CacheProperties();
+        $cache     = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty($objectType);
+        $cache->addProperty($this->convertToPrimary);
         $cache->addProperty('chart.transactions.destinations');
         if ($cache->has()) {
             return response()->json($cache->get());
         }
+
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
         $collector->setRange($start, $end);
         $collector->withAccountInformation();
 
         if ('withdrawal' === $objectType) {
-            $collector->setTypes([TransactionType::WITHDRAWAL]);
+            $collector->setTypes([TransactionTypeEnum::WITHDRAWAL->value]);
         }
         if ('deposit' === $objectType) {
-            $collector->setTypes([TransactionType::DEPOSIT]);
+            $collector->setTypes([TransactionTypeEnum::DEPOSIT->value]);
         }
         if ('transfer' === $objectType || 'transfers' === $objectType) {
-            $collector->setTypes([TransactionType::TRANSFER]);
+            $collector->setTypes([TransactionTypeEnum::TRANSFER->value]);
         }
 
-        $result = $collector->getExtractedJournals();
-        $data   = [];
+        $result    = $collector->getExtractedJournals();
+        $data      = [];
 
         // group by category.
         /** @var array $journal */
         foreach ($result as $journal) {
+            $resolved               = $this->resolveJournalAmountAndCurrency($journal);
             $name                   = $journal['destination_account_name'];
-            $title                  = sprintf('%s (%s)', $name, $journal['currency_symbol']);
-            $data[$title]           = $data[$title] ?? [
+            $title                  = sprintf('%s (%s)', $name, $resolved['currency_symbol']);
+            $data[$title] ??= [
                 'amount'          => '0',
-                'currency_symbol' => $journal['currency_symbol'],
-                'currency_code'   => $journal['currency_code'],
+                'currency_symbol' => $resolved['currency_symbol'],
+                'currency_code'   => $resolved['currency_code'],
             ];
-            $data[$title]['amount'] = bcadd($data[$title]['amount'], $journal['amount']);
+            $data[$title]['amount'] = bcadd($data[$title]['amount'], $resolved['amount']);
         }
-        $chart = $this->generator->multiCurrencyPieChart($data);
+        $chart     = $this->generator->multiCurrencyPieChart($data);
         $cache->store($chart);
 
         return response()->json($chart);
     }
 
     /**
-     * @param  string  $objectType
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
      * @return JsonResponse
-     * @throws FireflyException
      */
     public function sourceAccounts(string $objectType, Carbon $start, Carbon $end)
     {
-        $cache = new CacheProperties();
+        $cache     = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty($objectType);
+        $cache->addProperty($this->convertToPrimary);
         $cache->addProperty('chart.transactions.sources');
         if ($cache->has()) {
             return response()->json($cache->get());
         }
+
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
         $collector->setRange($start, $end);
         $collector->withAccountInformation();
 
         if ('withdrawal' === $objectType) {
-            $collector->setTypes([TransactionType::WITHDRAWAL]);
+            $collector->setTypes([TransactionTypeEnum::WITHDRAWAL->value]);
         }
         if ('deposit' === $objectType) {
-            $collector->setTypes([TransactionType::DEPOSIT]);
+            $collector->setTypes([TransactionTypeEnum::DEPOSIT->value]);
         }
         if ('transfer' === $objectType || 'transfers' === $objectType) {
-            $collector->setTypes([TransactionType::TRANSFER]);
+            $collector->setTypes([TransactionTypeEnum::TRANSFER->value]);
         }
 
-        $result = $collector->getExtractedJournals();
-        $data   = [];
+        $result    = $collector->getExtractedJournals();
+        $data      = [];
 
         // group by category.
         /** @var array $journal */
         foreach ($result as $journal) {
+            $resolved               = $this->resolveJournalAmountAndCurrency($journal);
             $name                   = $journal['source_account_name'];
-            $title                  = sprintf('%s (%s)', $name, $journal['currency_symbol']);
-            $data[$title]           = $data[$title] ?? [
+            $title                  = sprintf('%s (%s)', $name, $resolved['currency_symbol']);
+            $data[$title] ??= [
                 'amount'          => '0',
-                'currency_symbol' => $journal['currency_symbol'],
-                'currency_code'   => $journal['currency_code'],
+                'currency_symbol' => $resolved['currency_symbol'],
+                'currency_code'   => $resolved['currency_code'],
             ];
-            $data[$title]['amount'] = bcadd($data[$title]['amount'], $journal['amount']);
+            $data[$title]['amount'] = bcadd($data[$title]['amount'], $resolved['amount']);
         }
-        $chart = $this->generator->multiCurrencyPieChart($data);
+        $chart     = $this->generator->multiCurrencyPieChart($data);
         $cache->store($chart);
 
         return response()->json($chart);

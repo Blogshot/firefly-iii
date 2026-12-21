@@ -23,79 +23,57 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
-use Illuminate\Database\Eloquent\Builder;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
-use JsonException;
+use Override;
+
+use function Safe\json_decode;
+use function Safe\json_encode;
 
 /**
- * Class AccountMeta
+ * @property int          $id
+ * @property null|Carbon  $created_at
+ * @property null|Carbon  $updated_at
+ * @property int          $account_id
+ * @property string       $name
+ * @property string       $data
+ * @property null|Account $account
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property int $account_id
- * @property string $name
- * @property mixed $data
- * @property-read Account $account
- * @method static Builder|AccountMeta newModelQuery()
- * @method static Builder|AccountMeta newQuery()
- * @method static Builder|AccountMeta query()
- * @method static Builder|AccountMeta whereAccountId($value)
- * @method static Builder|AccountMeta whereCreatedAt($value)
- * @method static Builder|AccountMeta whereData($value)
- * @method static Builder|AccountMeta whereId($value)
- * @method static Builder|AccountMeta whereName($value)
- * @method static Builder|AccountMeta whereUpdatedAt($value)
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta whereAccountId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta whereData($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta whereName($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|AccountMeta whereUpdatedAt($value)
  */
-class AccountMeta extends Model
+final class AccountMeta extends Model
 {
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['account_id', 'name', 'data'];
-    /** @var string The table to store the data in */
-    protected $table = 'account_meta';
+    use ReturnsIntegerIdTrait;
 
-    /**
-     * @return BelongsTo
-     * @codeCoverageIgnore
-     */
+    #[Override]
+    protected $fillable = ['account_id', 'name', 'data'];
+    #[Override]
+    protected $table    = 'account_meta';
+
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class);
     }
 
-    /**
-     * @param  mixed  $value
-     *
-     * @return mixed
-     * @throws JsonException
-     * @codeCoverageIgnore
-     */
-    public function getDataAttribute($value)
+    public function data(): Attribute
     {
-        return json_decode($value, true, 512, JSON_THROW_ON_ERROR);
+        return Attribute::make(get: static fn (mixed $value): string => (string) json_decode((string) $value, true), set: static fn (mixed $value): array => ['data' => json_encode($value)]);
     }
 
-    /**
-     * @param  mixed  $value
-     *
-     * @codeCoverageIgnore
-     */
-    public function setDataAttribute($value): void
+    #[Override]
+    protected function casts(): array
     {
-        $this->attributes['data'] = json_encode($value);
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime'];
     }
 }

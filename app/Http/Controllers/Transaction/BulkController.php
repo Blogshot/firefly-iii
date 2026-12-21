@@ -1,4 +1,5 @@
 <?php
+
 /**
  * BulkController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,46 +24,44 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers\Transaction;
 
-use FireflyIII\Events\UpdatedTransactionGroup;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupEventFlags;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupEventObjects;
+use FireflyIII\Events\Model\TransactionGroup\UpdatedSingleTransactionGroup;
+use FireflyIII\Events\Model\TransactionGroup\UserRequestedBatchProcessing;
+use FireflyIII\Events\Model\Webhook\WebhookMessagesRequestSending;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\BulkEditJournalRequest;
 use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Repositories\Budget\BudgetRepositoryInterface;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
-use Illuminate\Contracts\Foundation\Application;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Routing\Redirector;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Log;
 
 /**
  * Class BulkController
  */
-class BulkController extends Controller
+final class BulkController extends Controller
 {
-    /** @var JournalRepositoryInterface Journals and transactions overview */
-    private $repository;
+    private JournalRepositoryInterface $repository;
 
     /**
      * BulkController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                $this->repository = app(JournalRepositoryInterface::class);
-                app('view')->share('title', (string)trans('firefly.transactions'));
-                app('view')->share('mainTitleIcon', 'fa-exchange');
+        $this->middleware(function ($request, $next) {
+            $this->repository = app(JournalRepositoryInterface::class);
+            app('view')->share('title', (string) trans('firefly.transactions'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
@@ -70,16 +69,11 @@ class BulkController extends Controller
      *
      * TODO user wont be able to tell if the journal is part of a split.
      *
-     * @param  array  $journals
-     *
      * @return Factory|View
      */
-    public function edit(array $journals)
+    public function edit(array $journals): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle = (string)trans('firefly.mass_bulk_journals');
-
-        $this->rememberPreviousUrl('transactions.bulk-edit.url');
-
+        $subTitle    = (string) trans('firefly.mass_bulk_journals');
         // make amounts positive.
 
         // get list of budgets:
@@ -87,63 +81,65 @@ class BulkController extends Controller
         $budgetRepos = app(BudgetRepositoryInterface::class);
         $budgetList  = app('expandedform')->makeSelectListWithEmpty($budgetRepos->getActiveBudgets());
 
-        return view('transactions.bulk.edit', compact('journals', 'subTitle', 'budgetList'));
+        return view('transactions.bulk.edit', ['journals' => $journals, 'subTitle' => $subTitle, 'budgetList' => $budgetList, 'from' => $this->requestFrom]);
     }
 
     /**
      * Update all journals.
-     *
-     * @param  BulkEditJournalRequest  $request
-     *
-     * @return Application|RedirectResponse|Redirector
      */
-    public function update(BulkEditJournalRequest $request)
+    public function update(BulkEditJournalRequest $request): RedirectResponse
     {
-        $journalIds     = $request->get('journals');
-        $journalIds     = is_array($journalIds) ? $journalIds : [];
-        $ignoreCategory = 1 === (int)$request->get('ignore_category');
-        $ignoreBudget   = 1 === (int)$request->get('ignore_budget');
-        $tagsAction     = $request->get('tags_action');
-        $collection     = new Collection();
-        $count          = 0;
+        $journalIds             = $request->input('journals');
+        $journalIds             = is_array($journalIds) ? $journalIds : [];
+        $ignoreCategory         = 1 === (int) $request->input('ignore_category');
+        $ignoreBudget           = 1 === (int) $request->input('ignore_budget');
+        $tagsAction             = $request->input('tags_action');
+        $collection             = new Collection();
+        $count                  = 0;
+        $tags                   = null === $request->input('tags') ? [] : $request->input('tags');
 
         foreach ($journalIds as $journalId) {
-            $journalId = (int)$journalId;
+            $journalId = (int) $journalId;
             $journal   = $this->repository->find($journalId);
             if (null !== $journal) {
                 $resultA = $this->updateJournalBudget($journal, $ignoreBudget, $request->integer('budget_id'));
-                $resultB = $this->updateJournalTags($journal, $tagsAction, explode(',', $request->convertString('tags')));
+                $resultB = $this->updateJournalTags($journal, $tagsAction, $tags);
                 $resultC = $this->updateJournalCategory($journal, $ignoreCategory, $request->convertString('category'));
                 if ($resultA || $resultB || $resultC) {
-                    $count++;
+                    ++$count;
                     $collection->push($journal);
                 }
             }
         }
 
+        $flags                  = new TransactionGroupEventFlags();
+        $flags->batchSubmission = true;
+        $objects                = new TransactionGroupEventObjects();
+
         // run rules on changed journals:
         /** @var TransactionJournal $journal */
         foreach ($collection as $journal) {
-            event(new UpdatedTransactionGroup($journal->transactionGroup, true, true));
+            $objects->appendFromTransactionGroup($journal->transactionGroup);
         }
+        event(new UpdatedSingleTransactionGroup($flags, $objects));
+        // event(new Finished)
+        event(new WebhookMessagesRequestSending());
 
-        app('preferences')->mark();
-        $request->session()->flash('success', (string)trans_choice('firefly.mass_edited_transactions_success', $count));
+        Preferences::mark();
+        $request->session()->flash('success', trans_choice('firefly.mass_edited_transactions_success', $count));
 
-        // redirect to previous URL:
-        return redirect($this->getPreviousUrl('transactions.bulk-edit.url'));
+        $flags                  = new TransactionGroupEventFlags();
+        $flags->skipUnify       = true;
+        $flags->applyRules      = false;
+        event(new UserRequestedBatchProcessing($flags, $objects));
+
+        // multi-tab redirect
+        return redirect(route('index').$this->postFrom);
     }
 
-    /**
-     * @param  TransactionJournal  $journal
-     * @param  bool  $ignoreUpdate
-     * @param  int  $budgetId
-     *
-     * @return bool
-     */
     private function updateJournalBudget(TransactionJournal $journal, bool $ignoreUpdate, int $budgetId): bool
     {
-        if (true === $ignoreUpdate) {
+        if ($ignoreUpdate) {
             return false;
         }
         Log::debug(sprintf('Set budget to %d', $budgetId));
@@ -152,13 +148,17 @@ class BulkController extends Controller
         return true;
     }
 
-    /**
-     * @param  TransactionJournal  $journal
-     * @param  string  $action
-     * @param  array  $tags
-     *
-     * @return bool
-     */
+    private function updateJournalCategory(TransactionJournal $journal, bool $ignoreUpdate, string $category): bool
+    {
+        if ($ignoreUpdate) {
+            return false;
+        }
+        Log::debug(sprintf('Set budget to %s', $category));
+        $this->repository->updateCategory($journal, $category);
+
+        return true;
+    }
+
     private function updateJournalTags(TransactionJournal $journal, string $action, array $tags): bool
     {
         if ('do_replace' === $action) {
@@ -170,24 +170,6 @@ class BulkController extends Controller
             $new      = array_unique(array_merge($tags, $existing));
             $this->repository->updateTags($journal, $new);
         }
-
-        return true;
-    }
-
-    /**
-     * @param  TransactionJournal  $journal
-     * @param  bool  $ignoreUpdate
-     * @param  string  $category
-     *
-     * @return bool
-     */
-    private function updateJournalCategory(TransactionJournal $journal, bool $ignoreUpdate, string $category): bool
-    {
-        if (true === $ignoreUpdate) {
-            return false;
-        }
-        Log::debug(sprintf('Set budget to %s', $category));
-        $this->repository->updateCategory($journal, $category);
 
         return true;
     }

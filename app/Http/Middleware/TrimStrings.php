@@ -24,22 +24,13 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Middleware;
 
 use Illuminate\Foundation\Http\Middleware\TrimStrings as Middleware;
+use Override;
 
 /**
  * Class TrimStrings
- *
- * @codeCoverageIgnore
  */
-class TrimStrings extends Middleware
+final class TrimStrings extends Middleware
 {
-    /**
-     * The names of the attributes that should not be trimmed.
-     *
-     * @var array
-     */
-    protected $except
-        = [
-            'password',
-            'password_confirmation',
-        ];
+    #[Override]
+    protected $except = ['password', 'password_confirmation'];
 }

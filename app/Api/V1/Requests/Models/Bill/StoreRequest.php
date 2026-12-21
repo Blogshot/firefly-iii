@@ -25,26 +25,27 @@ declare(strict_types=1);
 namespace FireflyIII\Api\V1\Requests\Models\Bill;
 
 use FireflyIII\Rules\IsBoolean;
+use FireflyIII\Rules\IsValidPositiveAmount;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Validator;
-use Log;
+use Illuminate\Support\Facades\Log;
+use TypeError;
+use ValueError;
 
 /**
  * Class StoreRequest
- *
- * @codeCoverageIgnore
  */
-class StoreRequest extends FormRequest
+final class StoreRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
@@ -72,46 +73,65 @@ class StoreRequest extends FormRequest
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
         return [
-            'name'           => 'between:1,255|uniqueObjectForUser:bills,name',
-            'amount_min'     => 'numeric|gt:0|required',
-            'amount_max'     => 'numeric|gt:0|required',
-            'currency_id'    => 'numeric|exists:transaction_currencies,id',
-            'currency_code'  => 'min:3|max:3|exists:transaction_currencies,code',
-            'date'           => 'date|required',
-            'end_date'       => 'date|after:date',
-            'extension_date' => 'date|after:date',
-            'repeat_freq'    => 'in:weekly,monthly,quarterly,half-year,yearly|required',
-            'skip'           => 'between:0,31',
+            'name'           => ['min:1', 'max:255', 'uniqueObjectForUser:bills,name'],
+            'amount_min'     => ['required', new IsValidPositiveAmount()],
+            'amount_max'     => ['required', new IsValidPositiveAmount()],
+            'currency_id'    => ['numeric', 'exists:transaction_currencies,id'],
+            'currency_code'  => ['min:3', 'max:51', 'exists:transaction_currencies,code'],
+            'date'           => ['date', 'required', 'after:1970-01-02', 'before:2038-01-17'],
+            'end_date'       => ['nullable', 'date', 'after:date', 'after:1970-01-02', 'before:2038-01-17'],
+            'extension_date' => ['nullable', 'date', 'after:date', 'after:1970-01-02', 'before:2038-01-17'],
+            'repeat_freq'    => ['in:weekly,monthly,quarterly,half-year,yearly', 'required'],
+            'skip'           => ['min:0', 'max:31', 'numeric'],
+            'order'          => ['numeric', 'nullable', 'min:0', 'max:16777216'],
             'active'         => [new IsBoolean()],
-            'notes'          => 'between:1,65536',
+            'notes'          => ['nullable', 'min:1', 'max:32768'],
         ];
     }
 
     /**
      * Configure the validator instance.
-     *
-     * @param  Validator  $validator
-     *
-     * @return void
      */
     public function withValidator(Validator $validator): void
     {
-        $validator->after(
-            static function (Validator $validator) {
-                $data = $validator->getData();
-                $min  = $data['amount_min'] ?? '0';
-                $max  = $data['amount_max'] ?? '0';
+        $validator->after(static function (Validator $validator): void {
+            $data   = $validator->getData();
+            $min    = $data['amount_min'] ?? '0';
+            $max    = $data['amount_max'] ?? '0';
 
-                if (1 === bccomp($min, $max)) {
-                    $validator->errors()->add('amount_min', (string)trans('validation.amount_min_over_max'));
-                }
+            if (is_array($min) || is_array($max)) {
+                $validator->errors()->add('amount_min', (string) trans('validation.generic_invalid'));
+                $validator->errors()->add('amount_max', (string) trans('validation.generic_invalid'));
+                $min = '0';
+                $max = '0';
             }
-        );
+            $result = false;
+
+            try {
+                $result = bccomp($min, $max);
+            } catch (ValueError $e) {
+                Log::error($e->getMessage());
+                $validator->errors()->add('amount_min', (string) trans('validation.generic_invalid'));
+                $validator->errors()->add('amount_max', (string) trans('validation.generic_invalid'));
+            }
+
+            if (1 === $result) {
+                $validator->errors()->add('amount_min', (string) trans('validation.amount_min_over_max'));
+            }
+        });
+        $failed = false;
+
+        try {
+            $failed = $validator->fails();
+        } catch (TypeError $e) {
+            Log::error($e->getMessage());
+        }
+        if ($failed) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

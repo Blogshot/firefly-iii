@@ -1,4 +1,5 @@
 <?php
+
 /*
  * Webhook.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -23,192 +24,209 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
-use FireflyIII\Enums\WebhookDelivery;
-use FireflyIII\Enums\WebhookResponse;
-use FireflyIII\Enums\WebhookTrigger;
+use FireflyIII\Enums\WebhookDelivery as WebhookDeliveryEnum;
+use FireflyIII\Enums\WebhookResponse as WebhookResponseEnum;
+use FireflyIII\Enums\WebhookTrigger as WebhookTriggerEnum;
+use FireflyIII\Handlers\Observer\DeletedWebhookObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\Webhook
+ * @property int                              $id
+ * @property null|Carbon                      $created_at
+ * @property null|Carbon                      $updated_at
+ * @property null|Carbon                      $deleted_at
+ * @property int                              $user_id
+ * @property int                              $user_group_id
+ * @property string                           $title
+ * @property string                           $secret
+ * @property bool                             $active
+ * @property int                              $trigger
+ * @property int                              $response
+ * @property int                              $delivery
+ * @property string                           $url
+ * @property User                             $user
+ * @property Collection<int, WebhookDelivery> $webhookDeliveries
+ * @property null|int                         $webhook_deliveries_count
+ * @property Collection<int, WebhookMessage>  $webhookMessages
+ * @property null|int                         $webhook_messages_count
+ * @property Collection<int, WebhookResponse> $webhookResponses
+ * @property null|int                         $webhook_responses_count
+ * @property Collection<int, WebhookTrigger>  $webhookTriggers
+ * @property null|int                         $webhook_triggers_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $user_id
- * @property bool $active
- * @property int $trigger
- * @property int $response
- * @property int $delivery
- * @property string $url
- * @property-read User $user
- * @property-read Collection|WebhookMessage[] $webhookMessages
- * @property-read int|null $webhook_messages_count
- * @method static Builder|Webhook newModelQuery()
- * @method static Builder|Webhook newQuery()
- * @method static \Illuminate\Database\Query\Builder|Webhook onlyTrashed()
- * @method static Builder|Webhook query()
- * @method static Builder|Webhook whereActive($value)
- * @method static Builder|Webhook whereCreatedAt($value)
- * @method static Builder|Webhook whereDeletedAt($value)
- * @method static Builder|Webhook whereDelivery($value)
- * @method static Builder|Webhook whereId($value)
- * @method static Builder|Webhook whereResponse($value)
- * @method static Builder|Webhook whereTrigger($value)
- * @method static Builder|Webhook whereUpdatedAt($value)
- * @method static Builder|Webhook whereUrl($value)
- * @method static Builder|Webhook whereUserId($value)
- * @method static \Illuminate\Database\Query\Builder|Webhook withTrashed()
- * @method static \Illuminate\Database\Query\Builder|Webhook withoutTrashed()
- * @mixin Eloquent
- * @property string $title
- * @property string $secret
- * @method static Builder|Webhook whereSecret($value)
- * @method static Builder|Webhook whereTitle($value)
- * @property int|null $user_group_id
- * @method static Builder|Webhook whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereActive($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereDelivery($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereResponse($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereSecret($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereTitle($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereTrigger($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereUrl($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Webhook withoutTrashed()
  */
-class Webhook extends Model
+#[ObservedBy([DeletedWebhookObserver::class])]
+final class Webhook extends Model
 {
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
     use SoftDeletes;
 
-    protected $casts
-                        = [
-            'active'   => 'boolean',
-            'trigger'  => 'integer',
-            'response' => 'integer',
-            'delivery' => 'integer',
-        ];
-    protected $fillable = ['active', 'trigger', 'response', 'delivery', 'user_id', 'url', 'title', 'secret'];
-
-    /**
-     * @return array
-     */
     public static function getDeliveries(): array
     {
         $array = [];
-        $set   = WebhookDelivery::cases();
+        $set   = WebhookDeliveryEnum::cases();
         foreach ($set as $item) {
             $array[$item->value] = $item->name;
         }
+
         return $array;
     }
 
-    /**
-     * @return array
-     */
+    #[Override]
+    protected $fillable = ['active', 'trigger', 'response', 'delivery', 'user_id', 'user_group_id', 'url', 'title', 'secret'];
+
     public static function getDeliveriesForValidation(): array
     {
         $array = [];
-        $set   = WebhookDelivery::cases();
+        $set   = WebhookDeliveryEnum::cases();
         foreach ($set as $item) {
             $array[$item->name]  = $item->value;
             $array[$item->value] = $item->value;
         }
+
         return $array;
     }
 
-    /**
-     * @return array
-     */
     public static function getResponses(): array
     {
         $array = [];
-        $set   = WebhookResponse::cases();
+        $set   = WebhookResponseEnum::cases();
         foreach ($set as $item) {
             $array[$item->value] = $item->name;
         }
+
         return $array;
     }
 
-    /**
-     * @return array
-     */
     public static function getResponsesForValidation(): array
     {
         $array = [];
-        $set   = WebhookResponse::cases();
+        $set   = WebhookResponseEnum::cases();
         foreach ($set as $item) {
             $array[$item->name]  = $item->value;
             $array[$item->value] = $item->value;
         }
+
         return $array;
     }
 
-    /**
-     * @return array
-     */
     public static function getTriggers(): array
     {
         $array = [];
-        $set   = WebhookTrigger::cases();
+        $set   = WebhookTriggerEnum::cases();
         foreach ($set as $item) {
             $array[$item->value] = $item->name;
         }
+
         return $array;
     }
 
-    /**
-     * @return array
-     */
     public static function getTriggersForValidation(): array
     {
         $array = [];
-        $set   = WebhookTrigger::cases();
+        $set   = WebhookTriggerEnum::cases();
         foreach ($set as $item) {
             $array[$item->name]  = $item->value;
             $array[$item->value] = $item->value;
         }
+
         return $array;
     }
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return Webhook
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): Webhook
+    public static function routeBinder(self|string $value): self
     {
         if (auth()->check()) {
-            $webhookId = (int)$value;
+            if ($value instanceof self) {
+                $value = (int) $value->id;
+            }
+            $webhookId = clamp((int) $value, 0, 2_147_483_646);
+
             /** @var User $user */
-            $user = auth()->user();
-            /** @var Webhook $webhook */
-            $webhook = $user->webhooks()->find($webhookId);
+            $user      = auth()->user();
+
+            /** @var null|Webhook $webhook */
+            $webhook   = $user->webhooks()->find($webhookId);
             if (null !== $webhook) {
                 return $webhook;
             }
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return HasMany
-     */
+    public function webhookDeliveries(): BelongsToMany
+    {
+        return $this->belongsToMany(WebhookDelivery::class);
+    }
+
     public function webhookMessages(): HasMany
     {
         return $this->hasMany(WebhookMessage::class);
+    }
+
+    public function webhookResponses(): BelongsToMany
+    {
+        return $this->belongsToMany(WebhookResponse::class);
+    }
+
+    public function webhookTriggers(): BelongsToMany
+    {
+        return $this->belongsToMany(WebhookTrigger::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
+            'active'        => 'boolean',
+            'trigger'       => 'integer',
+            'response'      => 'integer',
+            'delivery'      => 'integer',
+            'user_id'       => 'integer',
+            'user_group_id' => 'integer',
+        ];
     }
 }

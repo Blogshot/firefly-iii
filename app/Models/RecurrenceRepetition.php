@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RecurrenceRepetition.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,59 +24,77 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Override;
 
 /**
- * FireflyIII\Models\RecurrenceRepetition
+ * @property int             $id
+ * @property null|Carbon     $created_at
+ * @property null|Carbon     $updated_at
+ * @property null|Carbon     $deleted_at
+ * @property int             $recurrence_id
+ * @property string          $repetition_type
+ * @property string          $repetition_moment
+ * @property int             $repetition_skip
+ * @property int             $weekend
+ * @property null|Recurrence $recurrence
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $recurrence_id
- * @property string $repetition_type
- * @property string $repetition_moment
- * @property int $repetition_skip
- * @property int $weekend
- * @property-read Recurrence $recurrence
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition newQuery()
- * @method static Builder|RecurrenceRepetition onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition query()
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereRecurrenceId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereRepetitionMoment($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereRepetitionSkip($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereRepetitionType($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceRepetition whereWeekend($value)
- * @method static Builder|RecurrenceRepetition withTrashed()
- * @method static Builder|RecurrenceRepetition withoutTrashed()
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereRecurrenceId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereRepetitionMoment($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereRepetitionSkip($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereRepetitionType($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition whereWeekend($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceRepetition withoutTrashed()
  */
-class RecurrenceRepetition extends Model
+final class RecurrenceRepetition extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
 
-    public const WEEKEND_DO_NOTHING    = 1;
-    public const WEEKEND_SKIP_CREATION = 2;
-    public const WEEKEND_TO_FRIDAY     = 3;
-    public const WEEKEND_TO_MONDAY     = 4;
+    public function recurrence(): BelongsTo
+    {
+        return $this->belongsTo(Recurrence::class);
+    }
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
+    #[Override]
+    protected $fillable = ['recurrence_id', 'weekend', 'repetition_type', 'repetition_moment', 'repetition_skip'];
+
+    #[Override]
+    protected $table    = 'recurrences_repetitions';
+
+    public function recurrenceId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function repetitionSkip(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function weekend(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
             'created_at'        => 'datetime',
             'updated_at'        => 'datetime',
             'deleted_at'        => 'datetime',
@@ -84,17 +103,5 @@ class RecurrenceRepetition extends Model
             'repetition_skip'   => 'int',
             'weekend'           => 'int',
         ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['recurrence_id', 'weekend', 'repetition_type', 'repetition_moment', 'repetition_skip'];
-    /** @var string The table to store the data in */
-    protected $table = 'recurrences_repetitions';
-
-    /**
-     * @return BelongsTo
-     * @codeCoverageIgnore
-     */
-    public function recurrence(): BelongsTo
-    {
-        return $this->belongsTo(Recurrence::class);
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RuleManagement.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -27,20 +28,16 @@ use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Repositories\RuleGroup\RuleGroupRepositoryInterface;
 use FireflyIII\Support\Search\OperatorQuerySearch;
 use Illuminate\Http\Request;
-use Log;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Trait RuleManagement
- *
  */
 trait RuleManagement
 {
     /**
-     * @param  Request  $request
-     *
-     * @return array
-     * @codeCoverageIgnore
+     * @throws FireflyException
      */
     protected function getPreviousActions(Request $request): array
     {
@@ -50,21 +47,19 @@ trait RuleManagement
         if (is_array($oldInput)) {
             foreach ($oldInput as $oldAction) {
                 try {
-                    $triggers[] = view(
-                        'rules.partials.action',
-                        [
-                            'oldAction'  => $oldAction['type'],
-                            'oldValue'   => $oldAction['value'],
-                            'oldChecked' => 1 === (int)($oldAction['stop_processing'] ?? '0'),
-                            'count'      => $index + 1,
-                        ]
-                    )->render();
+                    $triggers[] = view('rules.partials.action', [
+                        'oldAction'  => $oldAction['type'],
+                        'oldValue'   => $oldAction['value'] ?? '',
+                        'oldChecked' => 1 === (int) ($oldAction['stop_processing'] ?? '0'),
+                        'count'      => $index + 1,
+                    ])->render();
                 } catch (Throwable $e) {
-                    Log::debug(sprintf('Throwable was thrown in getPreviousActions(): %s', $e->getMessage()));
+                    Log::error(sprintf('Throwable was thrown in getPreviousActions(): %s', $e->getMessage()));
                     Log::error($e->getTraceAsString());
-                    throw new FireflyException('Could not render', 0, $e);
+
+                    throw new FireflyException(sprintf('Could not render: %s', $e->getMessage()), 0, $e);
                 }
-                $index++;
+                ++$index;
             }
         }
 
@@ -72,19 +67,16 @@ trait RuleManagement
     }
 
     /**
-     * @param  Request  $request
-     *
-     * @return array
-     * @codeCoverageIgnore
+     * @throws FireflyException
      */
     protected function getPreviousTriggers(Request $request): array
     {
         // TODO duplicated code.
-        $operators = config('search.operators');
-        $triggers  = [];
+        $operators       = config('search.operators');
+        $triggers        = [];
         foreach ($operators as $key => $operator) {
             if ('user_action' !== $key && false === $operator['alias']) {
-                $triggers[$key] = (string)trans(sprintf('firefly.rule_trigger_%s_choice', $key));
+                $triggers[$key] = (string) trans(sprintf('firefly.rule_trigger_%s_choice', $key));
             }
         }
         asort($triggers);
@@ -95,23 +87,21 @@ trait RuleManagement
         if (is_array($oldInput)) {
             foreach ($oldInput as $oldTrigger) {
                 try {
-                    $renderedEntries[] = view(
-                        'rules.partials.trigger',
-                        [
-                            'oldTrigger'    => OperatorQuerySearch::getRootOperator($oldTrigger['type']),
-                            'oldValue'      => $oldTrigger['value'],
-                            'oldChecked'    => 1 === (int)($oldTrigger['stop_processing'] ?? '0'),
-                            'oldProhibited' => 1 === (int)($oldTrigger['prohibited'] ?? '0'),
-                            'count'         => $index + 1,
-                            'triggers'      => $triggers,
-                        ]
-                    )->render();
+                    $renderedEntries[] = view('rules.partials.trigger', [
+                        'oldTrigger'    => OperatorQuerySearch::getRootOperator($oldTrigger['type']),
+                        'oldValue'      => $oldTrigger['value'] ?? '',
+                        'oldChecked'    => 1 === (int) ($oldTrigger['stop_processing'] ?? '0'),
+                        'oldProhibited' => 1 === (int) ($oldTrigger['prohibited'] ?? '0'),
+                        'count'         => $index + 1,
+                        'triggers'      => $triggers,
+                    ])->render();
                 } catch (Throwable $e) {
                     Log::debug(sprintf('Throwable was thrown in getPreviousTriggers(): %s', $e->getMessage()));
                     Log::error($e->getTraceAsString());
-                    throw new FireflyException('Could not render', 0, $e);
+
+                    throw new FireflyException(sprintf('Could not render: %s', $e->getMessage()), 0, $e);
                 }
-                $index++;
+                ++$index;
             }
         }
 
@@ -119,9 +109,7 @@ trait RuleManagement
     }
 
     /**
-     * @param  array  $submittedOperators
-     *
-     * @return array
+     * @throws FireflyException
      */
     protected function parseFromOperators(array $submittedOperators): array
     {
@@ -131,46 +119,45 @@ trait RuleManagement
         $triggers        = [];
         foreach ($operators as $key => $operator) {
             if ('user_action' !== $key && false === $operator['alias']) {
-                $triggers[$key] = (string)trans(sprintf('firefly.rule_trigger_%s_choice', $key));
+                $triggers[$key] = (string) trans(sprintf('firefly.rule_trigger_%s_choice', $key));
             }
         }
         asort($triggers);
 
-        $index = 0;
+        $index           = 0;
         foreach ($submittedOperators as $operator) {
+            $rootOperator = OperatorQuerySearch::getRootOperator($operator['type']);
+            $needsContext = (bool) config(sprintf('search.operators.%s.needs_context', $rootOperator));
+
             try {
-                $renderedEntries[] = view(
-                    'rules.partials.trigger',
-                    [
-                        'oldTrigger' => OperatorQuerySearch::getRootOperator($operator['type']),
-                        'oldValue'   => $operator['value'],
-                        'oldChecked' => false,
-                        'count'      => $index + 1,
-                        'triggers'   => $triggers,
-                    ]
-                )->render();
+                $renderedEntries[] = view('rules.partials.trigger', [
+                    'oldTrigger'    => $rootOperator,
+                    'oldValue'      => $needsContext ? $operator['value'] : '',
+                    'oldChecked'    => false,
+                    'oldProhibited' => $operator['prohibited'] ?? false,
+                    'count'         => $index + 1,
+                    'triggers'      => $triggers,
+                ])->render();
             } catch (Throwable $e) {
                 Log::debug(sprintf('Throwable was thrown in getPreviousTriggers(): %s', $e->getMessage()));
                 Log::error($e->getTraceAsString());
-                throw new FireflyException('Could not render', 0, $e);
+
+                throw new FireflyException(sprintf('Could not render: %s', $e->getMessage()), 0, $e);
             }
-            $index++;
+            ++$index;
         }
 
         return $renderedEntries;
     }
 
-    /**
-     *
-     */
     private function createDefaultRuleGroup(): void
     {
         /** @var RuleGroupRepositoryInterface $repository */
         $repository = app(RuleGroupRepositoryInterface::class);
         if (0 === $repository->count()) {
             $data = [
-                'title'       => (string)trans('firefly.default_rule_group_name'),
-                'description' => (string)trans('firefly.default_rule_group_description'),
+                'title'       => (string) trans('firefly.default_rule_group_name'),
+                'description' => (string) trans('firefly.default_rule_group_description'),
                 'active'      => true,
             ];
 

@@ -1,4 +1,5 @@
 <?php
+
 /*
  * CronController.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -25,36 +26,58 @@ namespace FireflyIII\Api\V1\Controllers\System;
 
 use FireflyIII\Api\V1\Controllers\Controller;
 use FireflyIII\Api\V1\Requests\System\CronRequest;
+use FireflyIII\Repositories\User\UserRepositoryInterface;
+use FireflyIII\Support\Binder\CLIToken;
+use FireflyIII\Support\Facades\AppConfiguration;
 use FireflyIII\Support\Http\Controllers\CronRunner;
 use Illuminate\Http\JsonResponse;
-use Log;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use SensitiveParameter;
 
 /**
  * Class CronController
  */
-class CronController extends Controller
+final class CronController extends Controller
 {
     use CronRunner;
 
-    /**
-     * This endpoint is documented at:
-     * https://api-docs.firefly-iii.org/#/about/getCron
-     *
-     * @param  CronRequest  $request
-     * @param  string  $token
-     *
-     * @return JsonResponse
-     */
-    public function cron(CronRequest $request, string $token): JsonResponse
+    public function cron(CronRequest $request, #[SensitiveParameter] string $cliToken): JsonResponse
     {
-        $config = $request->getAll();
+        /** @var UserRepositoryInterface $repository */
+        $repository = app(UserRepositoryInterface::class);
+        $result     = CLIToken::routeBinder($cliToken, $request->route());
+        $config     = $request->getAll();
+        $user       = CLIToken::findUserByToken($cliToken);
+        $users      = new Collection();
+        if (null !== $user) {
+            $users->push($user);
+        }
 
+        // no user matches the cliToken but that is OK if the token matches the static token (we check again)
+        if (null === $user && hash_equals($result, (string) config('firefly.static_cron_token')) && 32 === strlen(config('firefly.static_cron_token'))) {
+            Log::info('No user matches the cliToken but the static token matches, so we will continue for ALL users.');
+            $users = $repository->allAvailable();
+        }
         Log::debug(sprintf('Now in %s', __METHOD__));
         Log::debug(sprintf('Date is %s', $config['date']->toIsoString()));
-        $return                           = [];
-        $return['recurring_transactions'] = $this->runRecurring($config['force'], $config['date']);
-        $return['auto_budgets']           = $this->runAutoBudget($config['force'], $config['date']);
+        $return     = [
+            'recurring_transactions' => [],
+            'auto_budgets'           => [],
+            'exchange_rates'         => [],
+            'bill_notifications'     => [],
+            'webhooks'               => [],
+        ];
+        foreach ($users as $current) {
+            $return['recurring_transactions'][] = $this->runRecurring($current, $config['force'], $config['date']);
+            $return['auto_budgets'][]           = $this->runAutoBudget($current, $config['force'], $config['date']);
+            if (true === AppConfiguration::get('enable_external_rates', config('cer.download_enabled'))->data) {
+                $return['exchange_rates'][] = $this->exchangeRatesCronJob($current, $config['force'], $config['date']);
+            }
+            $return['bill_notifications'][]     = $this->billWarningCronJob($current, $config['force'], $config['date']);
+            $return['webhooks'][]               = $this->webhookCronJob($current, $config['force'], $config['date']);
+        }
 
-        return response()->json($return);
+        return response()->api($return);
     }
 }

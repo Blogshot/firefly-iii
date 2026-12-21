@@ -1,4 +1,5 @@
 <?php
+
 /**
  * OperationsRepository.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,47 +25,125 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Account;
 
 use Carbon\Carbon;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Models\TransactionCurrency;
-use FireflyIII\Models\TransactionType;
-use FireflyIII\User;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\Support\Report\Summarizer\TransactionSummarizer;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use Illuminate\Support\Collection;
+use Override;
 
 /**
- *
  * Class OperationsRepository
  */
-class OperationsRepository implements OperationsRepositoryInterface
+final class OperationsRepository implements OperationsRepositoryInterface, UserGroupInterface
 {
-    private User $user;
+    use UserGroupTrait;
 
     /**
      * This method returns a list of all the withdrawal transaction journals (as arrays) set in that period
      * which have the specified accounts. It's grouped per currency, with as few details in the array
      * as possible. Amounts are always negative.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection  $accounts
-     *
-     * @return array
      */
+    #[Override]
     public function listExpenses(Carbon $start, Carbon $end, Collection $accounts): array
     {
-        $journals = $this->getTransactions($start, $end, $accounts, TransactionType::WITHDRAWAL);
+        $journals = $this->getTransactions($start, $end, $accounts, TransactionTypeEnum::WITHDRAWAL->value);
 
         return $this->sortByCurrency($journals, 'negative');
     }
 
     /**
+     * This method returns a list of all the deposit transaction journals (as arrays) set in that period
+     * which have the specified accounts. It's grouped per currency, with as few details in the array
+     * as possible. Amounts are always positive.
+     */
+    #[Override]
+    public function listIncome(Carbon $start, Carbon $end, ?Collection $accounts = null): array
+    {
+        $journals = $this->getTransactions($start, $end, $accounts, TransactionTypeEnum::DEPOSIT->value);
+
+        return $this->sortByCurrency($journals, 'positive');
+    }
+
+    /**
+     * @SuppressWarnings("PHPMD.ExcessiveParameterList")
+     */
+    #[Override]
+    public function sumExpenses(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $expense = null, ?TransactionCurrency $currency = null): array
+    {
+        $journals = $this->getTransactionsForSum(TransactionTypeEnum::WITHDRAWAL->value, $start, $end, $accounts, $expense, $currency);
+
+        return $this->groupByCurrency($journals, 'negative');
+    }
+
+    /**
+     * @SuppressWarnings("PHPMD.ExcessiveParameterList")
+     */
+    #[Override]
+    public function sumExpensesByDestination(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $expense = null, ?TransactionCurrency $currency = null): array
+    {
+        $journals = $this->getTransactionsForSum(TransactionTypeEnum::WITHDRAWAL->value, $start, $end, $accounts, $expense, $currency);
+
+        return $this->groupByDirection($journals, 'destination', 'negative');
+    }
+
+    /**
+     * @SuppressWarnings("PHPMD.ExcessiveParameterList")
+     */
+    #[Override]
+    public function sumExpensesBySource(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $expense = null, ?TransactionCurrency $currency = null): array
+    {
+        $journals = $this->getTransactionsForSum(TransactionTypeEnum::WITHDRAWAL->value, $start, $end, $accounts, $expense, $currency);
+
+        return $this->groupByDirection($journals, 'source', 'negative');
+    }
+
+    /**
+     * @SuppressWarnings("PHPMD.ExcessiveParameterList")
+     */
+    #[Override]
+    public function sumIncome(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $revenue = null, ?TransactionCurrency $currency = null): array
+    {
+        $journals = $this->getTransactionsForSum(TransactionTypeEnum::DEPOSIT->value, $start, $end, $accounts, $revenue, $currency);
+
+        return $this->groupByCurrency($journals, 'positive');
+    }
+
+    /**
+     * @SuppressWarnings("PHPMD.ExcessiveParameterList")
+     */
+    #[Override]
+    public function sumIncomeByDestination(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $revenue = null, ?TransactionCurrency $currency = null): array
+    {
+        $journals = $this->getTransactionsForSum(TransactionTypeEnum::DEPOSIT->value, $start, $end, $accounts, $revenue, $currency);
+
+        return $this->groupByDirection($journals, 'destination', 'positive');
+    }
+
+    /**
+     * @SuppressWarnings("PHPMD.ExcessiveParameterList")
+     */
+    #[Override]
+    public function sumIncomeBySource(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $revenue = null, ?TransactionCurrency $currency = null): array
+    {
+        $journals = $this->getTransactionsForSum(TransactionTypeEnum::DEPOSIT->value, $start, $end, $accounts, $revenue, $currency);
+
+        return $this->groupByDirection($journals, 'source', 'positive');
+    }
+
+    #[Override]
+    public function sumTransfers(Carbon $start, Carbon $end, ?Collection $accounts = null, ?TransactionCurrency $currency = null): array
+    {
+        $journals = $this->getTransactionsForSum(TransactionTypeEnum::TRANSFER->value, $start, $end, $accounts, null, $currency);
+
+        return $this->groupByEither($journals);
+    }
+
+    /**
      * Collect transactions with some parameters
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection  $accounts
-     * @param  string  $type
-     *
-     * @return array
      */
     private function getTransactions(Carbon $start, Carbon $end, Collection $accounts, string $type): array
     {
@@ -78,27 +157,208 @@ class OperationsRepository implements OperationsRepositoryInterface
     }
 
     /**
-     * @param  User  $user
+     * @SuppressWarnings("PHPMD.ExcessiveParameterList")
+     * @SuppressWarnings("PHPMD.NPathComplexity")
      */
-    public function setUser(User $user): void
+    private function getTransactionsForSum(string $type, Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $opposing = null, ?TransactionCurrency $currency = null): array
     {
-        $this->user = $user;
+        $start->startOfDay();
+        $end->endOfDay();
+
+        /** @var GroupCollectorInterface $collector */
+        $collector = app(GroupCollectorInterface::class);
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([$type])->withAccountInformation();
+
+        // depends on transaction type:
+        if (TransactionTypeEnum::WITHDRAWAL->value === $type) {
+            if ($accounts instanceof Collection) {
+                $collector->setSourceAccounts($accounts);
+            }
+            if ($opposing instanceof Collection) {
+                $collector->setDestinationAccounts($opposing);
+            }
+        }
+        if (TransactionTypeEnum::DEPOSIT->value === $type) {
+            if ($accounts instanceof Collection) {
+                $collector->setDestinationAccounts($accounts);
+            }
+            if ($opposing instanceof Collection) {
+                $collector->setSourceAccounts($opposing);
+            }
+        }
+        // supports only accounts, not opposing.
+        if (TransactionTypeEnum::TRANSFER->value === $type && $accounts instanceof Collection) {
+            $collector->setAccounts($accounts);
+        }
+
+        if ($currency instanceof TransactionCurrency) {
+            $collector->setCurrency($currency);
+        }
+        $journals  = $collector->getExtractedJournals();
+
+        // same but for foreign currencies:
+        if ($currency instanceof TransactionCurrency) {
+            /** @var GroupCollectorInterface $collector */
+            $collector = app(GroupCollectorInterface::class);
+            $collector->setUser($this->user)->setRange($start, $end)->setTypes([$type])->withAccountInformation()->setForeignCurrency($currency);
+            if (TransactionTypeEnum::WITHDRAWAL->value === $type) {
+                if ($accounts instanceof Collection) {
+                    $collector->setSourceAccounts($accounts);
+                }
+                if ($opposing instanceof Collection) {
+                    $collector->setDestinationAccounts($opposing);
+                }
+            }
+            if (TransactionTypeEnum::DEPOSIT->value === $type) {
+                if ($accounts instanceof Collection) {
+                    $collector->setDestinationAccounts($accounts);
+                }
+                if ($opposing instanceof Collection) {
+                    $collector->setSourceAccounts($opposing);
+                }
+            }
+
+            $result    = $collector->getExtractedJournals();
+
+            // do not use array_merge because you want keys to overwrite (otherwise you get double results):
+            $journals  = $result + $journals;
+        }
+
+        return $journals;
     }
 
-    /**
-     * @param  array  $journals
-     * @param  string  $direction
-     *
-     * @return array
-     */
+    private function groupByCurrency(array $journals, string $direction): array
+    {
+        $summarizer = new TransactionSummarizer($this->user);
+
+        return $summarizer->groupByCurrencyId($journals, $direction);
+    }
+
+    private function groupByDirection(array $journals, string $direction, string $method): array
+    {
+        $summarizer = new TransactionSummarizer($this->user);
+
+        return $summarizer->groupByDirection($journals, $method, $direction);
+    }
+
+    private function groupByEither(array $journals): array
+    {
+        $return = [];
+
+        /** @var array $journal */
+        foreach ($journals as $journal) {
+            $return = $this->groupByEitherJournal($return, $journal);
+        }
+        $final  = [];
+        foreach ($return as $array) {
+            $array['difference_float'] = (float) $array['difference'];
+            $array['in_float']         = (float) $array['in'];
+            $array['out_float']        = (float) $array['out'];
+            $final[]                   = $array;
+        }
+
+        return $final;
+    }
+
+    private function groupByEitherJournal(array $return, array $journal): array
+    {
+        $sourceId                         = $journal['source_account_id'];
+        $destinationId                    = $journal['destination_account_id'];
+        $currencyId                       = $journal['currency_id'];
+        $sourceKey                        = sprintf('%d-%d', $currencyId, $sourceId);
+        $destKey                          = sprintf('%d-%d', $currencyId, $destinationId);
+        $amount                           = Steam::positive($journal['amount']);
+
+        // source first
+        $return[$sourceKey] ??= [
+            'id'               => (string) $sourceId,
+            'name'             => $journal['source_account_name'],
+            'difference'       => '0',
+            'difference_float' => 0,
+            'in'               => '0',
+            'in_float'         => 0,
+            'out'              => '0',
+            'out_float'        => 0,
+            'currency_id'      => (string) $currencyId,
+            'currency_code'    => $journal['currency_code'],
+        ];
+
+        // dest next:
+        $return[$destKey]   ??= [
+            'id'               => (string) $destinationId,
+            'name'             => $journal['destination_account_name'],
+            'difference'       => '0',
+            'difference_float' => 0,
+            'in'               => '0',
+            'in_float'         => 0,
+            'out'              => '0',
+            'out_float'        => 0,
+            'currency_id'      => (string) $currencyId,
+            'currency_code'    => $journal['currency_code'],
+        ];
+
+        // source account? money goes out!
+        $return[$sourceKey]['out']        = bcadd((string) $return[$sourceKey]['out'], Steam::negative($amount));
+        $return[$sourceKey]['difference'] = bcadd($return[$sourceKey]['out'], (string) $return[$sourceKey]['in']);
+
+        // destination  account? money comes in:
+        $return[$destKey]['in']           = bcadd((string) $return[$destKey]['in'], $amount);
+        $return[$destKey]['difference']   = bcadd((string) $return[$destKey]['out'], $return[$destKey]['in']);
+
+        // foreign currency
+        if (null !== $journal['foreign_currency_id'] && null !== $journal['foreign_amount']) {
+            $currencyId                       = $journal['foreign_currency_id'];
+            $sourceKey                        = sprintf('%d-%d', $currencyId, $sourceId);
+            $destKey                          = sprintf('%d-%d', $currencyId, $destinationId);
+            $amount                           = Steam::positive($journal['foreign_amount']);
+
+            // same as above:
+            // source first
+            $return[$sourceKey] ??= [
+                'id'               => (string) $sourceId,
+                'name'             => $journal['source_account_name'],
+                'difference'       => '0',
+                'difference_float' => 0,
+                'in'               => '0',
+                'in_float'         => 0,
+                'out'              => '0',
+                'out_float'        => 0,
+                'currency_id'      => (string) $currencyId,
+                'currency_code'    => $journal['foreign_currency_code'],
+            ];
+
+            // dest next:
+            $return[$destKey]   ??= [
+                'id'               => (string) $destinationId,
+                'name'             => $journal['destination_account_name'],
+                'difference'       => '0',
+                'difference_float' => 0,
+                'in'               => '0',
+                'in_float'         => 0,
+                'out'              => '0',
+                'out_float'        => 0,
+                'currency_id'      => (string) $currencyId,
+                'currency_code'    => $journal['foreign_currency_code'],
+            ];
+            // source account? money goes out! (same as above)
+            $return[$sourceKey]['out']        = bcadd((string) $return[$sourceKey]['out'], Steam::negative($amount));
+            $return[$sourceKey]['difference'] = bcadd($return[$sourceKey]['out'], (string) $return[$sourceKey]['in']);
+
+            // destination  account? money comes in:
+            $return[$destKey]['in']           = bcadd((string) $return[$destKey]['in'], $amount);
+            $return[$destKey]['difference']   = bcadd((string) $return[$destKey]['out'], $return[$destKey]['in']);
+        }
+
+        return $return;
+    }
+
     private function sortByCurrency(array $journals, string $direction): array
     {
         $array = [];
         foreach ($journals as $journal) {
-            $currencyId         = (int)$journal['currency_id'];
-            $journalId          = (int)$journal['transaction_journal_id'];
-            $array[$currencyId] = $array[$currencyId] ?? [
-
+            $currencyId                                             = (int) $journal['currency_id'];
+            $journalId                                              = (int) $journal['transaction_journal_id'];
+            $array[$currencyId] ??= [
                 'currency_id'             => $journal['currency_id'],
                 'currency_name'           => $journal['currency_name'],
                 'currency_symbol'         => $journal['currency_symbol'],
@@ -108,7 +368,7 @@ class OperationsRepository implements OperationsRepositoryInterface
             ];
 
             $array[$currencyId]['transaction_journals'][$journalId] = [
-                'amount'                   => app('steam')->$direction((string)$journal['amount']),
+                'amount'                   => Steam::{$direction}((string) $journal['amount']),
                 'date'                     => $journal['date'],
                 'transaction_journal_id'   => $journalId,
                 'budget_name'              => $journal['budget_name'],
@@ -126,415 +386,5 @@ class OperationsRepository implements OperationsRepositoryInterface
         }
 
         return $array;
-    }
-
-    /**
-     * This method returns a list of all the deposit transaction journals (as arrays) set in that period
-     * which have the specified accounts. It's grouped per currency, with as few details in the array
-     * as possible. Amounts are always positive.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     *
-     * @return array
-     */
-    public function listIncome(Carbon $start, Carbon $end, ?Collection $accounts = null): array
-    {
-        $journals = $this->getTransactions($start, $end, $accounts, TransactionType::DEPOSIT);
-
-        return $this->sortByCurrency($journals, 'positive');
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function sumExpenses(
-        Carbon $start,
-        Carbon $end,
-        ?Collection $accounts = null,
-        ?Collection $expense = null,
-        ?TransactionCurrency $currency = null
-    ): array {
-        $journals = $this->getTransactionsForSum(TransactionType::WITHDRAWAL, $start, $end, $accounts, $expense, $currency);
-
-        return $this->groupByCurrency($journals, 'negative');
-    }
-
-    /**
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     * @param  Collection|null  $opposing
-     * @param  TransactionCurrency|null  $currency
-     * @param  string  $type
-     *
-     * @return array
-     */
-    private function getTransactionsForSum(
-        string $type,
-        Carbon $start,
-        Carbon $end,
-        ?Collection $accounts = null,
-        ?Collection $opposing = null,
-        ?TransactionCurrency $currency = null
-    ): array {
-        $start->startOfDay();
-        $end->endOfDay();
-
-        /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([$type])->withAccountInformation();
-
-        // depends on transaction type:
-        if (TransactionType::WITHDRAWAL === $type) {
-            if (null !== $accounts) {
-                $collector->setSourceAccounts($accounts);
-            }
-            if (null !== $opposing) {
-                $collector->setDestinationAccounts($opposing);
-            }
-        }
-        if (TransactionType::DEPOSIT === $type) {
-            if (null !== $accounts) {
-                $collector->setDestinationAccounts($accounts);
-            }
-            if (null !== $opposing) {
-                $collector->setSourceAccounts($opposing);
-            }
-        }
-        // supports only accounts, not opposing.
-        if (TransactionType::TRANSFER === $type && null !== $accounts) {
-            $collector->setAccounts($accounts);
-        }
-
-        if (null !== $currency) {
-            $collector->setCurrency($currency);
-        }
-        $journals = $collector->getExtractedJournals();
-
-        // same but for foreign currencies:
-        if (null !== $currency) {
-            /** @var GroupCollectorInterface $collector */
-            $collector = app(GroupCollectorInterface::class);
-            $collector->setUser($this->user)->setRange($start, $end)->setTypes([$type])->withAccountInformation()
-                      ->setForeignCurrency($currency);
-            if (TransactionType::WITHDRAWAL === $type) {
-                if (null !== $accounts) {
-                    $collector->setSourceAccounts($accounts);
-                }
-                if (null !== $opposing) {
-                    $collector->setDestinationAccounts($opposing);
-                }
-            }
-            if (TransactionType::DEPOSIT === $type) {
-                if (null !== $accounts) {
-                    $collector->setDestinationAccounts($accounts);
-                }
-                if (null !== $opposing) {
-                    $collector->setSourceAccounts($opposing);
-                }
-            }
-
-            $result = $collector->getExtractedJournals();
-
-            // do not use array_merge because you want keys to overwrite (otherwise you get double results):
-            $journals = $result + $journals;
-        }
-
-        return $journals;
-    }
-
-    /**
-     * @param  array  $journals
-     * @param  string  $direction
-     *
-     * @return array
-     */
-    private function groupByCurrency(array $journals, string $direction): array
-    {
-        $array = [];
-
-        foreach ($journals as $journal) {
-            $currencyId                = (int)$journal['currency_id'];
-            $array[$currencyId]        = $array[$currencyId] ?? [
-                'sum'                     => '0',
-                'currency_id'             => $currencyId,
-                'currency_name'           => $journal['currency_name'],
-                'currency_symbol'         => $journal['currency_symbol'],
-                'currency_code'           => $journal['currency_code'],
-                'currency_decimal_places' => $journal['currency_decimal_places'],
-            ];
-            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], app('steam')->$direction($journal['amount']));
-
-            // also do foreign amount:
-            $foreignId = (int)$journal['foreign_currency_id'];
-            if (0 !== $foreignId) {
-                $array[$foreignId]        = $array[$foreignId] ?? [
-                    'sum'                     => '0',
-                    'currency_id'             => $foreignId,
-                    'currency_name'           => $journal['foreign_currency_name'],
-                    'currency_symbol'         => $journal['foreign_currency_symbol'],
-                    'currency_code'           => $journal['foreign_currency_code'],
-                    'currency_decimal_places' => $journal['foreign_currency_decimal_places'],
-                ];
-                $array[$foreignId]['sum'] = bcadd($array[$foreignId]['sum'], app('steam')->$direction($journal['foreign_amount']));
-            }
-        }
-
-        return $array;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function sumExpensesByDestination(
-        Carbon $start,
-        Carbon $end,
-        ?Collection $accounts = null,
-        ?Collection $expense = null,
-        ?TransactionCurrency $currency = null
-    ): array {
-        $journals = $this->getTransactionsForSum(TransactionType::WITHDRAWAL, $start, $end, $accounts, $expense, $currency);
-
-        return $this->groupByDirection($journals, 'destination', 'negative');
-    }
-
-    /**
-     * @param  array  $journals
-     * @param  string  $direction
-     * @param  string  $method
-     *
-     * @return array
-     */
-    private function groupByDirection(array $journals, string $direction, string $method): array
-    {
-        $array   = [];
-        $idKey   = sprintf('%s_account_id', $direction);
-        $nameKey = sprintf('%s_account_name', $direction);
-
-        foreach ($journals as $journal) {
-            $key                = sprintf('%s-%s', $journal[$idKey], $journal['currency_id']);
-            $array[$key]        = $array[$key] ?? [
-                'id'                      => $journal[$idKey],
-                'name'                    => $journal[$nameKey],
-                'sum'                     => '0',
-                'currency_id'             => $journal['currency_id'],
-                'currency_name'           => $journal['currency_name'],
-                'currency_symbol'         => $journal['currency_symbol'],
-                'currency_code'           => $journal['currency_code'],
-                'currency_decimal_places' => $journal['currency_decimal_places'],
-            ];
-            $array[$key]['sum'] = bcadd($array[$key]['sum'], app('steam')->$method((string)$journal['amount']));
-
-            // also do foreign amount:
-            if (0 !== (int)$journal['foreign_currency_id']) {
-                $key                = sprintf('%s-%s', $journal[$idKey], $journal['foreign_currency_id']);
-                $array[$key]        = $array[$key] ?? [
-                    'id'                      => $journal[$idKey],
-                    'name'                    => $journal[$nameKey],
-                    'sum'                     => '0',
-                    'currency_id'             => $journal['foreign_currency_id'],
-                    'currency_name'           => $journal['foreign_currency_name'],
-                    'currency_symbol'         => $journal['foreign_currency_symbol'],
-                    'currency_code'           => $journal['foreign_currency_code'],
-                    'currency_decimal_places' => $journal['foreign_currency_decimal_places'],
-                ];
-                $array[$key]['sum'] = bcadd($array[$key]['sum'], app('steam')->$method((string)$journal['foreign_amount']));
-            }
-        }
-
-        return $array;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function sumExpensesBySource(
-        Carbon $start,
-        Carbon $end,
-        ?Collection $accounts = null,
-        ?Collection $expense = null,
-        ?TransactionCurrency $currency = null
-    ): array {
-        $journals = $this->getTransactionsForSum(TransactionType::WITHDRAWAL, $start, $end, $accounts, $expense, $currency);
-
-        return $this->groupByDirection($journals, 'source', 'negative');
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function sumIncome(
-        Carbon $start,
-        Carbon $end,
-        ?Collection $accounts = null,
-        ?Collection $revenue = null,
-        ?TransactionCurrency $currency = null
-    ): array {
-        $journals = $this->getTransactionsForSum(TransactionType::DEPOSIT, $start, $end, $accounts, $revenue, $currency);
-
-        return $this->groupByCurrency($journals, 'positive');
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function sumIncomeByDestination(
-        Carbon $start,
-        Carbon $end,
-        ?Collection $accounts = null,
-        ?Collection $revenue = null,
-        ?TransactionCurrency $currency = null
-    ): array {
-        $journals = $this->getTransactionsForSum(TransactionType::DEPOSIT, $start, $end, $accounts, $revenue, $currency);
-
-        return $this->groupByDirection($journals, 'destination', 'positive');
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function sumIncomeBySource(
-        Carbon $start,
-        Carbon $end,
-        ?Collection $accounts = null,
-        ?Collection $revenue = null,
-        ?TransactionCurrency $currency = null
-    ): array {
-        $journals = $this->getTransactionsForSum(TransactionType::DEPOSIT, $start, $end, $accounts, $revenue, $currency);
-
-        return $this->groupByDirection($journals, 'source', 'positive');
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function sumTransfers(Carbon $start, Carbon $end, ?Collection $accounts = null, ?TransactionCurrency $currency = null): array
-    {
-        $journals = $this->getTransactionsForSum(TransactionType::TRANSFER, $start, $end, $accounts, null, $currency);
-
-        return $this->groupByEither($journals);
-    }
-
-    /**
-     * @param  array  $journals
-     *
-     * @return array
-     */
-    private function groupByEither(array $journals): array
-    {
-        $return = [];
-        /** @var array $journal */
-        foreach ($journals as $journal) {
-            $return = $this->groupByEitherJournal($return, $journal);
-        }
-        $final = [];
-        foreach ($return as $array) {
-            $array['difference_float'] = (float)$array['difference'];
-            $array['in_float']         = (float)$array['in'];
-            $array['out_float']        = (float)$array['out'];
-            $final[]                   = $array;
-        }
-
-        return $final;
-    }
-
-    /**
-     * @param  array  $return
-     * @param  array  $journal
-     *
-     * @return array
-     */
-    private function groupByEitherJournal(array $return, array $journal): array
-    {
-        $sourceId      = $journal['source_account_id'];
-        $destinationId = $journal['destination_account_id'];
-        $currencyId    = $journal['currency_id'];
-        $sourceKey     = sprintf('%d-%d', $currencyId, $sourceId);
-        $destKey       = sprintf('%d-%d', $currencyId, $destinationId);
-        $amount        = app('steam')->positive($journal['amount']);
-
-        // source first
-        $return[$sourceKey] = $return[$sourceKey] ?? [
-            'id'               => (string)$sourceId,
-            'name'             => $journal['source_account_name'],
-            'difference'       => '0',
-            'difference_float' => 0,
-            'in'               => '0',
-            'in_float'         => 0,
-            'out'              => '0',
-            'out_float'        => 0,
-            'currency_id'      => (string)$currencyId,
-            'currency_code'    => $journal['currency_code'],
-        ];
-
-        // dest next:
-        $return[$destKey] = $return[$destKey] ?? [
-            'id'               => (string)$destinationId,
-            'name'             => $journal['destination_account_name'],
-            'difference'       => '0',
-            'difference_float' => 0,
-            'in'               => '0',
-            'in_float'         => 0,
-            'out'              => '0',
-            'out_float'        => 0,
-            'currency_id'      => (string)$currencyId,
-            'currency_code'    => $journal['currency_code'],
-        ];
-
-        // source account? money goes out!
-        $return[$sourceKey]['out']        = bcadd($return[$sourceKey]['out'], app('steam')->negative($amount));
-        $return[$sourceKey]['difference'] = bcadd($return[$sourceKey]['out'], $return[$sourceKey]['in']);
-
-        // destination  account? money comes in:
-        $return[$destKey]['in']         = bcadd($return[$destKey]['in'], $amount);
-        $return[$destKey]['difference'] = bcadd($return[$destKey]['out'], $return[$destKey]['in']);
-
-        // foreign currency
-        if (null !== $journal['foreign_currency_id'] && null !== $journal['foreign_amount']) {
-            $currencyId = $journal['foreign_currency_id'];
-            $sourceKey  = sprintf('%d-%d', $currencyId, $sourceId);
-            $destKey    = sprintf('%d-%d', $currencyId, $destinationId);
-            $amount     = app('steam')->positive($journal['foreign_amount']);
-
-            // same as above:
-            // source first
-            $return[$sourceKey] = $return[$sourceKey] ?? [
-                'id'               => (string)$sourceId,
-                'name'             => $journal['source_account_name'],
-                'difference'       => '0',
-                'difference_float' => 0,
-                'in'               => '0',
-                'in_float'         => 0,
-                'out'              => '0',
-                'out_float'        => 0,
-                'currency_id'      => (string)$currencyId,
-                'currency_code'    => $journal['foreign_currency_code'],
-            ];
-
-            // dest next:
-            $return[$destKey] = $return[$destKey] ?? [
-                'id'               => (string)$destinationId,
-                'name'             => $journal['destination_account_name'],
-                'difference'       => '0',
-                'difference_float' => 0,
-                'in'               => '0',
-                'in_float'         => 0,
-                'out'              => '0',
-                'out_float'        => 0,
-                'currency_id'      => (string)$currencyId,
-                'currency_code'    => $journal['foreign_currency_code'],
-            ];
-            // source account? money goes out! (same as above)
-            $return[$sourceKey]['out']        = bcadd($return[$sourceKey]['out'], app('steam')->negative($amount));
-            $return[$sourceKey]['difference'] = bcadd($return[$sourceKey]['out'], $return[$sourceKey]['in']);
-
-            // destination  account? money comes in:
-            $return[$destKey]['in']         = bcadd($return[$destKey]['in'], $amount);
-            $return[$destKey]['difference'] = bcadd($return[$destKey]['out'], $return[$destKey]['in']);
-        }
-
-        return $return;
     }
 }

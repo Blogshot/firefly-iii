@@ -23,169 +23,179 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use Carbon\Carbon;
+use FireflyIII\Casts\SeparateTimezoneCaster;
+use FireflyIII\Handlers\Observer\BillObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\Bill
+ * @property Carbon                              $date
+ * @property null|Carbon                         $end_date
+ * @property null|Carbon                         $extension_date
+ * @property User                                $user
+ * @property TransactionCurrency                 $transactionCurrency
+ * @property string                              $amount_min
+ * @property string                              $amount_max
+ * @property int                                 $id
+ * @property null|\Illuminate\Support\Carbon     $created_at
+ * @property null|\Illuminate\Support\Carbon     $updated_at
+ * @property null|\Illuminate\Support\Carbon     $deleted_at
+ * @property int                                 $user_id
+ * @property int                                 $user_group_id
+ * @property int                                 $transaction_currency_id
+ * @property string                              $name
+ * @property string                              $match
+ * @property null|string                         $date_tz
+ * @property null|string                         $end_date_tz
+ * @property null|string                         $extension_date_tz
+ * @property string                              $repeat_freq
+ * @property int                                 $skip
+ * @property bool                                $automatch
+ * @property bool                                $active
+ * @property bool                                $name_encrypted
+ * @property bool                                $match_encrypted
+ * @property int                                 $order
+ * @property null|string                         $native_amount_min
+ * @property null|string                         $native_amount_max
+ * @property Collection<int, Attachment>         $attachments
+ * @property null|int                            $attachments_count
+ * @property Collection<int, Note>               $notes
+ * @property null|int                            $notes_count
+ * @property Collection<int, ObjectGroup>        $objectGroups
+ * @property null|int                            $object_groups_count
+ * @property Collection<int, TransactionJournal> $transactionJournals
+ * @property null|int                            $transaction_journals_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $user_id
- * @property int|null $transaction_currency_id
- * @property string $name
- * @property string $match
- * @property string $amount_min
- * @property string $amount_max
- * @property Carbon $date
- * @property Carbon|null $end_date
- * @property Carbon|null $extension_date
- * @property string $repeat_freq
- * @property int $skip
- * @property bool $automatch
- * @property bool $active
- * @property bool $name_encrypted
- * @property bool $match_encrypted
- * @property int $order
- * @property-read Collection|Attachment[] $attachments
- * @property-read int|null $attachments_count
- * @property-read Collection|Note[] $notes
- * @property-read int|null $notes_count
- * @property-read Collection|ObjectGroup[] $objectGroups
- * @property-read int|null $object_groups_count
- * @property-read TransactionCurrency|null $transactionCurrency
- * @property-read Collection|TransactionJournal[] $transactionJournals
- * @property-read int|null $transaction_journals_count
- * @property-read User $user
- * @method static \Illuminate\Database\Eloquent\Builder|Bill newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|Bill newQuery()
- * @method static Builder|Bill onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|Bill query()
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereActive($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereAmountMax($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereAmountMin($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereAutomatch($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereDate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereEndDate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereExtensionDate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereMatch($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereMatchEncrypted($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereName($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereNameEncrypted($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereOrder($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereRepeatFreq($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereSkip($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereTransactionCurrencyId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereUserId($value)
- * @method static Builder|Bill withTrashed()
- * @method static Builder|Bill withoutTrashed()
- * @mixin Eloquent
- * @property int|null $user_group_id
- * @method static \Illuminate\Database\Eloquent\Builder|Bill whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereActive($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereAmountMax($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereAmountMin($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereAutomatch($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereEndDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereEndDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereExtensionDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereExtensionDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereMatch($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereMatchEncrypted($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereName($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereNameEncrypted($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereNativeAmountMax($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereNativeAmountMin($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereOrder($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereRepeatFreq($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereSkip($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereTransactionCurrencyId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Bill withoutTrashed()
  */
-class Bill extends Model
+#[ObservedBy([BillObserver::class])]
+final class Bill extends Model
 {
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at'      => 'datetime',
-            'updated_at'      => 'datetime',
-            'deleted_at'      => 'datetime',
-            'date'            => 'date',
-            'end_date'        => 'date',
-            'extension_date'  => 'date',
-            'skip'            => 'int',
-            'automatch'       => 'boolean',
-            'active'          => 'boolean',
-            'name_encrypted'  => 'boolean',
-            'match_encrypted' => 'boolean',
-        ];
+    #[Override]
+    protected $fillable = [
+        'name',
+        'match',
+        'amount_min',
+        'user_id',
+        'user_group_id',
+        'amount_max',
+        'date',
+        'date_tz',
+        'repeat_freq',
+        'skip',
+        'automatch',
+        'active',
+        'transaction_currency_id',
+        'end_date',
+        'extension_date',
+        'end_date_tz',
+        'extension_date_tz',
+        'native_amount_min',
+        'native_amount_max',
+    ];
 
-    /** @var array Fields that can be filled */
-    protected $fillable
-        = [
-            'name',
-            'match',
-            'amount_min',
-            'user_id',
-            'amount_max',
-            'date',
-            'repeat_freq',
-            'skip',
-            'automatch',
-            'active',
-            'transaction_currency_id',
-            'end_date',
-            'extension_date',
-        ];
-    /** @var array Hidden from view */
-    protected $hidden = ['amount_min_encrypted', 'amount_max_encrypted', 'name_encrypted', 'match_encrypted'];
+    #[Override]
+    protected $hidden   = ['amount_min_encrypted', 'amount_max_encrypted', 'name_encrypted', 'match_encrypted'];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return Bill
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): Bill
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $billId = (int)$value;
+            $billId = clamp((int) $value, 0, 2_147_483_646);
+
             /** @var User $user */
-            $user = auth()->user();
-            /** @var Bill $bill */
-            $bill = $user->bills()->find($billId);
+            $user   = auth()->user();
+
+            /** @var null|Bill $bill */
+            $bill   = $user->bills()->find($billId);
             if (null !== $bill) {
                 return $bill;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
     /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
+     * Get the max amount
      */
-    public function user(): BelongsTo
+    public function amountMax(): Attribute
     {
-        return $this->belongsTo(User::class);
+        return Attribute::make(get: static fn ($value): string => (string) $value);
     }
 
     /**
-     * @codeCoverageIgnore
-     * @return MorphMany
+     * Get the min amount
      */
+    public function amountMin(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
     public function attachments(): MorphMany
     {
         return $this->morphMany(Attachment::class, 'attachable');
     }
 
     /**
-     * @codeCoverageIgnore
      * Get all of the notes.
      */
     public function notes(): MorphMany
@@ -194,72 +204,81 @@ class Bill extends Model
     }
 
     /**
-     * Get all of the tags for the post.
+     * Get all the tags for the post.
      */
-    public function objectGroups()
+    public function objectGroups(): MorphToMany
     {
         return $this->morphToMany(ObjectGroup::class, 'object_groupable');
     }
 
+    public function order(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     /**
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
+     * @param mixed $value
      */
     public function setAmountMaxAttribute($value): void
     {
-        $this->attributes['amount_max'] = (string)$value;
+        $this->attributes['amount_max'] = (string) $value;
     }
 
     /**
-     * @param  mixed  $value
-     *
-     * @codeCoverageIgnore
+     * @param mixed $value
      */
     public function setAmountMinAttribute($value): void
     {
-        $this->attributes['amount_min'] = (string)$value;
+        $this->attributes['amount_min'] = (string) $value;
     }
 
     /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
+     * Get the skip
      */
+    public function skip(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     public function transactionCurrency(): BelongsTo
     {
         return $this->belongsTo(TransactionCurrency::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return HasMany
-     */
+    public function transactionCurrencyId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     public function transactionJournals(): HasMany
     {
         return $this->hasMany(TransactionJournal::class);
     }
 
-    /**
-     * Get the max amount
-     *
-     * @return Attribute
-     */
-    protected function amountMax(): Attribute
+    public function user(): BelongsTo
     {
-        return Attribute::make(
-            get: fn ($value) => (string)$value,
-        );
+        return $this->belongsTo(User::class);
     }
 
-    /**
-     * Get the min amount
-     *
-     * @return Attribute
-     */
-    protected function amountMin(): Attribute
+    #[Override]
+    protected function casts(): array
     {
-        return Attribute::make(
-            get: fn ($value) => (string)$value,
-        );
+        return [
+            'created_at'        => 'datetime',
+            'updated_at'        => 'datetime',
+            'deleted_at'        => 'datetime',
+            'date'              => SeparateTimezoneCaster::class,
+            'end_date'          => SeparateTimezoneCaster::class,
+            'extension_date'    => SeparateTimezoneCaster::class,
+            'skip'              => 'int',
+            'automatch'         => 'boolean',
+            'active'            => 'boolean',
+            'name_encrypted'    => 'boolean',
+            'match_encrypted'   => 'boolean',
+            'amount_min'        => 'string',
+            'amount_max'        => 'string',
+            'native_amount_min' => 'string',
+            'native_amount_max' => 'string',
+        ];
     }
 }

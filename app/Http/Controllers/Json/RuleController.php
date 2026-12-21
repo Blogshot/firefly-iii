@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RuleController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -27,34 +28,41 @@ use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Log;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Class RuleController
  */
-class RuleController extends Controller
+final class RuleController extends Controller
 {
     /**
      * Render HTML form for rule action.
      *
-     * @param  Request  $request
-     *
-     * @return JsonResponse
+     * @throws FireflyException
      */
     public function action(Request $request): JsonResponse
     {
-        $count   = (int)$request->get('count') > 0 ? (int)$request->get('count') : 1;
+        $count   = (int) $request->input('count') > 0 ? (int) $request->input('count') : 1;
         $keys    = array_keys(config('firefly.rule-actions'));
         $actions = [];
         foreach ($keys as $key) {
-            $actions[$key] = (string)trans('firefly.rule_action_'.$key.'_choice');
+            $actions[$key] = (string) trans('firefly.rule_action_'.$key.'_choice');
         }
+
         try {
-            $view = view('rules.partials.action', compact('actions', 'count'))->render();
+            $view = view('rules.partials.action', [
+                'actions'    => $actions,
+                'count'      => $count,
+                'oldAction'  => null,
+                'oldValue'   => null,
+                'oldChecked' => null,
+            ])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render rules.partials.action: %s', $e->getMessage()));
-            $view = 'Could not render view.';
+            Log::error($e->getTraceAsString());
+            $view = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($view, 0, $e);
         }
 
@@ -64,27 +72,34 @@ class RuleController extends Controller
     /**
      * Render HTML for rule trigger.
      *
-     * @param  Request  $request
-     *
-     * @return JsonResponse
+     * @throws FireflyException
      */
     public function trigger(Request $request): JsonResponse
     {
-        $count     = (int)$request->get('count') > 0 ? (int)$request->get('count') : 1;
+        $count     = (int) $request->input('count') > 0 ? (int) $request->input('count') : 1;
         $operators = config('search.operators');
         $triggers  = [];
         foreach ($operators as $key => $operator) {
             if ('user_action' !== $key && false === $operator['alias']) {
-                $triggers[$key] = (string)trans(sprintf('firefly.rule_trigger_%s_choice', $key));
+                $triggers[$key] = (string) trans(sprintf('firefly.rule_trigger_%s_choice', $key));
             }
         }
         asort($triggers);
 
         try {
-            $view = view('rules.partials.trigger', compact('triggers', 'count'))->render();
+            $view = view('rules.partials.trigger', [
+                'triggers'      => $triggers,
+                'count'         => $count,
+                'oldTrigger'    => null,
+                'oldProhibited' => null,
+                'oldValue'      => null,
+                'oldChecked'    => null,
+            ])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render rules.partials.trigger: %s', $e->getMessage()));
-            $view = 'Could not render view.';
+            Log::error($e->getTraceAsString());
+            $view = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($view, 0, $e);
         }
 

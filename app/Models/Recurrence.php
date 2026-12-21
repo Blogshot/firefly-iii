@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Recurrence.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,145 +24,144 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use Carbon\Carbon;
+use FireflyIII\Casts\SeparateTimezoneCaster;
+use FireflyIII\Handlers\Observer\DeletedRecurrenceObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\Recurrence
+ * @property null|Carbon                            $first_date
+ * @property null|Carbon                            $latest_date
+ * @property null|Carbon                            $repeat_until
+ * @property User                                   $user
+ * @property int                                    $id
+ * @property null|\Illuminate\Support\Carbon        $created_at
+ * @property null|\Illuminate\Support\Carbon        $updated_at
+ * @property null|\Illuminate\Support\Carbon        $deleted_at
+ * @property int                                    $user_id
+ * @property int                                    $user_group_id
+ * @property int                                    $transaction_type_id
+ * @property string                                 $title
+ * @property string                                 $description
+ * @property null|string                            $first_date_tz
+ * @property null|string                            $repeat_until_tz
+ * @property null|string                            $latest_date_tz
+ * @property int                                    $repetitions
+ * @property bool                                   $apply_rules
+ * @property bool                                   $active
+ * @property Collection<int, Attachment>            $attachments
+ * @property null|int                               $attachments_count
+ * @property Collection<int, Note>                  $notes
+ * @property null|int                               $notes_count
+ * @property Collection<int, RecurrenceMeta>        $recurrenceMeta
+ * @property null|int                               $recurrence_meta_count
+ * @property Collection<int, RecurrenceRepetition>  $recurrenceRepetitions
+ * @property null|int                               $recurrence_repetitions_count
+ * @property Collection<int, RecurrenceTransaction> $recurrenceTransactions
+ * @property null|int                               $recurrence_transactions_count
+ * @property null|TransactionCurrency               $transactionCurrency
+ * @property null|TransactionType                   $transactionType
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $user_id
- * @property int $transaction_type_id
- * @property string $title
- * @property string $description
- * @property Carbon $first_date
- * @property Carbon|null $repeat_until
- * @property Carbon|null $latest_date
- * @property int $repetitions
- * @property bool $apply_rules
- * @property bool $active
- * @property-read Collection|Attachment[] $attachments
- * @property-read int|null $attachments_count
- * @property-read Collection|Note[] $notes
- * @property-read int|null $notes_count
- * @property-read Collection|RecurrenceMeta[] $recurrenceMeta
- * @property-read int|null $recurrence_meta_count
- * @property-read Collection|RecurrenceRepetition[] $recurrenceRepetitions
- * @property-read int|null $recurrence_repetitions_count
- * @property-read Collection|RecurrenceTransaction[] $recurrenceTransactions
- * @property-read int|null $recurrence_transactions_count
- * @property-read TransactionCurrency $transactionCurrency
- * @property-read TransactionType $transactionType
- * @property-read User $user
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence newQuery()
- * @method static Builder|Recurrence onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence query()
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereActive($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereApplyRules($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereDescription($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereFirstDate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereLatestDate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereRepeatUntil($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereRepetitions($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereTitle($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereTransactionTypeId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereUserId($value)
- * @method static Builder|Recurrence withTrashed()
- * @method static Builder|Recurrence withoutTrashed()
- * @mixin Eloquent
- * @property int|null $user_group_id
- * @method static \Illuminate\Database\Eloquent\Builder|Recurrence whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereActive($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereApplyRules($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereDescription($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereFirstDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereFirstDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereLatestDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereLatestDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereRepeatUntil($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereRepeatUntilTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereRepetitions($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereTitle($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereTransactionTypeId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Recurrence withoutTrashed()
  */
-class Recurrence extends Model
+#[ObservedBy([DeletedRecurrenceObserver::class])]
+final class Recurrence extends Model
 {
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at'   => 'datetime',
-            'updated_at'   => 'datetime',
-            'deleted_at'   => 'datetime',
-            'title'        => 'string',
-            'id'           => 'int',
-            'description'  => 'string',
-            'first_date'   => 'date',
-            'repeat_until' => 'date',
-            'latest_date'  => 'date',
-            'repetitions'  => 'int',
-            'active'       => 'bool',
-            'apply_rules'  => 'bool',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable
-        = ['user_id', 'transaction_type_id', 'title', 'description', 'first_date', 'repeat_until', 'latest_date', 'repetitions', 'apply_rules', 'active'];
-    /** @var string The table to store the data in */
-    protected $table = 'recurrences';
+    #[Override]
+    protected $fillable = [
+        'user_id',
+        'user_group_id',
+        'transaction_type_id',
+        'title',
+        'description',
+        'first_date',
+        'first_date_tz',
+        'repeat_until',
+        'repeat_until_tz',
+        'latest_date',
+        'latest_date_tz',
+        'repetitions',
+        'apply_rules',
+        'active',
+    ];
+
+    #[Override]
+    protected $table    = 'recurrences';
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return Recurrence
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): Recurrence
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $recurrenceId = (int)$value;
+            $recurrenceId = clamp((int) $value, 0, 2_147_483_646);
+
             /** @var User $user */
-            $user = auth()->user();
-            /** @var Recurrence $recurrence */
-            $recurrence = $user->recurrences()->find($recurrenceId);
+            $user         = auth()->user();
+
+            /** @var null|Recurrence $recurrence */
+            $recurrence   = $user->recurrences()->find($recurrenceId);
             if (null !== $recurrence) {
                 return $recurrence;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return MorphMany
-     */
     public function attachments(): MorphMany
     {
         return $this->morphMany(Attachment::class, 'attachable');
     }
 
     /**
-     * @codeCoverageIgnore
      * Get all the notes.
      */
     public function notes(): MorphMany
@@ -169,48 +169,59 @@ class Recurrence extends Model
         return $this->morphMany(Note::class, 'noteable');
     }
 
-    /**
-     * @return HasMany
-     * @codeCoverageIgnore
-     */
     public function recurrenceMeta(): HasMany
     {
         return $this->hasMany(RecurrenceMeta::class);
     }
 
-    /**
-     * @return HasMany
-     * @codeCoverageIgnore
-     */
     public function recurrenceRepetitions(): HasMany
     {
         return $this->hasMany(RecurrenceRepetition::class);
     }
 
-    /**
-     * @return HasMany
-     * @codeCoverageIgnore
-     */
     public function recurrenceTransactions(): HasMany
     {
         return $this->hasMany(RecurrenceTransaction::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function transactionCurrency(): BelongsTo
     {
         return $this->belongsTo(TransactionCurrency::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function transactionType(): BelongsTo
     {
         return $this->belongsTo(TransactionType::class);
+    }
+
+    public function transactionTypeId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
+            'created_at'    => 'datetime',
+            'updated_at'    => 'datetime',
+            'deleted_at'    => 'datetime',
+            'title'         => 'string',
+            'id'            => 'int',
+            'description'   => 'string',
+            'first_date'    => SeparateTimezoneCaster::class,
+            'repeat_until'  => SeparateTimezoneCaster::class,
+            'latest_date'   => SeparateTimezoneCaster::class,
+            'repetitions'   => 'int',
+            'active'        => 'bool',
+            'apply_rules'   => 'bool',
+            'user_id'       => 'integer',
+            'user_group_id' => 'integer',
+        ];
     }
 }

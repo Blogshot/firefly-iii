@@ -27,23 +27,22 @@ use FireflyIII\Repositories\LinkType\LinkTypeRepository;
 use FireflyIII\Repositories\LinkType\LinkTypeRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class AdminServiceProvider
  */
-class AdminServiceProvider extends ServiceProvider
+final class AdminServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
         $this->linkType();
@@ -54,18 +53,15 @@ class AdminServiceProvider extends ServiceProvider
      */
     private function linkType(): void
     {
-        $this->app->bind(
-            LinkTypeRepositoryInterface::class,
-            function (Application $app) {
-                /** @var LinkTypeRepository $repository */
-                $repository = app(LinkTypeRepository::class);
-                // reference to auth is not understood by phpstan.
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+        $this->app->bind(static function (Application $app): LinkTypeRepositoryInterface {
+            /** @var LinkTypeRepository $repository */
+            $repository = app(LinkTypeRepository::class);
+            // reference to auth is not understood by phpstan.
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 }

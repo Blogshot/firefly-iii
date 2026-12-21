@@ -29,31 +29,20 @@ use Illuminate\Queue\SerializesModels;
 
 /**
  * Class UndoEmailChangeMail
- *
- * @codeCoverageIgnore
  */
-class UndoEmailChangeMail extends Mailable
+final class UndoEmailChangeMail extends Mailable
 {
     use Queueable;
     use SerializesModels;
 
-    public string $newEmail;
-    public string $oldEmail;
-    public string $url;
-
     /**
      * UndoEmailChangeMail constructor.
-     *
-     * @param  string  $newEmail
-     * @param  string  $oldEmail
-     * @param  string  $url
      */
-    public function __construct(string $newEmail, string $oldEmail, string $url)
-    {
-        $this->newEmail = $newEmail;
-        $this->oldEmail = $oldEmail;
-        $this->url      = $url;
-    }
+    public function __construct(
+        public string $newEmail,
+        public string $oldEmail,
+        public string $url,
+    ) {}
 
     /**
      * Build the message.
@@ -62,8 +51,6 @@ class UndoEmailChangeMail extends Mailable
      */
     public function build(): self
     {
-        return $this
-            ->markdown('emails.undo-email-change')
-            ->subject((string)trans('email.email_change_subject'));
+        return $this->markdown('emails.undo-email-change')->subject((string) trans('email.email_change_subject'));
     }
 }

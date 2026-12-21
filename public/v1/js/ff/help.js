@@ -17,27 +17,54 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/** global: token, helpPageTitle */
 $(function () {
     "use strict";
     $('#help').click(showHelp);
+    $('#anonymous').click(changeAnonymity)
 
 });
 
+function submitAnonymity(value) {
+    $.ajax({
+        url: 'api/v1/preferences/anonymous',
+        data: JSON.stringify({data: value}),
+        type: 'PUT',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': $('meta[name="csrf-token"]').attr('content'),
+        },
+    });
+}
+
+function changeAnonymity(e) {
+    if (anonymous) {
+        console.log('Will DISABLE.');
+        submitAnonymity(false);
+        alert(anonymous_warning_off_txt);
+        window.location.reload(true);
+    }
+    if (!anonymous) {
+        console.log('Will ENABLE.');
+        submitAnonymity(true);
+        alert(anonymous_warning_on_txt);
+        window.location.reload(true);
+    }
+    return false;
+}
+
 function showHelp(e) {
     "use strict";
-    var target = $(e.target);
+    var target = $(e.currentTarget);
     var route = target.data('route');
     var specialPage = target.data('extra');
-
     if (typeof specialPage === 'undefined') {
         specialPage = '';
     }
-    $('#helpBody').html('<span class="fa fa-refresh fa-spin"></span>');
-    $('#helpModal').modal('show');
-    $('#helpTitle').html(helpPageTitle);
-    $('#helpBody').html(helpPageBody);
-    $('#reenableGuidance').unbind('click').click(function () {
+    $('#help_body').html('<span class="bi bi-hourglass"></span>');
+    $('#help_modal').modal('show');
+    $('#help_title').html(helpPageTitle);
+    $('#help_body').html(helpPageBody);
+    $('#enable_guidance').unbind('click').click(function () {
         enableGuidance(route, specialPage);
         return false;
     });
@@ -45,7 +72,7 @@ function showHelp(e) {
 }
 
 function enableGuidance(route, specialPage) {
-    $.post('json/intro/enable/' + route + '/' + specialPage, {_token: token}).done(function (data) {
+    $.post('json/intro/enable/' + route + '/' + specialPage).done(function (data) {
         alert(data.message);
     }).fail(function () {
         console.error('Could not re-enable introduction.');

@@ -24,9 +24,14 @@ declare(strict_types=1);
 
 namespace FireflyIII\Enums;
 
+/**
+ * Class WebhookResponse
+ */
 enum WebhookResponse: int
 {
     case TRANSACTIONS = 200;
-    case ACCOUNTS = 210;
-    case NONE = 220;
+    case ACCOUNTS     = 210;
+    case BUDGET       = 230;
+    case RELEVANT     = 240;
+    case NONE         = 220;
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * GroupCloneService.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,7 +24,10 @@ declare(strict_types=1);
 
 namespace FireflyIII\Services\Internal\Update;
 
-use Carbon\Carbon;
+use FireflyIII\Events\Model\TransactionGroup\CreatedSingleTransactionGroup;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupEventFlags;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupEventObjects;
+use FireflyIII\Events\Model\Webhook\WebhookMessagesRequestSending;
 use FireflyIII\Factory\PiggyBankEventFactory;
 use FireflyIII\Models\Budget;
 use FireflyIII\Models\Category;
@@ -34,38 +38,37 @@ use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionGroup;
 use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Models\TransactionJournalMeta;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class GroupCloneService
  */
-class GroupCloneService
+final class GroupCloneService
 {
-    /**
-     * @param  TransactionGroup  $group
-     *
-     * @return TransactionGroup
-     */
     public function cloneGroup(TransactionGroup $group): TransactionGroup
     {
         $newGroup = $group->replicate();
         $newGroup->save();
         foreach ($group->transactionJournals as $journal) {
-            $this->cloneJournal($journal, $newGroup, (int)$group->id);
+            $this->cloneJournal($journal, $newGroup, $group->id);
         }
+        $group->refresh();
+        // event!
+        $flags    = new TransactionGroupEventFlags();
+        $objects  = TransactionGroupEventObjects::collectFromTransactionGroup($newGroup);
+        event(new CreatedSingleTransactionGroup($flags, $objects));
+
+        Log::debug(sprintf('send event WebhookMessagesRequestSending from %s', __METHOD__));
+        event(new WebhookMessagesRequestSending());
 
         return $newGroup;
     }
 
-    /**
-     * @param  TransactionJournal  $journal
-     * @param  TransactionGroup  $newGroup
-     * @param  int  $originalGroup
-     */
     private function cloneJournal(TransactionJournal $journal, TransactionGroup $newGroup, int $originalGroup): void
     {
         $newJournal                       = $journal->replicate();
         $newJournal->transaction_group_id = $newGroup->id;
-        $newJournal->date                 = Carbon::now();
+        $newJournal->date                 = now();
         $newJournal->save();
 
         foreach ($journal->transactions as $transaction) {
@@ -84,6 +87,7 @@ class GroupCloneService
         foreach ($journal->transactionJournalMeta as $meta) {
             $this->cloneMeta($meta, $newJournal);
         }
+
         // clone category
         /** @var Category $category */
         foreach ($journal->categories as $category) {
@@ -106,8 +110,8 @@ class GroupCloneService
 
         // add relation.
         // TODO clone ALL linked piggy banks
-        /** @var PiggyBankEvent $event */
-        $event = $journal->piggyBankEvents()->first();
+        /** @var null|PiggyBankEvent $event */
+        $event                            = $journal->piggyBankEvents()->first();
         if (null !== $event) {
             $piggyBank = $event->piggyBank;
             $factory   = app(PiggyBankEventFactory::class);
@@ -115,38 +119,6 @@ class GroupCloneService
         }
     }
 
-    /**
-     * @param  Transaction  $transaction
-     * @param  TransactionJournal  $newJournal
-     */
-    private function cloneTransaction(Transaction $transaction, TransactionJournal $newJournal): void
-    {
-        $newTransaction                         = $transaction->replicate();
-        $newTransaction->transaction_journal_id = $newJournal->id;
-        $newTransaction->reconciled             = false;
-        $newTransaction->save();
-    }
-
-    /**
-     * @param  Note  $note
-     * @param  TransactionJournal  $newJournal
-     * @param  int  $oldGroupId
-     */
-    private function cloneNote(Note $note, TransactionJournal $newJournal, int $oldGroupId): void
-    {
-        $newNote              = $note->replicate();
-        $newNote->text        .= sprintf(
-            "\n\n%s",
-            trans('firefly.clones_journal_x', ['description' => $newJournal->description, 'id' => $oldGroupId])
-        );
-        $newNote->noteable_id = $newJournal->id;
-        $newNote->save();
-    }
-
-    /**
-     * @param  TransactionJournalMeta  $meta
-     * @param  TransactionJournal  $newJournal
-     */
     private function cloneMeta(TransactionJournalMeta $meta, TransactionJournal $newJournal): void
     {
         $newMeta                         = $meta->replicate();
@@ -154,5 +126,24 @@ class GroupCloneService
         if ('recurrence_id' !== $newMeta->name) {
             $newMeta->save();
         }
+    }
+
+    private function cloneNote(Note $note, TransactionJournal $newJournal, int $oldGroupId): void
+    {
+        $newNote              = $note->replicate();
+        $newNote->text        = sprintf("%s\n\n%s", $newNote->text, trans('firefly.clones_journal_x', [
+            'description' => $newJournal->description,
+            'id'          => $oldGroupId,
+        ]));
+        $newNote->noteable_id = $newJournal->id;
+        $newNote->save();
+    }
+
+    private function cloneTransaction(Transaction $transaction, TransactionJournal $newJournal): void
+    {
+        $newTransaction                         = $transaction->replicate();
+        $newTransaction->transaction_journal_id = $newJournal->id;
+        $newTransaction->reconciled             = false;
+        $newTransaction->save();
     }
 }

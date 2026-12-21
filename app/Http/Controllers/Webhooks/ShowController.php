@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ShowController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -25,48 +26,44 @@ namespace FireflyIII\Http\Controllers\Webhooks;
 
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\Webhook;
+use FireflyIII\Support\Facades\AppConfiguration;
 use Illuminate\Contracts\View\Factory;
-use Illuminate\Http\RedirectResponse;
-use Illuminate\Routing\Redirector;
-use Illuminate\View\View;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class ShowController
  */
-class ShowController extends Controller
+final class ShowController extends Controller
 {
     /**
      * DeleteController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-bolt');
-                app('view')->share('subTitleIcon', 'fa-bolt');
-                app('view')->share('title', (string)trans('firefly.webhooks'));
+        $this->middleware(static function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-lightning');
+            app('view')->share('subTitleIcon', 'bi-lightning');
+            app('view')->share('title', (string) trans('firefly.webhooks'));
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
-    /**
-     * Delete account screen.
-     *
-     * @param  Webhook  $webhook
-     *
-     * @return Factory|RedirectResponse|Redirector|View
-     */
-    public function index(Webhook $webhook)
+    public function index(Webhook $webhook): Factory|View
     {
-        $subTitle = (string)trans('firefly.show_webhook', ['title' => $webhook->title]);
+        if (false === AppConfiguration::get('allow_webhooks', config('firefly.allow_webhooks'))->data) {
+            Log::channel('audit')->warning(sprintf('User visits webhook #%d page, but webhooks are DISABLED.', $webhook->id));
 
-        return view('webhooks.show', compact('webhook', 'subTitle'));
+            throw new NotFoundHttpException('Webhooks are not enabled.');
+        }
+        Log::channel('audit')->info(sprintf('User visits webhook #%d page.', $webhook->id));
+        $subTitle = (string) trans('firefly.show_webhook', ['title' => $webhook->title]);
+
+        return view('webhooks.show', ['webhook' => $webhook, 'subTitle' => $subTitle]);
     }
 }

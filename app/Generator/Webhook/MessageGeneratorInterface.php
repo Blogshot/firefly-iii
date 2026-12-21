@@ -1,4 +1,5 @@
 <?php
+
 /*
  * MessageGeneratorInterface.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -23,6 +24,7 @@ declare(strict_types=1);
 
 namespace FireflyIII\Generator\Webhook;
 
+use FireflyIII\Enums\WebhookTrigger;
 use FireflyIII\User;
 use Illuminate\Support\Collection;
 
@@ -31,34 +33,15 @@ use Illuminate\Support\Collection;
  */
 interface MessageGeneratorInterface
 {
-    /**
-     *
-     */
     public function generateMessages(): void;
 
-    /**
-     * @return int
-     */
     public function getVersion(): int;
 
-    /**
-     * @param  Collection  $objects
-     */
     public function setObjects(Collection $objects): void;
 
-    /**
-     * @param  Collection  $webhooks
-     * @return void
-     */
-    public function setWebhooks(Collection $webhooks): void;
+    public function setTrigger(WebhookTrigger $trigger): void;
 
-    /**
-     * @param  int  $trigger
-     */
-    public function setTrigger(int $trigger): void;
-
-    /**
-     * @param  User  $user
-     */
     public function setUser(User $user): void;
+
+    public function setWebhooks(Collection $webhooks): void;
 }

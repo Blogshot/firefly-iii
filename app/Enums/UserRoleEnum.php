@@ -24,14 +24,48 @@ declare(strict_types=1);
 
 namespace FireflyIII\Enums;
 
+/**
+ * Class UserRoleEnum
+ */
 enum UserRoleEnum: string
 {
-    case CHANGE_PIGGY_BANKS = 'change_piggies';
-    case CHANGE_REPETITIONS = 'change_reps';
-    case CHANGE_RULES = 'change_rules';
-    case CHANGE_TRANSACTIONS = 'change_tx';
-    case FULL = 'full';
-    case OWNER = 'owner';
-    case READ_ONLY = 'ro';
-    case VIEW_REPORTS = 'view_reports';
+    // most basic rights, cannot see other members, can see everything else.
+    // includes reading of metadata
+    case READ_ONLY            = 'ro';
+
+    // required to even USE the group properly (in this order)
+    case MANAGE_TRANSACTIONS  = 'mng_trx';
+
+    // required to edit, add or change categories/tags/object-groups
+    case MANAGE_META          = 'mng_meta';
+
+    // read other objects and things.
+    case READ_BUDGETS         = 'read_budgets';
+    case READ_PIGGY_BANKS     = 'read_piggies';
+    case READ_SUBSCRIPTIONS   = 'read_subscriptions';
+    case READ_RULES           = 'read_rules';
+    case READ_RECURRING       = 'read_recurring';
+    case READ_WEBHOOKS        = 'read_webhooks';
+    case READ_CURRENCIES      = 'read_currencies';
+
+    // manage other financial objects:
+    case MANAGE_BUDGETS       = 'mng_budgets';
+    case MANAGE_PIGGY_BANKS   = 'mng_piggies';
+    case MANAGE_SUBSCRIPTIONS = 'mng_subscriptions';
+    case MANAGE_RULES         = 'mng_rules';
+    case MANAGE_RECURRING     = 'mng_recurring';
+    case MANAGE_WEBHOOKS      = 'mng_webhooks';
+    case MANAGE_CURRENCIES    = 'mng_currencies';
+
+    // view and generate reports
+    case VIEW_REPORTS         = 'view_reports';
+
+    // view memberships AND roles. needs FULL to manage them.
+    case VIEW_MEMBERSHIPS     = 'view_memberships';
+
+    // everything the creator can, except remove/change original creator and delete group
+    case FULL                 = 'full';
+
+    // reserved for original creator
+    case OWNER                = 'owner';
 }

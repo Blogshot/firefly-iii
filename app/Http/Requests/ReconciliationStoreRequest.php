@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ReconciliationStoreRequest.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,24 +24,26 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Requests;
 
+use FireflyIII\Rules\IsValidAmount;
 use FireflyIII\Rules\ValidJournals;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class ReconciliationStoreRequest
  */
-class ReconciliationStoreRequest extends FormRequest
+final class ReconciliationStoreRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Returns the data required by the controller.
-     *
-     * @return array
      */
     public function getAll(): array
     {
@@ -48,7 +51,7 @@ class ReconciliationStoreRequest extends FormRequest
         if (!is_array($transactions)) {
             $transactions = [];
         }
-        $data = [
+        $data         = [
             'start'         => $this->getCarbonDate('start'),
             'end'           => $this->getCarbonDate('end'),
             'start_balance' => $this->convertString('startBalance'),
@@ -64,19 +67,24 @@ class ReconciliationStoreRequest extends FormRequest
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
         return [
-            'start'        => 'required|date',
-            'end'          => 'required|date',
-            'startBalance' => 'numeric|max:1000000000',
-            'endBalance'   => 'numeric|max:1000000000',
-            'difference'   => 'required|numeric|max:1000000000',
+            'start'        => ['required', 'date'],
+            'end'          => ['required', 'date'],
+            'startBalance' => ['nullable', new IsValidAmount()],
+            'endBalance'   => ['nullable', new IsValidAmount()],
+            'difference'   => ['required', new IsValidAmount()],
             'journals'     => [new ValidJournals()],
-            'reconcile'    => 'required|in:create,nothing',
+            'reconcile'    => ['required', 'in:create,nothing'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

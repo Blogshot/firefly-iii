@@ -23,105 +23,116 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use Carbon\Carbon;
+use FireflyIII\Casts\SeparateTimezoneCaster;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Carbon;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Override;
 
 /**
- * Class CurrencyExchangeRate
+ * @property Carbon                          $date
+ * @property string                          $rate
+ * @property int                             $id
+ * @property null|\Illuminate\Support\Carbon $created_at
+ * @property null|\Illuminate\Support\Carbon $updated_at
+ * @property null|\Illuminate\Support\Carbon $deleted_at
+ * @property int                             $user_id
+ * @property int                             $user_group_id
+ * @property int                             $from_currency_id
+ * @property int                             $to_currency_id
+ * @property null|string                     $date_tz
+ * @property string                          $user_rate
+ * @property null|TransactionCurrency        $fromCurrency
+ * @property null|TransactionCurrency        $toCurrency
+ * @property User                            $user
+ * @property null|UserGroup                  $userGroup
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property string|null $deleted_at
- * @property int $user_id
- * @property int $from_currency_id
- * @property int $to_currency_id
- * @property Carbon $date
- * @property string $rate
- * @property string|null $user_rate
- * @property-read TransactionCurrency $fromCurrency
- * @property-read TransactionCurrency $toCurrency
- * @property-read User $user
- * @method static Builder|CurrencyExchangeRate newModelQuery()
- * @method static Builder|CurrencyExchangeRate newQuery()
- * @method static Builder|CurrencyExchangeRate query()
- * @method static Builder|CurrencyExchangeRate whereCreatedAt($value)
- * @method static Builder|CurrencyExchangeRate whereDate($value)
- * @method static Builder|CurrencyExchangeRate whereDeletedAt($value)
- * @method static Builder|CurrencyExchangeRate whereFromCurrencyId($value)
- * @method static Builder|CurrencyExchangeRate whereId($value)
- * @method static Builder|CurrencyExchangeRate whereRate($value)
- * @method static Builder|CurrencyExchangeRate whereToCurrencyId($value)
- * @method static Builder|CurrencyExchangeRate whereUpdatedAt($value)
- * @method static Builder|CurrencyExchangeRate whereUserId($value)
- * @method static Builder|CurrencyExchangeRate whereUserRate($value)
- * @mixin Eloquent
- * @property int|null $user_group_id
- * @method static Builder|CurrencyExchangeRate whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereFromCurrencyId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereRate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereToCurrencyId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate whereUserRate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|CurrencyExchangeRate withoutTrashed()
  */
-class CurrencyExchangeRate extends Model
+final class CurrencyExchangeRate extends Model
 {
-    /** @var array Convert these fields to other data types */
-    protected $casts
-                        = [
-            'created_at'       => 'datetime',
-            'updated_at'       => 'datetime',
-            'user_id'          => 'int',
-            'from_currency_id' => 'int',
-            'to_currency_id'   => 'int',
-            'date'             => 'datetime',
-        ];
-    protected $fillable = ['user_id', 'from_currency_id', 'to_currency_id', 'date', 'rate'];
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
+    use SoftDeletes;
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
+    #[Override]
+    protected $fillable = ['user_id', 'user_group_id', 'from_currency_id', 'to_currency_id', 'date', 'date_tz', 'rate'];
+
     public function fromCurrency(): BelongsTo
     {
         return $this->belongsTo(TransactionCurrency::class, 'from_currency_id');
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
+    public function fromCurrencyId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function rate(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
     public function toCurrency(): BelongsTo
     {
         return $this->belongsTo(TransactionCurrency::class, 'to_currency_id');
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
+    public function toCurrencyId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /**
-     * @return Attribute
-     */
-    protected function rate(): Attribute
+    public function userGroup(): BelongsTo
     {
-        return Attribute::make(
-            get: fn ($value) => (string) $value,
-        );
+        return $this->belongsTo(UserGroup::class);
     }
 
-    /**
-     * @return Attribute
-     */
-    protected function userRate(): Attribute
+    public function userRate(): Attribute
     {
-        return Attribute::make(
-            get: fn ($value) => (string) $value,
-        );
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
+            'created_at'       => 'datetime',
+            'updated_at'       => 'datetime',
+            'user_id'          => 'integer',
+            'user_group_id'    => 'integer',
+            'from_currency_id' => 'integer',
+            'to_currency_id'   => 'integer',
+            'date'             => SeparateTimezoneCaster::class,
+            'rate'             => 'string',
+            'user_rate'        => 'string',
+        ];
     }
 }

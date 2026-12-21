@@ -38,31 +38,27 @@ use Illuminate\View\View;
 /**
  * Class IndexController
  */
-class IndexController extends Controller
+final class IndexController extends Controller
 {
     use RuleManagement;
 
     private RuleGroupRepositoryInterface $ruleGroupRepos;
-    private RuleRepositoryInterface      $ruleRepos;
+    private RuleRepositoryInterface $ruleRepos;
 
     /**
      * RuleController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.rules'));
-                app('view')->share('mainTitleIcon', 'fa-random');
-                $this->ruleGroupRepos = app(RuleGroupRepositoryInterface::class);
-                $this->ruleRepos      = app(RuleRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.rules'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
+            $this->ruleGroupRepos = app(RuleGroupRepositoryInterface::class);
+            $this->ruleRepos      = app(RuleRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
@@ -70,35 +66,23 @@ class IndexController extends Controller
      *
      * @return Factory|View
      */
-    public function index()
+    public function index(): Factory|\Illuminate\Contracts\View\View
     {
         $this->createDefaultRuleGroup();
         $this->ruleGroupRepos->resetOrder();
         $ruleGroups = $this->ruleGroupRepos->getAllRuleGroupsWithRules(null);
 
-        return view('rules.index', compact('ruleGroups'));
+        return view('rules.index', ['ruleGroups' => $ruleGroups]);
     }
 
-    /**
-     * @param  Request  $request
-     * @param  Rule  $rule
-     * @param  RuleGroup  $ruleGroup
-     *
-     * @return JsonResponse
-     */
     public function moveRule(Request $request, Rule $rule, RuleGroup $ruleGroup): JsonResponse
     {
-        $order = (int)$request->get('order');
-        $this->ruleRepos->moveRule($rule, $ruleGroup, (int)$order);
+        $order = (int) $request->input('order');
+        $this->ruleRepos->moveRule($rule, $ruleGroup, $order);
 
-        return response()->json([]);
+        return response()->json();
     }
 
-    /**
-     * @param  Rule  $rule
-     *
-     * @return RedirectResponse
-     */
     public function search(Rule $rule): RedirectResponse
     {
         $route = route('search.index');

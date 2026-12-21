@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RuleGroupTransformer.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -28,31 +29,22 @@ use FireflyIII\Models\RuleGroup;
 /**
  * Class RuleGroupTransformer
  */
-class RuleGroupTransformer extends AbstractTransformer
+final class RuleGroupTransformer extends AbstractTransformer
 {
     /**
      * Transform the rule group
-     *
-     * @param  RuleGroup  $ruleGroup
-     *
-     * @return array
      */
     public function transform(RuleGroup $ruleGroup): array
     {
         return [
-            'id'          => (int)$ruleGroup->id,
+            'id'          => $ruleGroup->id,
             'created_at'  => $ruleGroup->created_at->toAtomString(),
             'updated_at'  => $ruleGroup->updated_at->toAtomString(),
             'title'       => $ruleGroup->title,
             'description' => $ruleGroup->description,
             'order'       => $ruleGroup->order,
             'active'      => $ruleGroup->active,
-            'links'       => [
-                [
-                    'rel' => 'self',
-                    'uri' => '/rule_groups/'.$ruleGroup->id,
-                ],
-            ],
+            'links'       => [['rel' => 'self', 'uri' => '/rule_groups/'.$ruleGroup->id]],
         ];
     }
 }

@@ -24,79 +24,88 @@ declare(strict_types=1);
 
 namespace FireflyIII\Notifications\Admin;
 
+use FireflyIII\Notifications\Notifiables\OwnerNotifiable;
+use FireflyIII\Notifications\ReturnsAvailableChannels;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Messages\SlackMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\Log;
+use NotificationChannels\Pushover\PushoverMessage;
 
 /**
  * Class VersionCheckResult
- *
  */
-class VersionCheckResult extends Notification
+final class VersionCheckResult extends Notification
 {
     use Queueable;
 
-    private string $message;
+    public function __construct(
+        private string $message,
+    ) {}
 
     /**
-     * Create a new notification instance.
-     *
-     * @return void
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function __construct(string $message)
+    public function toArray(OwnerNotifiable $notifiable): array
     {
-        $this->message = $message;
+        return [];
     }
 
     /**
-     * Get the array representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return array
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toArray($notifiable)
+    public function toMail(OwnerNotifiable $notifiable): MailMessage
     {
-        return [
-            //
-        ];
-    }
-
-    /**
-     * Get the mail representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return MailMessage
-     */
-    public function toMail($notifiable)
-    {
-        return (new MailMessage())
+        return new MailMessage()
             ->markdown('emails.new-version', ['message' => $this->message])
-            ->subject((string)trans('email.new_version_email_subject'));
+            ->subject((string) trans('email.new_version_email_subject'))
+        ;
+    }
+
+    //    /**
+    //     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+    //     */
+    //    public function toNtfy(OwnerNotifiable $notifiable): Message
+    //    {
+    //        Log::debug('Now in toNtfy() for VersionCheckResult');
+    //        $settings = ReturnsSettings::getSettings('ntfy', 'owner', null);
+    //        $message  = new Message();
+    //        $message->topic($settings['ntfy_topic']);
+    //        $message->title((string) trans('email.new_version_email_subject'));
+    //        $message->body($this->message);
+    //
+    //        return $message;
+    //    }
+
+    /**
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+     */
+    public function toPushover(OwnerNotifiable $notifiable): PushoverMessage
+    {
+        Log::debug('Now in toPushover() for VersionCheckResult');
+
+        return PushoverMessage::create($this->message)->title((string) trans('email.new_version_email_subject'));
     }
 
     /**
-     * Get the Slack representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return SlackMessage
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toSlack($notifiable)
+    public function toSlack(OwnerNotifiable $notifiable): SlackMessage
     {
-        return (new SlackMessage())->content($this->message)
-                                   ->attachment(function ($attachment) {
-                                       $attachment->title('Firefly III @ GitHub', 'https://github.com/firefly-iii/firefly-iii/releases');
-                                   });
+        return new SlackMessage()
+            ->content($this->message)
+            ->attachment(static function ($attachment): void {
+                $attachment->title('Firefly III @ GitHub', 'https://github.com/firefly-iii/firefly-iii/releases');
+            })
+        ;
     }
 
     /**
-     * Get the notification's delivery channels.
-     *
-     * @param  mixed  $notifiable
-     * @return array
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function via($notifiable)
+    public function via(OwnerNotifiable $notifiable): array
     {
-        return ['mail', 'slack'];
+        return ReturnsAvailableChannels::returnChannels('owner');
     }
 }

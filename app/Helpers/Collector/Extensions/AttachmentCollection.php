@@ -27,37 +27,422 @@ namespace FireflyIII\Helpers\Collector\Extensions;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Models\Attachment;
 use FireflyIII\Models\TransactionJournal;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait AttachmentCollection
  */
 trait AttachmentCollection
 {
-    /**
-     * @param  string  $name
-     * @return GroupCollectorInterface
-     */
     public function attachmentNameContains(string $name): GroupCollectorInterface
     {
         $this->hasAttachments();
         $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($name): bool {
+
+        /**
+         * @param array $object
+         *
+         * @return bool
+         */
+        $filter              = static function (array $object) use ($name): bool {
             /** @var array $transaction */
             foreach ($object['transactions'] as $transaction) {
                 /** @var array $attachment */
                 foreach ($transaction['attachments'] as $attachment) {
-                    $result = str_contains(strtolower($attachment['filename']), strtolower($name)) || str_contains(
-                        strtolower($attachment['title']),
-                        strtolower($name)
-                    );
-                    if (true === $result) {
+                    $result = str_contains(strtolower((string) $attachment['filename']), strtolower($name)) || str_contains(strtolower((string) $attachment['title']), strtolower($name));
+                    if ($result) {
                         return true;
                     }
                 }
             }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNameDoesNotContain(string $name): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+
+        /**
+         * @param array $object
+         *
+         * @return bool
+         *
+         * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+         */
+        $filter              = static function (array $object) use ($name): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    $result = !str_contains(strtolower((string) $attachment['filename']), strtolower($name)) && !str_contains(strtolower((string) $attachment['title']), strtolower($name));
+                    if ($result) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNameDoesNotEnd(string $name): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+
+        /**
+         * @param array $object
+         *
+         * @return bool
+         *
+         * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+         */
+        $filter              = static function (array $object) use ($name): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    $result = !str_ends_with(strtolower((string) $attachment['filename']), strtolower($name)) && !str_ends_with(strtolower((string) $attachment['title']), strtolower($name));
+                    if ($result) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNameDoesNotStart(string $name): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+
+        /**
+         * @param array $object
+         *
+         * @return bool
+         *
+         * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+         */
+        $filter              = static function (array $object) use ($name): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    $result = !str_starts_with(strtolower((string) $attachment['filename']), strtolower($name)) && !str_starts_with(strtolower((string) $attachment['title']), strtolower($name));
+                    if ($result) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNameEnds(string $name): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($name): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    $result = str_ends_with(strtolower((string) $attachment['filename']), strtolower($name)) || str_ends_with(strtolower((string) $attachment['title']), strtolower($name));
+                    if ($result) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNameIs(string $name): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($name): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    $result = $attachment['filename'] === $name || $attachment['title'] === $name;
+                    if ($result) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNameIsNot(string $name): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($name): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    $result = $attachment['filename'] !== $name && $attachment['title'] !== $name;
+                    if ($result) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNameStarts(string $name): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($name): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    $result = str_starts_with(strtolower((string) $attachment['filename']), strtolower($name)) || str_starts_with(strtolower((string) $attachment['title']), strtolower($name));
+                    if ($result) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNotesAre(string $value): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    /** @var null|Attachment $object */
+                    $object = auth()->user()->attachments()->find($attachment['id']);
+                    $notes  = (string) $object?->notes()->first()?->text;
+                    if ('' !== $notes && $notes === $value) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNotesAreNot(string $value): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    /** @var null|Attachment $object */
+                    $object = auth()->user()->attachments()->find($attachment['id']);
+                    $notes  = (string) $object?->notes()->first()?->text;
+                    if ('' !== $notes && $notes !== $value) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNotesContains(string $value): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    /** @var null|Attachment $object */
+                    $object = auth()->user()->attachments()->find($attachment['id']);
+                    $notes  = (string) $object?->notes()->first()?->text;
+                    if ('' !== $notes && str_contains(strtolower($notes), strtolower($value))) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNotesDoNotContain(string $value): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    /** @var null|Attachment $object */
+                    $object = auth()->user()->attachments()->find($attachment['id']);
+                    $notes  = (string) $object?->notes()->first()?->text;
+                    if ('' !== $notes && !str_contains(strtolower($notes), strtolower($value))) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNotesDoNotEnd(string $value): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    /** @var null|Attachment $object */
+                    $object = auth()->user()->attachments()->find($attachment['id']);
+                    $notes  = (string) $object?->notes()->first()?->text;
+
+                    if ('' !== $notes && !str_ends_with(strtolower($notes), strtolower($value))) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNotesDoNotStart(string $value): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    /** @var null|Attachment $object */
+                    $object = auth()->user()->attachments()->find($attachment['id']);
+                    $notes  = (string) $object?->notes()->first()?->text;
+                    if ('' !== $notes && !str_starts_with(strtolower($notes), strtolower($value))) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNotesEnds(string $value): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    /** @var null|Attachment $object */
+                    $object = auth()->user()->attachments()->find($attachment['id']);
+                    $notes  = (string) $object?->notes()->first()?->text;
+                    if ('' !== $notes && str_ends_with(strtolower($notes), strtolower($value))) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
+    public function attachmentNotesStarts(string $value): GroupCollectorInterface
+    {
+        $this->hasAttachments();
+        $this->withAttachmentInformation();
+        $filter              = static function (array $object) use ($value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                /** @var array $attachment */
+                foreach ($transaction['attachments'] as $attachment) {
+                    /** @var null|Attachment $object */
+                    $object = auth()->user()->attachments()->find($attachment['id']);
+                    $notes  = (string) $object?->notes()->first()?->text;
+                    if ('' !== $notes && str_starts_with(strtolower($notes), strtolower($value))) {
+                        return true;
+                    }
+                }
+            }
+
             return false;
         };
         $this->postFilters[] = $filter;
@@ -67,8 +452,6 @@ trait AttachmentCollection
 
     /**
      * Has attachments
-     *
-     * @return GroupCollectorInterface
      */
     public function hasAttachments(): GroupCollectorInterface
     {
@@ -76,6 +459,40 @@ trait AttachmentCollection
         $this->joinAttachmentTables();
         $this->query->whereNotNull('attachments.attachable_id');
         $this->query->whereNull('attachments.deleted_at');
+
+        return $this;
+    }
+
+    /**
+     * Has attachments
+     */
+    public function hasNoAttachments(): GroupCollectorInterface
+    {
+        Log::debug('Add filter on no attachments.');
+
+        $list = Attachment::query()
+            ->leftJoin('transaction_journals', 'attachments.attachable_id', '=', 'transaction_journals.id')
+            ->where('attachments.attachable_type', TransactionJournal::class)
+            ->whereNull('attachments.deleted_at')
+            ->where('transaction_journals.user_id', $this->user->id)
+            ->get(['attachments.attachable_id'])
+            ->pluck('attachable_id')
+            ->toArray()
+        ;
+
+        $this->query->whereNotIn('transaction_journals.id', $list);
+
+        return $this;
+    }
+
+    public function withAttachmentInformation(): GroupCollectorInterface
+    {
+        $this->fields[] = 'attachments.id as attachment_id';
+        $this->fields[] = 'attachments.filename as attachment_filename';
+        $this->fields[] = 'attachments.title as attachment_title';
+        $this->fields[] = 'attachments.deleted_at as attachment_deleted_at';
+        $this->fields[] = 'attachments.uploaded as attachment_uploaded';
+        $this->joinAttachmentTables();
 
         return $this;
     }
@@ -89,458 +506,13 @@ trait AttachmentCollection
             // join some extra tables:
             $this->hasJoinedAttTables = true;
             $this->query->leftJoin('attachments', 'attachments.attachable_id', '=', 'transaction_journals.id')
-                        ->where(
-                            static function (EloquentBuilder $q1) {
-                                $q1->where('attachments.attachable_type', TransactionJournal::class);
-                                //$q1->where('attachments.uploaded', true);
-                                $q1->orWhereNull('attachments.attachable_type');
-                            }
-                        );
+                ->where(static function (EloquentBuilder $q1): void {
+                    $q1->where('attachments.attachable_type', TransactionJournal::class);
+                    // $q1->where('attachments.uploaded', true);
+                    // $q1->whereNull('attachments.deleted_at');
+                    $q1->orWhereNull('attachments.attachable_type');
+                })
+            ;
         }
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function withAttachmentInformation(): GroupCollectorInterface
-    {
-        $this->fields[] = 'attachments.id as attachment_id';
-        $this->fields[] = 'attachments.filename as attachment_filename';
-        $this->fields[] = 'attachments.title as attachment_title';
-        $this->fields[] = 'attachments.uploaded as attachment_uploaded';
-        $this->joinAttachmentTables();
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $name
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNameDoesNotContain(string $name): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($name): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    $result = !str_contains(strtolower($attachment['filename']), strtolower($name)) && !str_contains(
-                        strtolower($attachment['title']),
-                        strtolower($name)
-                    );
-                    if (true === $result) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $name
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNameDoesNotEnd(string $name): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($name): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    $result = !str_ends_with(strtolower($attachment['filename']), strtolower($name)) && !str_ends_with(
-                        strtolower($attachment['title']),
-                        strtolower($name)
-                    );
-                    if (true === $result) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $name
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNameDoesNotStart(string $name): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($name): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    $result = !str_starts_with(strtolower($attachment['filename']), strtolower($name)) && !str_starts_with(
-                        strtolower($attachment['title']),
-                        strtolower($name)
-                    );
-                    if (true === $result) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $name
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNameEnds(string $name): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($name): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    $result = str_ends_with(strtolower($attachment['filename']), strtolower($name)) || str_ends_with(
-                        strtolower($attachment['title']),
-                        strtolower($name)
-                    );
-                    if (true === $result) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $name
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNameIs(string $name): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($name): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    $result = $attachment['filename'] === $name || $attachment['title'] === $name;
-                    if (true === $result) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $name
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNameIsNot(string $name): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($name): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    $result = $attachment['filename'] !== $name && $attachment['title'] !== $name;
-                    if (true === $result) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $name
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNameStarts(string $name): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($name): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    $result = str_starts_with(strtolower($attachment['filename']), strtolower($name)) || str_starts_with(
-                        strtolower($attachment['title']),
-                        strtolower($name)
-                    );
-                    if (true === $result) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $value
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNotesAre(string $value): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($value): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    /** @var Attachment|null $object */
-                    $object = auth()->user()->attachments()->find($attachment['id']);
-                    $notes  = (string)$object?->notes()->first()?->text;
-                    return $notes !== '' && $notes === $value;
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $value
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNotesAreNot(string $value): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($value): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    /** @var Attachment|null $object */
-                    $object = auth()->user()->attachments()->find($attachment['id']);
-                    $notes  = (string)$object?->notes()->first()?->text;
-                    return $notes !== '' && $notes !== $value;
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $value
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNotesContains(string $value): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($value): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    /** @var Attachment|null $object */
-                    $object = auth()->user()->attachments()->find($attachment['id']);
-                    $notes  = (string)$object?->notes()->first()?->text;
-                    return $notes !== '' && str_contains(strtolower($notes), strtolower($value));
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $value
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNotesDoNotContain(string $value): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($value): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    /** @var Attachment|null $object */
-                    $object = auth()->user()->attachments()->find($attachment['id']);
-                    $notes  = (string)$object?->notes()->first()?->text;
-                    return $notes !== '' && !str_contains(strtolower($notes), strtolower($value));
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $value
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNotesDoNotEnd(string $value): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($value): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    /** @var Attachment|null $object */
-                    $object = auth()->user()->attachments()->find($attachment['id']);
-                    $notes  = (string)$object?->notes()->first()?->text;
-                    return $notes !== '' && !str_ends_with(strtolower($notes), strtolower($value));
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $value
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNotesDoNotStart(string $value): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($value): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    /** @var Attachment|null $object */
-                    $object = auth()->user()->attachments()->find($attachment['id']);
-                    $notes  = (string)$object?->notes()->first()?->text;
-                    return $notes !== '' && !str_starts_with(strtolower($notes), strtolower($value));
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $value
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNotesEnds(string $value): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($value): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    /** @var Attachment|null $object */
-                    $object = auth()->user()->attachments()->find($attachment['id']);
-                    $notes  = (string)$object?->notes()->first()?->text;
-                    return $notes !== '' && str_ends_with(strtolower($notes), strtolower($value));
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * @param  string  $value
-     * @return GroupCollectorInterface
-     */
-    public function attachmentNotesStarts(string $value): GroupCollectorInterface
-    {
-        $this->hasAttachments();
-        $this->withAttachmentInformation();
-        $filter              = function (int $index, array $object) use ($value): bool {
-            /** @var array $transaction */
-            foreach ($object['transactions'] as $transaction) {
-                /** @var array $attachment */
-                foreach ($transaction['attachments'] as $attachment) {
-                    /** @var Attachment|null $object */
-                    $object = auth()->user()->attachments()->find($attachment['id']);
-                    $notes  = (string)$object?->notes()->first()?->text;
-                    return $notes !== '' && str_starts_with(strtolower($notes), strtolower($value));
-                }
-            }
-            return false;
-        };
-        $this->postFilters[] = $filter;
-
-        return $this;
-    }
-
-    /**
-     * Has attachments
-     *
-     * @return GroupCollectorInterface
-     */
-    public function hasNoAttachments(): GroupCollectorInterface
-    {
-        Log::debug('Add filter on no attachments.');
-        $this->joinAttachmentTables();
-
-        $this->query->where(function (Builder $q1) {
-            $q1
-                ->whereNull('attachments.attachable_id')
-                ->orWhere(function (Builder $q2) {
-                    $q2
-                        ->whereNotNull('attachments.attachable_id')
-                        ->whereNotNull('attachments.deleted_at');
-                    // id is not null
-                    // deleted at is not null.
-                });
-        });
-
-
-        return $this;
     }
 }

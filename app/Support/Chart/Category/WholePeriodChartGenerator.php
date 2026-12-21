@@ -1,4 +1,5 @@
 <?php
+
 /**
  * WholePeriodChartGenerator.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,78 +25,81 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Chart\Category;
 
 use Carbon\Carbon;
-use FireflyIII\Models\AccountType;
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Models\Category;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Category\OperationsRepositoryInterface;
+use FireflyIII\Support\Facades\Navigation;
+use FireflyIII\Support\Facades\Steam;
 use Illuminate\Support\Collection;
 
 /**
  * Class WholePeriodChartGenerator
  */
-class WholePeriodChartGenerator
+final class WholePeriodChartGenerator
 {
-    /**
-     * @param  Category  $category
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return array
-     */
+    public bool $convertToPrimary;
+
     public function generate(Category $category, Carbon $start, Carbon $end): array
     {
-        $collection = new Collection([$category]);
+        $collection        = new Collection()->push($category);
 
         /** @var OperationsRepositoryInterface $opsRepository */
-        $opsRepository = app(OperationsRepositoryInterface::class);
+        $opsRepository     = app(OperationsRepositoryInterface::class);
 
         /** @var AccountRepositoryInterface $accountRepository */
         $accountRepository = app(AccountRepositoryInterface::class);
 
-        $types     = [AccountType::DEFAULT, AccountType::ASSET, AccountType::LOAN, AccountType::DEBT, AccountType::MORTGAGE];
-        $accounts  = $accountRepository->getAccountsByType($types);
-        $step      = $this->calculateStep($start, $end);
-        $chartData = [];
-        $spent     = [];
-        $earned    = [];
+        $types             = [
+            AccountTypeEnum::DEFAULT->value,
+            AccountTypeEnum::ASSET->value,
+            AccountTypeEnum::LOAN->value,
+            AccountTypeEnum::DEBT->value,
+            AccountTypeEnum::MORTGAGE->value,
+        ];
+        $accounts          = $accountRepository->getAccountsByType($types);
+        $step              = $this->calculateStep($start, $end);
+        $chartData         = [];
+        $spent             = [];
+        $earned            = [];
 
-        $current = clone $start;
+        $current           = clone $start;
 
         while ($current <= $end) {
             $key          = $current->format('Y-m-d');
-            $currentEnd   = app('navigation')->endOfPeriod($current, $step);
+            $currentEnd   = Navigation::endOfPeriod($current, $step);
             $spent[$key]  = $opsRepository->sumExpenses($current, $currentEnd, $accounts, $collection);
             $earned[$key] = $opsRepository->sumIncome($current, $currentEnd, $accounts, $collection);
-            $current      = app('navigation')->addPeriod($current, $step, 0);
+            $current      = Navigation::addPeriod($current, $step);
         }
 
-        $currencies = $this->extractCurrencies($spent) + $this->extractCurrencies($earned);
+        $currencies        = $this->extractCurrencies($spent) + $this->extractCurrencies($earned);
 
         // generate chart data (for each currency)
         /** @var array $currency */
         foreach ($currencies as $currency) {
-            $code                                     = $currency['currency_code'];
-            $name                                     = $currency['currency_name'];
-            $chartData[sprintf('spent-in-%s', $code)] = [
-                'label'           => (string)trans('firefly.box_spent_in_currency', ['currency' => $name]),
+            $code                                      = $currency['currency_code'];
+            $name                                      = $currency['currency_name'];
+            $chartData[sprintf('spent-in-%s', $code)]  = [
+                'label'           => (string) trans('firefly.box_spent_in_currency', ['currency' => $name]),
                 'entries'         => [],
                 'type'            => 'bar',
                 'backgroundColor' => 'rgba(219, 68, 55, 0.5)', // red
             ];
 
             $chartData[sprintf('earned-in-%s', $code)] = [
-                'label'           => (string)trans('firefly.box_earned_in_currency', ['currency' => $name]),
+                'label'           => (string) trans('firefly.box_earned_in_currency', ['currency' => $name]),
                 'entries'         => [],
                 'type'            => 'bar',
                 'backgroundColor' => 'rgba(0, 141, 76, 0.5)', // green
             ];
         }
 
-        $current = clone $start;
+        $current           = clone $start;
 
         while ($current <= $end) {
-            $key   = $current->format('Y-m-d');
-            $label = app('navigation')->periodShow($current, $step);
+            $key     = $current->format('Y-m-d');
+            $label   = Navigation::periodShow($current, $step);
 
             /** @var array $currency */
             foreach ($currencies as $currency) {
@@ -105,10 +109,10 @@ class WholePeriodChartGenerator
                 $earnedInfoKey                                = sprintf('earned-in-%s', $code);
                 $spentAmount                                  = $spent[$key][$currencyId]['sum'] ?? '0';
                 $earnedAmount                                 = $earned[$key][$currencyId]['sum'] ?? '0';
-                $chartData[$spentInfoKey]['entries'][$label]  = app('steam')->bcround($spentAmount, $currency['currency_decimal_places']);
-                $chartData[$earnedInfoKey]['entries'][$label] = app('steam')->bcround($earnedAmount, $currency['currency_decimal_places']);
+                $chartData[$spentInfoKey]['entries'][$label]  = Steam::bcround($spentAmount, $currency['currency_decimal_places']);
+                $chartData[$earnedInfoKey]['entries'][$label] = Steam::bcround($earnedAmount, $currency['currency_decimal_places']);
             }
-            $current = app('navigation')->addPeriod($current, $step, 0);
+            $current = Navigation::addPeriod($current, $step);
         }
 
         return $chartData;
@@ -116,16 +120,11 @@ class WholePeriodChartGenerator
 
     /**
      * TODO this method is duplicated
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return string
      */
-    protected function calculateStep(Carbon $start, Carbon $end): string
+    private function calculateStep(Carbon $start, Carbon $end): string
     {
         $step   = '1D';
-        $months = $start->diffInMonths($end);
+        $months = $start->diffInMonths($end, true);
         if ($months > 3) {
             $step = '1W';
         }
@@ -133,7 +132,7 @@ class WholePeriodChartGenerator
             $step = '1M';
         }
         if ($months > 100) {
-            $step = '1Y';
+            return '1Y';
         }
 
         return $step;
@@ -142,17 +141,13 @@ class WholePeriodChartGenerator
     /**
      * Loop array of spent/earned info, and extract which currencies are present.
      * Key is the currency ID.
-     *
-     * @param  array  $array
-     *
-     * @return array
      */
     private function extractCurrencies(array $array): array
     {
         $return = [];
         foreach ($array as $block) {
             foreach ($block as $currencyId => $currencyRow) {
-                $return[$currencyId] = $return[$currencyId] ?? [
+                $return[$currencyId] ??= [
                     'currency_id'             => $currencyId,
                     'currency_name'           => $currencyRow['currency_name'],
                     'currency_symbol'         => $currencyRow['currency_symbol'],

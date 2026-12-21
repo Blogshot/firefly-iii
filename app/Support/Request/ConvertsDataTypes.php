@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ConvertsDataTypes.php
  * Copyright (c) 2020 james@firefly-iii.org
@@ -24,21 +25,79 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Request;
 
 use Carbon\Carbon;
+use Carbon\Exceptions\InvalidDateException;
 use Carbon\Exceptions\InvalidFormatException;
-use Log;
+use FireflyIII\Models\UserGroup;
+use FireflyIII\Repositories\Account\AccountRepositoryInterface;
+use FireflyIII\Support\Facades\Steam;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+
+use function Safe\preg_replace;
 
 /**
  * Trait ConvertsDataTypes
+ *
+ * @method UserGroup validateUserGroup(Request $request)
  */
 trait ConvertsDataTypes
 {
+    private array $characters = [
+        "\0", // NUL
+        "\f", // form feed
+        "\v", // vertical tab
+        "\u{0001}", // start of heading
+        "\u{0002}", // start of text
+        "\u{0003}", // end of text
+        "\u{0004}", // end of transmission
+        "\u{0005}", // enquiry
+        "\u{0006}", // ACK
+        "\u{0007}", // BEL
+        "\u{0008}", // backspace
+        "\u{000E}", // shift out
+        "\u{000F}", // shift in
+        "\u{0010}", // data link escape
+        "\u{0011}", // DC1
+        "\u{0012}", // DC2
+        "\u{0013}", // DC3
+        "\u{0014}", // DC4
+        "\u{0015}", // NAK
+        "\u{0016}", // SYN
+        "\u{0017}", // ETB
+        "\u{0018}", // CAN
+        "\u{0019}", // EM
+        "\u{001A}", // SUB
+        "\u{001B}", // escape
+        "\u{001C}", // file separator
+        "\u{001D}", // group separator
+        "\u{001E}", // record separator
+        "\u{001F}", // unit separator
+        "\u{007F}", // DEL
+        "\u{00A0}", // non-breaking space
+        "\u{1680}", // ogham space mark
+        "\u{180E}", // mongolian vowel separator
+        "\u{2000}", // en quad
+        "\u{2001}", // em quad
+        "\u{2002}", // en space
+        "\u{2003}", // em space
+        "\u{2004}", // three-per-em space
+        "\u{2005}", // four-per-em space
+        "\u{2006}", // six-per-em space
+        "\u{2007}", // figure space
+        "\u{2008}", // punctuation space
+        "\u{2009}", // thin space
+        "\u{200A}", // hair space
+        "\u{200B}", // zero width space
+        "\u{202F}", // narrow no-break space
+        "\u{3000}", // ideographic space
+        "\u{FEFF}", // zero width no -break space
+        "\r", // carriage return
+    ];
+
     /**
      * Abstract method that always exists in the Request classes that use this
      * trait, OR a stub needs to be added by any other class that uses this train.
-     *
-     * @param  string  $key
-     * @param  mixed|null  $default
-     * @return mixed
      */
     abstract public function get(string $key, mixed $default = null): mixed;
 
@@ -47,121 +106,187 @@ trait ConvertsDataTypes
      * trait, OR a stub needs to be added by any other class that uses this train.
      *
      * @param mixed $key
+     *
      * @return mixed
      */
     abstract public function has($key);
-    /**
-     * Return integer value.
-     *
-     * @param  string  $field
-     *
-     * @return int
-     */
-    public function convertInteger(string $field): int
+
+    abstract public function post($key = null, $default = null);
+
+    public function clearIban(?string $string): ?string
     {
-        return (int)$this->get($field);
+        $string = $this->clearString($string);
+
+        return Steam::filterSpaces($string);
     }
 
-    /**
-     * Return string value.
-     *
-     * @param  string  $field
-     *
-     * @return string
-     */
-    public function convertString(string $field): string
+    public function clearString(?string $string): ?string
     {
-        return $this->clearString((string)($this->get($field) ?? ''), false);
-    }
+        $string = $this->clearStringKeepNewlines($string);
 
-    /**
-     * @param  string|null  $string
-     * @param  bool  $keepNewlines
-     *
-     * @return string|null
-     */
-    public function clearString(?string $string, bool $keepNewlines = true): ?string
-    {
         if (null === $string) {
             return null;
         }
-        $search       = [
-            "\0", // NUL
-            "\f", // form feed
-            "\v", // vertical tab
-            "\u{0001}", // start of heading
-            "\u{0002}", // start of text
-            "\u{0003}", // end of text
-            "\u{0004}", // end of transmission
-            "\u{0005}", // enquiry
-            "\u{0006}", // ACK
-            "\u{0007}", // BEL
-            "\u{0008}", // backspace
-            "\u{000E}", // shift out
-            "\u{000F}", // shift in
-            "\u{0010}", // data link escape
-            "\u{0011}", // DC1
-            "\u{0012}", // DC2
-            "\u{0013}", // DC3
-            "\u{0014}", // DC4
-            "\u{0015}", // NAK
-            "\u{0016}", // SYN
-            "\u{0017}", // ETB
-            "\u{0018}", // CAN
-            "\u{0019}", // EM
-            "\u{001A}", // SUB
-            "\u{001B}", // escape
-            "\u{001C}", // file separator
-            "\u{001D}", // group separator
-            "\u{001E}", // record separator
-            "\u{001F}", // unit separator
-            "\u{007F}", // DEL
-            "\u{00A0}", // non-breaking space
-            "\u{1680}", // ogham space mark
-            "\u{180E}", // mongolian vowel separator
-            "\u{2000}", // en quad
-            "\u{2001}", // em quad
-            "\u{2002}", // en space
-            "\u{2003}", // em space
-            "\u{2004}", // three-per-em space
-            "\u{2005}", // four-per-em space
-            "\u{2006}", // six-per-em space
-            "\u{2007}", // figure space
-            "\u{2008}", // punctuation space
-            "\u{2009}", // thin space
-            "\u{200A}", // hair space
-            "\u{200B}", // zero width space
-            "\u{202F}", // narrow no-break space
-            "\u{3000}", // ideographic space
-            "\u{FEFF}", // zero width no -break space
-        ];
-        $replace      = "\x20"; // plain old normal space
-        $string       = str_replace($search, $replace, $string);
-        $secondSearch = $keepNewlines ? ["\r"] : ["\r", "\n", "\t", "\036", "\025"];
-        $string       = str_replace($secondSearch, '', $string);
+        if ('' === $string) {
+            return '';
+        }
 
-        // clear zalgo text (TODO also in API v2)
-        $string = preg_replace('/\pM/u', '', $string);
+        // then remove newlines too:
+        $string = str_replace(["\r", "\n", "\t", "\036", "\025"], '', $string);
 
         return trim($string);
     }
 
-    /**
-     * Return string value with newlines.
-     *
-     * @param  string  $field
-     *
-     * @return string
-     */
-    public function stringWithNewlines(string $field): string
+    public function clearStringKeepNewlines(?string $string): ?string
     {
-        return $this->clearString((string)($this->get($field) ?? ''));
+        if (null === $string) {
+            return null;
+        }
+        if ('' === $string) {
+            return '';
+        }
+        $string = str_replace($this->characters, "\x20", $string);
+
+        // clear zalgo text (TODO also in API v2)
+        $string = preg_replace('/(\pM{2})\pM+/u', '\1', $string);
+
+        return trim($string);
+    }
+
+    public function convertFilterParameters(string $field, string $class): array
+    {
+        $parameter       = request()->query->all($field);
+
+        if (0 === count($parameter)) {
+            return [];
+        }
+        $shortClass      = str_replace('FireflyIII\Models\\', '', $class);
+        $validParameters = config(sprintf('firefly.allowed_filter_parameters.%s', $shortClass));
+        $return          = [];
+        foreach ($parameter as $key => $search) {
+            if (in_array($key, $validParameters, true) && strlen((string) $search) <= 50) {
+                $return[$key] = trim((string) $search);
+            }
+        }
+
+        return $return;
+    }
+
+    public function convertIban(string $field): string
+    {
+        return Steam::filterSpaces($this->convertString($field));
     }
 
     /**
-     * @param  mixed  $array
+     * Return integer value.
+     */
+    public function convertInteger(string $field): int
+    {
+        return (int) $this->get($field);
+    }
+
+    public function convertIntegerPost(string $field): int
+    {
+        return (int) $this->post($field);
+    }
+
+    public function convertSortParameters(string $field, string $class): array
+    {
+        // assume this all works, because the validator would have caught any errors.
+        $parameter      = (string) request()->query->get($field);
+        if ('' === $parameter) {
+            return [];
+        }
+        $parts          = explode(',', $parameter);
+        $sortParameters = [];
+        foreach ($parts as $part) {
+            $part             = trim($part);
+            $direction        = 'asc';
+            if ('-' === $part[0]) {
+                $part      = substr($part, 1);
+                $direction = 'desc';
+            }
+            $sortParameters[] = [$part, $direction];
+        }
+
+        return $sortParameters;
+    }
+
+    /**
+     * Return string value.
+     */
+    public function convertString(string $field, string $default = ''): string
+    {
+        $entry = $this->get($field);
+        if (true === $entry) {
+            $entry = 'true';
+        }
+        if (!is_scalar($entry)) {
+            return $default;
+        }
+
+        return (string) $this->clearString((string) $entry);
+    }
+
+    public function convertStringPost(string $field, string $default = ''): string
+    {
+        $entry = $this->post($field);
+        if (true === $entry) {
+            $entry = 'true';
+        }
+        if (!is_scalar($entry)) {
+            return $default;
+        }
+
+        return (string) $this->clearString((string) $entry);
+    }
+
+    /**
+     * TODO duplicate, see SelectTransactionsRequest
      *
-     * @return array|null
+     * Validate list of accounts. This one is for V2 endpoints, so it searches for groups, not users.
+     */
+    public function getAccountList(): Collection
+    {
+        /** @var AccountRepositoryInterface $repository */
+        $repository = app(AccountRepositoryInterface::class);
+
+        // blindly assume this method exists.
+        $userGroup  = $this->validateUserGroup($this);
+        $repository->setUserGroup($userGroup);
+
+        // set administration ID
+        // group ID
+
+        $set        = $this->get('accounts');
+        $collection = new Collection();
+        if (is_array($set)) {
+            foreach ($set as $accountId) {
+                $account = $repository->find((int) $accountId);
+                if (null !== $account) {
+                    $collection->push($account);
+                }
+            }
+        }
+
+        return $collection;
+    }
+
+    /**
+     * Return string value with newlines.
+     */
+    public function stringWithNewlines(string $field): string
+    {
+        $entry = $this->get($field);
+        if (!is_scalar($entry)) {
+            return '';
+        }
+
+        return (string) $this->clearStringKeepNewlines((string) $entry);
+    }
+
+    /**
+     * @param mixed $array
      */
     protected function arrayFromValue($array): ?array
     {
@@ -178,11 +303,6 @@ trait ConvertsDataTypes
         return null;
     }
 
-    /**
-     * @param  string|null  $value
-     *
-     * @return bool
-     */
     protected function convertBoolean(?string $value): bool
     {
         if (null === $value) {
@@ -197,19 +317,66 @@ trait ConvertsDataTypes
         if ('yes' === $value) {
             return true;
         }
-        if ('1' === $value) {
+        if ('on' === $value) {
+            return true;
+        }
+        if ('y' === $value) {
             return true;
         }
 
-        return false;
+        return '1' === $value;
+    }
+
+    protected function convertDateTime(?string $string): ?Carbon
+    {
+        $value = $this->get((string) $string);
+        if (null === $value) {
+            return null;
+        }
+        if ('' === $value) {
+            return null;
+        }
+        if (10 === strlen((string) $value)) {
+            // probably a date format.
+            try {
+                $carbon = Carbon::createFromFormat('Y-m-d', $value, config('app.timezone'));
+            } catch (InvalidDateException $e) {
+                Log::error(sprintf('[1] "%s" is not a valid date: %s', $value, $e->getMessage()));
+
+                return null;
+            } catch (InvalidFormatException $e) {
+                Log::error(sprintf('[2] "%s" is of an invalid format: %s', $value, $e->getMessage()));
+
+                return null;
+            }
+            if (!$carbon instanceof Carbon) {
+                Log::error(sprintf('[2] "%s" is of an invalid format.', $value));
+
+                return null;
+            }
+
+            return $carbon;
+        }
+
+        // is an atom string, I hope?
+        try {
+            $carbon = Carbon::parse($value);
+            $carbon->setTimezone(config('app.timezone'));
+        } catch (InvalidDateException $e) {
+            Log::error(sprintf('[3] "%s" is not a valid date or time: %s', $value, $e->getMessage()));
+
+            return null;
+        } catch (InvalidFormatException $e) {
+            Log::error(sprintf('[4] "%s" is of an invalid format: %s', $value, $e->getMessage()));
+
+            return null;
+        }
+
+        return $carbon;
     }
 
     /**
      * Return floating value.
-     *
-     * @param  string  $field
-     *
-     * @return float|null
      */
     protected function convertFloat(string $field): ?float
     {
@@ -218,14 +385,9 @@ trait ConvertsDataTypes
             return null;
         }
 
-        return (float)$res;
+        return (float) $res;
     }
 
-    /**
-     * @param  string|null  $string
-     *
-     * @return Carbon|null
-     */
     protected function dateFromValue(?string $string): ?Carbon
     {
         if (null === $string) {
@@ -235,36 +397,45 @@ trait ConvertsDataTypes
             return null;
         }
         $carbon = null;
+
         try {
             $carbon = new Carbon($string, config('app.timezone'));
-        } catch (InvalidFormatException $e) {
-            // @ignoreException
+        } catch (InvalidFormatException) {
+            Log::debug(sprintf('"%s" is not a valid date, but that is OK.', $string));
         }
-        if (null === $carbon) {
+        if (!$carbon instanceof Carbon) {
             Log::debug(sprintf('Invalid date: %s', $string));
 
             return null;
         }
-        Log::debug(sprintf('Date object: %s (%s)', $carbon->toW3cString(), $carbon->getTimezone()));
+        Log::debug(sprintf('Date object: %s (%s) from "%s"', $carbon->toW3cString(), $carbon->getTimezone(), $string));
 
         return $carbon;
+    }
+
+    protected function floatFromValue(?string $string): ?float
+    {
+        if (null === $string) {
+            return null;
+        }
+        if ('' === $string) {
+            return null;
+        }
+
+        return (float) $string;
     }
 
     /**
      * Returns all data in the request, or omits the field if not set,
      * according to the config from the request. This is the way.
-     *
-     * @param  array  $fields
-     *
-     * @return array
      */
     protected function getAllData(array $fields): array
     {
         $return = [];
         foreach ($fields as $field => $info) {
-            if ($this->has($info[0])) {
+            if (true === $this->has($info[0])) {
                 $method         = $info[1];
-                $return[$field] = $this->$method($info[0]);
+                $return[$field] = $this->{$method}($info[0]);
             }
         }
 
@@ -273,32 +444,28 @@ trait ConvertsDataTypes
 
     /**
      * Return date or NULL.
-     *
-     * @param  string  $field
-     *
-     * @return Carbon|null
      */
     protected function getCarbonDate(string $field): ?Carbon
     {
-        $result = null;
-        try {
-            $result = $this->get($field) ? new Carbon($this->get($field)) : null;
-        } catch (InvalidFormatException $e) {
-            // @ignoreException
-        }
-        if (null === $result) {
-            Log::debug(sprintf('Exception when parsing date "%s".', $this->get($field)));
+        $data = (string) $this->get($field);
+        // Log::debug(sprintf('Date string is "%s"', $data));
+
+        if ('' === $data) {
+            return null;
         }
 
-        return $result;
+        try {
+            return new Carbon($data, config('app.timezone'));
+        } catch (InvalidFormatException) {
+            // @ignoreException
+            Log::debug(sprintf('Exception when parsing date "%s".', $data));
+        }
+
+        return null;
     }
 
     /**
      * Parse to integer
-     *
-     * @param  string|null  $string
-     *
-     * @return int|null
      */
     protected function integerFromValue(?string $string): ?int
     {
@@ -309,27 +476,52 @@ trait ConvertsDataTypes
             return null;
         }
 
-        return (int)$string;
+        return (int) $string;
     }
 
     /**
      * Return integer value, or NULL when it's not set.
-     *
-     * @param  string  $field
-     *
-     * @return int|null
      */
     protected function nullableInteger(string $field): ?int
     {
-        if (!$this->has($field)) {
+        if (false === $this->has($field)) {
             return null;
         }
 
-        $value = (string)$this->get($field);
+        $value = (string) $this->get($field);
         if ('' === $value) {
             return null;
         }
 
-        return (int)$value;
+        return (int) $value;
+    }
+
+    protected function parseAccounts(mixed $array): array
+    {
+        if (!is_array($array)) {
+            return [];
+        }
+        $return = [];
+        foreach ($array as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $amount   = null;
+            if (array_key_exists('current_amount', $entry)) {
+                $amount = $this->clearString((string) ($entry['current_amount'] ?? '0'));
+                if (null === $entry['current_amount']) {
+                    $amount = null;
+                }
+            }
+            if (!array_key_exists('current_amount', $entry)) {
+                $amount = null;
+            }
+            $return[] = [
+                'account_id'     => $this->integerFromValue((string) ($entry['account_id'] ?? '0')),
+                'current_amount' => $amount,
+            ];
+        }
+
+        return $return;
     }
 }

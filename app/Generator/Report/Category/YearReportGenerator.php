@@ -25,9 +25,5 @@ namespace FireflyIII\Generator\Report\Category;
 
 /**
  * Class YearReportGenerator.
- *
- * @codeCoverageIgnore
  */
-class YearReportGenerator extends MonthReportGenerator
-{
-}
+final class YearReportGenerator extends MonthReportGenerator {}

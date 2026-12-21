@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ValidRecurrenceRepetitionValue.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,93 +25,67 @@ declare(strict_types=1);
 namespace FireflyIII\Rules;
 
 use Carbon\Carbon;
-use Illuminate\Contracts\Validation\Rule;
+use Closure;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
-use Log;
+use Override;
 
 /**
  * Class ValidRecurrenceRepetitionValue
- *
- * @codeCoverageIgnore
  */
-class ValidRecurrenceRepetitionValue implements Rule
+final class ValidRecurrenceRepetitionValue implements ValidationRule
 {
     /**
-     * Get the validation error message.
-     *
-     * @return string
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function message(): string
+    #[Override]
+    public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        return (string)trans('validation.valid_recurrence_rep_type');
-    }
-
-    /**
-     * Determine if the validation rule passes.
-     *
-     * @param  string  $attribute
-     * @param  mixed  $value
-     *
-     * @return bool
-     *
-     */
-    public function passes($attribute, $value): bool
-    {
-        $value = (string)$value;
+        $value = (string) $value;
 
         if ('daily' === $value) {
-            return true;
+            return;
         }
 
-        if (str_starts_with($value, 'monthly')) {
-            return $this->validateMonthly($value);
+        if (str_starts_with($value, 'monthly') && $this->validateMonthly($value)) {
+            return;
         }
 
         // Value is like: ndom,3,7
         // nth x-day of the month.
-        if (str_starts_with($value, 'ndom')) {
-            return $this->validateNdom($value);
+        if (str_starts_with($value, 'ndom') && $this->validateNdom($value)) {
+            return;
         }
 
         // Value is like: weekly,7
-        if (str_starts_with($value, 'weekly')) {
-            return $this->validateWeekly($value);
+        if (str_starts_with($value, 'weekly') && $this->validateWeekly($value)) {
+            return;
         }
 
         // Value is like: yearly,2018-01-01
-        if (str_starts_with($value, 'yearly')) {
-            return $this->validateYearly($value);
+        if (str_starts_with($value, 'yearly') && $this->validateYearly($value)) {
+            return;
         }
 
-        return false;
+        $fail('validation.valid_recurrence_rep_type')->translate();
     }
 
-    /**
-     * @param  string  $value
-     *
-     * @return bool
-     */
     private function validateMonthly(string $value): bool
     {
-        $dayOfMonth = (int)substr($value, 8);
+        $dayOfMonth = (int) substr($value, 8);
 
         return $dayOfMonth > 0 && $dayOfMonth < 32;
     }
 
-    /**
-     * @param  string  $value
-     *
-     * @return bool
-     *
-     */
     private function validateNdom(string $value): bool
     {
         $parameters = explode(',', substr($value, 5));
         if (2 !== count($parameters)) {
             return false;
         }
-        $nthDay    = (int)($parameters[0] ?? 0.0);
-        $dayOfWeek = (int)($parameters[1] ?? 0.0);
+        $nthDay     = (int) $parameters[0];
+        $dayOfWeek  = (int) $parameters[1];
         if ($nthDay < 1 || $nthDay > 5) {
             return false;
         }
@@ -118,27 +93,18 @@ class ValidRecurrenceRepetitionValue implements Rule
         return $dayOfWeek > 0 && $dayOfWeek < 8;
     }
 
-    /**
-     * @param  string  $value
-     *
-     * @return bool
-     */
     private function validateWeekly(string $value): bool
     {
-        $dayOfWeek = (int)substr($value, 7);
+        $dayOfWeek = (int) substr($value, 7);
 
         return $dayOfWeek > 0 && $dayOfWeek < 8;
     }
 
-    /**
-     * @param  string  $value
-     *
-     * @return bool
-     */
     private function validateYearly(string $value): bool
     {
         // rest of the string must be valid date:
         $dateString = substr($value, 7);
+
         try {
             Carbon::createFromFormat('Y-m-d', $dateString);
         } catch (InvalidArgumentException $e) {

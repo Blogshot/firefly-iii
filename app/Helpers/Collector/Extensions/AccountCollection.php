@@ -25,20 +25,103 @@ declare(strict_types=1);
 namespace FireflyIII\Helpers\Collector\Extensions;
 
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
+use FireflyIII\Models\Account;
+use FireflyIII\Support\Facades\Steam;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Trait AccountCollection
  */
 trait AccountCollection
 {
+    #[Override]
+    public function accountBalanceIs(string $direction, string $operator, string $value): GroupCollectorInterface
+    {
+        Log::warning(sprintf('GroupCollector will be SLOW: accountBalanceIs: "%s" "%s" "%s"', $direction, $operator, $value));
+
+        /**
+         * @param array $object
+         *
+         * @return bool
+         */
+        $filter              = static function (array $object) use ($direction, $operator, $value): bool {
+            /** @var array $transaction */
+            foreach ($object['transactions'] as $transaction) {
+                $key       = sprintf('%s_account_id', $direction);
+                $accountId = $transaction[$key] ?? 0;
+                if (0 === $accountId) {
+                    return false;
+                }
+
+                // in theory, this could lead to finding other users accounts.
+                /** @var null|Account $account */
+                $account   = Account::find($accountId);
+                if (null === $account) {
+                    continue;
+                }
+
+                // 2025-10-08 replace with accountsBalancesOptimized
+                // the balance must be found BEFORE the transaction date.
+                // so inclusive = false
+                Log::debug(sprintf('accountBalanceIs: Call accountsBalancesOptimized with date/time "%s"', $transaction['date']->toIso8601String()));
+                $balance   = Steam::accountsBalancesOptimized(new Collection()->push($account), $transaction['date'], convertToPrimary: null, inclusive: false)[$account->id];
+                // $balance   = Steam::finalAccountBalance($account, $date);
+                $result    = bccomp((string) $balance['balance'], $value);
+                Log::debug(sprintf('"%s" vs "%s" is %d', $balance['balance'], $value, $result));
+
+                switch ($operator) {
+                    default:
+                        Log::error(sprintf('GroupCollector: accountBalanceIs: unknown operator "%s"', $operator));
+
+                        return false;
+
+                    case '==':
+                        Log::debug('Expect result to be 0 (equal)');
+
+                        return 0 === $result;
+
+                    case '!=':
+                        Log::debug('Expect result to be -1 or 1 (not equal)');
+
+                        return 0 !== $result;
+
+                    case '>':
+                        Log::debug('Expect result to be 1 (greater then)');
+
+                        return 1 === $result;
+
+                    case '>=':
+                        Log::debug('Expect result to be 0 or 1 (greater then or equal)');
+
+                        return -1 !== $result;
+
+                    case '<':
+                        Log::debug('Expect result to be -1 (less than)');
+
+                        return -1 === $result;
+
+                    case '<=':
+                        Log::debug('Expect result to be -1 or 0 (less than or equal)');
+
+                        return 1 !== $result;
+                }
+
+                // if($balance['balance'] $operator $value) {
+                // }
+            }
+
+            return false;
+        };
+        $this->postFilters[] = $filter;
+
+        return $this;
+    }
+
     /**
      * These accounts must not be included.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function excludeAccounts(Collection $accounts): GroupCollectorInterface
     {
@@ -47,7 +130,7 @@ trait AccountCollection
             $this->query->whereNotIn('source.account_id', $accountIds);
             $this->query->whereNotIn('destination.account_id', $accountIds);
 
-            app('log')->debug(sprintf('GroupCollector: excludeAccounts: %s', implode(', ', $accountIds)));
+            Log::debug(sprintf('GroupCollector: excludeAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -55,10 +138,6 @@ trait AccountCollection
 
     /**
      * These accounts must not be destination accounts.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function excludeDestinationAccounts(Collection $accounts): GroupCollectorInterface
     {
@@ -66,7 +145,7 @@ trait AccountCollection
             $accountIds = $accounts->pluck('id')->toArray();
             $this->query->whereNotIn('destination.account_id', $accountIds);
 
-            app('log')->debug(sprintf('GroupCollector: excludeDestinationAccounts: %s', implode(', ', $accountIds)));
+            Log::debug(sprintf('GroupCollector: excludeDestinationAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -74,10 +153,6 @@ trait AccountCollection
 
     /**
      * These accounts must not be source accounts.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function excludeSourceAccounts(Collection $accounts): GroupCollectorInterface
     {
@@ -85,7 +160,7 @@ trait AccountCollection
             $accountIds = $accounts->pluck('id')->toArray();
             $this->query->whereNotIn('source.account_id', $accountIds);
 
-            app('log')->debug(sprintf('GroupCollector: excludeSourceAccounts: %s', implode(', ', $accountIds)));
+            Log::debug(sprintf('GroupCollector: excludeSourceAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -93,22 +168,17 @@ trait AccountCollection
 
     /**
      * Define which accounts can be part of the source and destination transactions.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function setAccounts(Collection $accounts): GroupCollectorInterface
     {
         if ($accounts->count() > 0) {
             $accountIds = $accounts->pluck('id')->toArray();
-            $this->query->where(
-                static function (EloquentBuilder $query) use ($accountIds) {
-                    $query->whereIn('source.account_id', $accountIds);
-                    $query->orWhereIn('destination.account_id', $accountIds);
-                }
-            );
-            //app('log')->debug(sprintf('GroupCollector: setAccounts: %s', implode(', ', $accountIds)));
+            $this->query->where(static function (EloquentBuilder $query) use ($accountIds): void {
+                $query->whereIn('source.account_id', $accountIds);
+                $query->orWhereIn('destination.account_id', $accountIds);
+            });
+
+            // Log::debug(sprintf('GroupCollector: setAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -116,22 +186,16 @@ trait AccountCollection
 
     /**
      * Both source AND destination must be in this list of accounts.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function setBothAccounts(Collection $accounts): GroupCollectorInterface
     {
         if ($accounts->count() > 0) {
             $accountIds = $accounts->pluck('id')->toArray();
-            $this->query->where(
-                static function (EloquentBuilder $query) use ($accountIds) {
-                    $query->whereIn('source.account_id', $accountIds);
-                    $query->whereIn('destination.account_id', $accountIds);
-                }
-            );
-            app('log')->debug(sprintf('GroupCollector: setBothAccounts: %s', implode(', ', $accountIds)));
+            $this->query->where(static function (EloquentBuilder $query) use ($accountIds): void {
+                $query->whereIn('source.account_id', $accountIds);
+                $query->whereIn('destination.account_id', $accountIds);
+            });
+            Log::debug(sprintf('GroupCollector: setBothAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -139,10 +203,6 @@ trait AccountCollection
 
     /**
      * Define which accounts can be part of the source and destination transactions.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function setDestinationAccounts(Collection $accounts): GroupCollectorInterface
     {
@@ -150,7 +210,7 @@ trait AccountCollection
             $accountIds = $accounts->pluck('id')->toArray();
             $this->query->whereIn('destination.account_id', $accountIds);
 
-            app('log')->debug(sprintf('GroupCollector: setDestinationAccounts: %s', implode(', ', $accountIds)));
+            Log::debug(sprintf('GroupCollector: setDestinationAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -158,22 +218,17 @@ trait AccountCollection
 
     /**
      * Define which accounts can NOT be part of the source and destination transactions.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function setNotAccounts(Collection $accounts): GroupCollectorInterface
     {
         if ($accounts->count() > 0) {
             $accountIds = $accounts->pluck('id')->toArray();
-            $this->query->where(
-                static function (EloquentBuilder $query) use ($accountIds) {
-                    $query->whereNotIn('source.account_id', $accountIds);
-                    $query->whereNotIn('destination.account_id', $accountIds);
-                }
-            );
-            //app('log')->debug(sprintf('GroupCollector: setAccounts: %s', implode(', ', $accountIds)));
+            $this->query->where(static function (EloquentBuilder $query) use ($accountIds): void {
+                $query->whereNotIn('source.account_id', $accountIds);
+                $query->whereNotIn('destination.account_id', $accountIds);
+            });
+
+            // Log::debug(sprintf('GroupCollector: setAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -181,10 +236,6 @@ trait AccountCollection
 
     /**
      * Define which accounts can be part of the source and destination transactions.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function setSourceAccounts(Collection $accounts): GroupCollectorInterface
     {
@@ -192,7 +243,7 @@ trait AccountCollection
             $accountIds = $accounts->pluck('id')->toArray();
             $this->query->whereIn('source.account_id', $accountIds);
 
-            app('log')->debug(sprintf('GroupCollector: setSourceAccounts: %s', implode(', ', $accountIds)));
+            Log::debug(sprintf('GroupCollector: setSourceAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -200,36 +251,26 @@ trait AccountCollection
 
     /**
      * Either account can be set, but NOT both. This effectively excludes internal transfers.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return GroupCollectorInterface
      */
     public function setXorAccounts(Collection $accounts): GroupCollectorInterface
     {
         if ($accounts->count() > 0) {
             $accountIds = $accounts->pluck('id')->toArray();
-            $this->query->where(
-                static function (EloquentBuilder $q1) use ($accountIds) {
-                    // sourceAccount is in the set, and destination is NOT.
+            $this->query->where(static function (EloquentBuilder $q1) use ($accountIds): void {
+                // sourceAccount is in the set, and destination is NOT.
 
-                    $q1->where(
-                        static function (EloquentBuilder $q2) use ($accountIds) {
-                            $q2->whereIn('source.account_id', $accountIds);
-                            $q2->whereNotIn('destination.account_id', $accountIds);
-                        }
-                    );
-                    // destination is in the set, and source is NOT
-                    $q1->orWhere(
-                        static function (EloquentBuilder $q3) use ($accountIds) {
-                            $q3->whereNotIn('source.account_id', $accountIds);
-                            $q3->whereIn('destination.account_id', $accountIds);
-                        }
-                    );
-                }
-            );
+                $q1->where(static function (EloquentBuilder $q2) use ($accountIds): void {
+                    $q2->whereIn('source.account_id', $accountIds);
+                    $q2->whereNotIn('destination.account_id', $accountIds);
+                });
+                // destination is in the set, and source is NOT
+                $q1->orWhere(static function (EloquentBuilder $q3) use ($accountIds): void {
+                    $q3->whereNotIn('source.account_id', $accountIds);
+                    $q3->whereIn('destination.account_id', $accountIds);
+                });
+            });
 
-            app('log')->debug(sprintf('GroupCollector: setXorAccounts: %s', implode(', ', $accountIds)));
+            Log::debug(sprintf('GroupCollector: setXorAccounts: %s', implode(', ', $accountIds)));
         }
 
         return $this;
@@ -237,8 +278,6 @@ trait AccountCollection
 
     /**
      * Will include the source and destination account names and types.
-     *
-     * @return GroupCollectorInterface
      */
     public function withAccountInformation(): GroupCollectorInterface
     {
@@ -249,9 +288,9 @@ trait AccountCollection
             $this->query->leftJoin('account_types as source_account_type', 'source_account_type.id', '=', 'source_account.account_type_id');
 
             // add source account fields:
-            $this->fields[] = 'source_account.name as source_account_name';
-            $this->fields[] = 'source_account.iban as source_account_iban';
-            $this->fields[] = 'source_account_type.type as source_account_type';
+            $this->fields[]       = 'source_account.name as source_account_name';
+            $this->fields[]       = 'source_account.iban as source_account_iban';
+            $this->fields[]       = 'source_account_type.type as source_account_type';
 
             // same for dest
             $this->query->leftJoin('accounts as dest_account', 'dest_account.id', '=', 'destination.account_id');
