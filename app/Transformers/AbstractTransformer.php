@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AbstractTransformer.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,11 +24,11 @@ declare(strict_types=1);
 
 namespace FireflyIII\Transformers;
 
+use Deprecated;
 use League\Fractal\TransformerAbstract;
 use Symfony\Component\HttpFoundation\ParameterBag;
 
 /**
- *
  * Class AbstractTransformer
  */
 abstract class AbstractTransformer extends TransformerAbstract
@@ -35,16 +36,18 @@ abstract class AbstractTransformer extends TransformerAbstract
     protected ParameterBag $parameters;
 
     /**
-     * @return ParameterBag
+     * @deprecated
      */
+    #[Deprecated]
     final public function getParameters(): ParameterBag
     {
         return $this->parameters;
     }
 
     /**
-     * @param  ParameterBag  $parameters
+     * @deprecated
      */
+    #[Deprecated]
     final public function setParameters(ParameterBag $parameters): void
     {
         $this->parameters = $parameters;

@@ -23,74 +23,53 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Override;
+
+use function Safe\json_decode;
+use function Safe\json_encode;
 
 /**
- * FireflyIII\Models\Configuration
+ * @property mixed       $data
+ * @property int         $id
+ * @property null|Carbon $created_at
+ * @property null|Carbon $updated_at
+ * @property null|Carbon $deleted_at
+ * @property string      $name
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property string $name
- * @property mixed $data
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration newQuery()
- * @method static Builder|Configuration onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration query()
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration whereData($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration whereName($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Configuration whereUpdatedAt($value)
- * @method static Builder|Configuration withTrashed()
- * @method static Builder|Configuration withoutTrashed()
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration whereData($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration whereName($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Configuration withoutTrashed()
  */
-class Configuration extends Model
+final class Configuration extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-        ];
-    /** @var string The table to store the data in */
+    #[Override]
     protected $table = 'configuration';
 
-    /**
-     * TODO can be replaced with native laravel code.
-     *
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
-     *
-     * @return mixed
-     */
-    public function getDataAttribute($value)
+    public function data(): Attribute
     {
-        return json_decode($value);
+        return Attribute::make(get: static fn ($value): mixed => json_decode((string) $value), set: static fn ($value): array => ['data' => json_encode($value)]);
     }
 
-    /**
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
-     */
-    public function setDataAttribute($value): void
+    #[Override]
+    protected function casts(): array
     {
-        $this->attributes['data'] = json_encode($value);
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime', 'deleted_at' => 'datetime'];
     }
 }

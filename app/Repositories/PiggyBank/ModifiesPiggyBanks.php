@@ -25,14 +25,21 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\PiggyBank;
 
 use Exception;
-use FireflyIII\Events\ChangedPiggyBankAmount;
+use FireflyIII\Events\Model\PiggyBank\PiggyBankAmountIsChanged;
+use FireflyIII\Events\Model\PiggyBank\PiggyBankNameIsChanged;
 use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Factory\PiggyBankFactory;
+use FireflyIII\Models\Account;
+use FireflyIII\Models\Attachment;
 use FireflyIII\Models\Note;
 use FireflyIII\Models\PiggyBank;
-use FireflyIII\Models\PiggyBankRepetition;
+use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionJournal;
+use FireflyIII\Repositories\Attachment\AttachmentRepositoryInterface;
 use FireflyIII\Repositories\ObjectGroup\CreatesObjectGroups;
-use Illuminate\Database\QueryException;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\Support\Http\Api\ExchangeRateConverter;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -42,132 +49,142 @@ trait ModifiesPiggyBanks
 {
     use CreatesObjectGroups;
 
-    /**
-     * @param  PiggyBankRepetition  $repetition
-     * @param  string  $amount
-     *
-     * @return void
-     */
-    public function addAmountToRepetition(PiggyBankRepetition $repetition, string $amount, TransactionJournal $journal): void
+    public function addAmount(PiggyBank $piggyBank, Account $account, string $amount, ?TransactionJournal $journal = null): bool
     {
-        Log::debug(sprintf('addAmountToRepetition: %s', $amount));
+        $currentAmount                = $this->getCurrentAmount($piggyBank, $account);
+        $pivot                        = $piggyBank->accounts()->where('accounts.id', $account->id)->first()->pivot;
+        $pivot->current_amount        = bcadd((string) $currentAmount, $amount);
+        $pivot->native_current_amount = null;
+
+        // also update native_current_amount.
+        $userCurrency                 = Amount::getPrimaryCurrencyByUserGroup($this->user->userGroup);
+        if ($userCurrency->id !== $piggyBank->transaction_currency_id) {
+            $converter                    = new ExchangeRateConverter();
+            $converter->setIgnoreSettings(true);
+            $pivot->native_current_amount = $converter->convert($piggyBank->transactionCurrency, $userCurrency, today(), (string) $pivot->current_amount);
+        }
+
+        $pivot->save();
+
+        Log::debug('ChangedAmount: addAmount [b]: Trigger change for positive amount.');
+        event(new PiggyBankAmountIsChanged($piggyBank, $amount, $journal, null));
+
+        return true;
+    }
+
+    public function addAmountToPiggyBank(PiggyBank $piggyBank, string $amount, TransactionJournal $journal): void
+    {
+        Log::debug(sprintf('addAmountToPiggyBank: %s', $amount));
         if (-1 === bccomp($amount, '0')) {
+            /** @var Transaction $source */
+            $source = $journal->transactions()->with(['account'])->where('amount', '<', 0)->first();
             Log::debug('Remove amount.');
-            $this->removeAmount($repetition->piggyBank, bcmul($amount, '-1'), $journal);
+            $this->removeAmount($piggyBank, $source->account, bcmul($amount, '-1'), $journal);
         }
         if (1 === bccomp($amount, '0')) {
+            /** @var Transaction $destination */
+            $destination = $journal->transactions()->with(['account'])->where('amount', '>', 0)->first();
             Log::debug('Add amount.');
-            $this->addAmount($repetition->piggyBank, $amount, $journal);
+            $this->addAmount($piggyBank, $destination->account, $amount, $journal);
         }
     }
 
-    /**
-     * @param  PiggyBank  $piggyBank
-     * @param  string  $amount
-     *
-     * @return bool
-     */
-    public function removeAmount(PiggyBank $piggyBank, string $amount, ?TransactionJournal $journal = null): bool
+    public function canAddAmount(PiggyBank $piggyBank, Account $account, string $amount): bool
     {
-        $repetition = $this->getRepetition($piggyBank);
-        if (null === $repetition) {
-            return false;
-        }
-        $repetition->currentamount = bcsub($repetition->currentamount, $amount);
-        $repetition->save();
-
-        Log::debug('addAmount: Trigger change for negative amount.');
-        event(new ChangedPiggyBankAmount($piggyBank, bcmul($amount, '-1'), $journal, null));
-
-        return true;
-    }
-
-    /**
-     * @param  PiggyBank  $piggyBank
-     * @param  string  $amount
-     * @param  TransactionJournal|null  $journal
-     * @return bool
-     */
-    public function addAmount(PiggyBank $piggyBank, string $amount, ?TransactionJournal $journal = null): bool
-    {
-        $repetition = $this->getRepetition($piggyBank);
-        if (null === $repetition) {
-            return false;
-        }
-        $currentAmount             = $repetition->currentamount ?? '0';
-        $repetition->currentamount = bcadd($currentAmount, $amount);
-        $repetition->save();
-
-        Log::debug('addAmount: Trigger change for positive amount.');
-        event(new ChangedPiggyBankAmount($piggyBank, $amount, $journal, null));
-
-        return true;
-    }
-
-    /**
-     * @param  PiggyBank  $piggyBank
-     * @param  string  $amount
-     *
-     * @return bool
-     */
-    public function canAddAmount(PiggyBank $piggyBank, string $amount): bool
-    {
-        $today         = today(config('app.timezone'));
-        $leftOnAccount = $this->leftOnAccount($piggyBank, $today);
-        $savedSoFar    = (string)$this->getRepetition($piggyBank)->currentamount;
+        Log::debug('Now in canAddAmount');
+        $today         = today(config('app.timezone'))->endOfDay();
+        $leftOnAccount = $this->leftOnAccount($piggyBank, $account, $today);
+        $savedSoFar    = $this->getCurrentAmount($piggyBank);
         $maxAmount     = $leftOnAccount;
-        $leftToSave    = null;
-        if (0 !== bccomp($piggyBank->targetamount, '0')) {
-            $leftToSave = bcsub($piggyBank->targetamount, $savedSoFar);
-            $maxAmount  = 1 === bccomp($leftOnAccount, $leftToSave) ? $leftToSave : $leftOnAccount;
+
+        Log::debug(sprintf('Left on account: %s on %s', $leftOnAccount, $today->format('Y-m-d H:i:s')));
+        Log::debug(sprintf('Saved so far   : %s', $savedSoFar));
+
+        if (0 !== bccomp($piggyBank->target_amount, '0')) {
+            $leftToSave = bcsub($piggyBank->target_amount, (string) $savedSoFar);
+            $maxAmount  = 1 === bccomp((string) $leftOnAccount, $leftToSave) ? $leftToSave : $leftOnAccount;
+            Log::debug(sprintf('Left to save: %s', $leftToSave));
+            Log::debug(sprintf('Maximum amount: %s', $maxAmount));
         }
 
-        $compare = bccomp($amount, $maxAmount);
-        $result  = $compare <= 0;
+        $compare       = bccomp($amount, (string) $maxAmount);
+        $result        = $compare <= 0;
 
-        Log::debug(sprintf('Left on account: %s on %s', $leftOnAccount, $today->format('Y-m-d')));
-        Log::debug(sprintf('Saved so far: %s', $savedSoFar));
-        Log::debug(sprintf('Left to save: %s', $leftToSave));
-        Log::debug(sprintf('Maximum amount: %s', $maxAmount));
-        Log::debug(sprintf('Compare <= 0? %d, so %s', $compare, var_export($result, true)));
+        Log::debug(sprintf('Compare %s to %s <= 0? %d, so canAddAmount is %s', $amount, $maxAmount, $compare, var_export($result, true)));
 
         return $result;
     }
 
-    /**
-     * @param  PiggyBank  $piggyBank
-     * @param  string  $amount
-     *
-     * @return bool
-     */
-    public function canRemoveAmount(PiggyBank $piggyBank, string $amount): bool
+    public function canRemoveAmount(PiggyBank $piggyBank, Account $account, string $amount): bool
     {
-        $repetition = $this->getRepetition($piggyBank);
-        if (null === $repetition) {
-            return false;
-        }
-        $savedSoFar = $repetition->currentamount;
+        $savedSoFar = $this->getCurrentAmount($piggyBank, $account);
 
-        return bccomp($amount, $savedSoFar) <= 0;
+        return bccomp($amount, (string) $savedSoFar) <= 0;
     }
 
     /**
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return bool
      * @throws Exception
      */
     public function destroy(PiggyBank $piggyBank): bool
     {
         $piggyBank->objectGroups()->sync([]);
+
+        $repository = app(AttachmentRepositoryInterface::class);
+        $repository->setUser($piggyBank->accounts()->first()->user);
+
+        /** @var Attachment $attachment */
+        foreach ($piggyBank->attachments()->get() as $attachment) {
+            $repository->destroy($attachment);
+        }
+
+        $piggyBank->piggyBankEvents()->delete();
+        $piggyBank->piggyBankRepetitions()->delete();
+
+        $piggyBank->notes()->delete();
         $piggyBank->delete();
 
         return true;
     }
 
-    /**
-     * @inheritDoc
-     */
+    public function removeAmount(PiggyBank $piggyBank, Account $account, string $amount, ?TransactionJournal $journal = null): bool
+    {
+        $currentAmount                = $this->getCurrentAmount($piggyBank, $account);
+        $pivot                        = $piggyBank->accounts()->where('accounts.id', $account->id)->first()->pivot;
+        $pivot->current_amount        = bcsub((string) $currentAmount, $amount);
+        $pivot->native_current_amount = null;
+
+        // also update native_current_amount.
+        $userCurrency                 = Amount::getPrimaryCurrencyByUserGroup($this->user->userGroup);
+        if ($userCurrency->id !== $piggyBank->transaction_currency_id) {
+            $converter                    = new ExchangeRateConverter();
+            $converter->setIgnoreSettings(true);
+            $pivot->native_current_amount = $converter->convert($piggyBank->transactionCurrency, $userCurrency, today(), (string) $pivot->current_amount);
+        }
+
+        $pivot->save();
+
+        Log::debug('ChangedAmount: removeAmount [a]: Trigger change for negative amount.');
+        event(new PiggyBankAmountIsChanged($piggyBank, bcmul($amount, '-1'), $journal, null));
+
+        return true;
+    }
+
+    public function removeAmountFromAll(PiggyBank $piggyBank, string $amount): void
+    {
+        foreach ($piggyBank->accounts as $account) {
+            $current = (string) $account->pivot->current_amount;
+            // if this account contains more than the amount, remove the amount and return.
+            if (1 === bccomp($current, $amount)) {
+                $this->removeAmount($piggyBank, $account, $amount);
+
+                return;
+            }
+            // if this account contains less than the amount, remove the current amount, update the amount and continue.
+            $this->removeAmount($piggyBank, $account, $current);
+            $amount  = bcsub($amount, $current);
+        }
+    }
+
     public function removeObjectGroup(PiggyBank $piggyBank): PiggyBank
     {
         $piggyBank->objectGroups()->sync([]);
@@ -175,41 +192,32 @@ trait ModifiesPiggyBanks
         return $piggyBank;
     }
 
-    /**
-     * @param  PiggyBank  $piggyBank
-     * @param  string  $amount
-     *
-     * @return PiggyBank
-     */
     public function setCurrentAmount(PiggyBank $piggyBank, string $amount): PiggyBank
     {
-        $repetition = $this->getRepetition($piggyBank);
+        $repetition                 = $this->getRepetition($piggyBank);
         if (null === $repetition) {
             return $piggyBank;
         }
-        $max = $piggyBank->targetamount;
-        if (1 === bccomp($amount, $max)) {
+        $max                        = $piggyBank->target_amount;
+        if (1 === bccomp($amount, $max) && 0 !== bccomp($piggyBank->target_amount, '0')) {
             $amount = $max;
         }
-        $difference                = bcsub($amount, $repetition->currentamount);
-        $repetition->currentamount = $amount;
+        $difference                 = bcsub($amount, (string) $repetition->current_amount);
+        $repetition->current_amount = $amount;
         $repetition->save();
 
         if (-1 === bccomp($difference, '0')) {
-            Log::debug('addAmount: Trigger change for negative amount.');
-            event(new ChangedPiggyBankAmount($piggyBank, bcmul($amount, '-1'), null, null));
+            Log::debug('ChangedAmount: addAmount [c]: Trigger change for negative amount.');
+            event(new PiggyBankAmountIsChanged($piggyBank, $difference, null, null));
         }
         if (1 === bccomp($difference, '0')) {
-            Log::debug('addAmount: Trigger change for positive amount.');
-            event(new ChangedPiggyBankAmount($piggyBank, $amount, null, null));
+            Log::debug('ChangedAmount: addAmount [d]: Trigger change for positive amount.');
+            event(new PiggyBankAmountIsChanged($piggyBank, $difference, null, null));
         }
 
         return $piggyBank;
     }
 
-    /**
-     * @inheritDoc
-     */
     public function setObjectGroup(PiggyBank $piggyBank, string $objectGroupTitle): PiggyBank
     {
         $objectGroup = $this->findOrCreateObjectGroup($objectGroupTitle);
@@ -220,176 +228,95 @@ trait ModifiesPiggyBanks
         return $piggyBank;
     }
 
-    /**
-     * @param  array  $data
-     *
-     * @return PiggyBank
-     * @throws FireflyException
-     */
-    public function store(array $data): PiggyBank
-    {
-        $order = $this->getMaxOrder() + 1;
-        if (array_key_exists('order', $data)) {
-            $order = $data['order'];
-        }
-        $data['order'] = 31337; // very high when creating.
-        $piggyData     = $data;
-        // unset fields just in case.
-        unset($piggyData['object_group_title'], $piggyData['object_group_id'], $piggyData['notes'], $piggyData['current_amount']);
-
-        // validate amount:
-        if (array_key_exists('targetamount', $piggyData) && '' === (string)$piggyData['targetamount']) {
-            $piggyData['targetamount'] = '0';
-        }
-
-        try {
-            /** @var PiggyBank $piggyBank */
-            $piggyBank = PiggyBank::create($piggyData);
-        } catch (QueryException $e) {
-            Log::error(sprintf('Could not store piggy bank: %s', $e->getMessage()), $piggyData);
-            throw new FireflyException('400005: Could not store new piggy bank.', 0, $e);
-        }
-
-        // reset order then set order:
-        $this->resetOrder();
-        $this->setOrder($piggyBank, $order);
-
-        $this->updateNote($piggyBank, $data['notes']);
-
-        // repetition is auto created.
-        $repetition = $this->getRepetition($piggyBank);
-        if (null !== $repetition && array_key_exists('current_amount', $data) && '' !== $data['current_amount']) {
-            $repetition->currentamount = $data['current_amount'];
-            $repetition->save();
-        }
-
-        $objectGroupTitle = $data['object_group_title'] ?? '';
-        if ('' !== $objectGroupTitle) {
-            $objectGroup = $this->findOrCreateObjectGroup($objectGroupTitle);
-            if (null !== $objectGroup) {
-                $piggyBank->objectGroups()->sync([$objectGroup->id]);
-                $piggyBank->save();
-            }
-        }
-        // try also with ID
-        $objectGroupId = (int)($data['object_group_id'] ?? 0);
-        if (0 !== $objectGroupId) {
-            $objectGroup = $this->findObjectGroupById($objectGroupId);
-            if (null !== $objectGroup) {
-                $piggyBank->objectGroups()->sync([$objectGroup->id]);
-                $piggyBank->save();
-            }
-        }
-
-        return $piggyBank;
-    }
-
-    /**
-     * Correct order of piggies in case of issues.
-     */
-    public function resetOrder(): void
-    {
-        $set     = $this->user->piggyBanks()->orderBy('piggy_banks.order', 'ASC')->get(['piggy_banks.*']);
-        $current = 1;
-        foreach ($set as $piggyBank) {
-            if ((int)$piggyBank->order !== $current) {
-                Log::debug(sprintf('Piggy bank #%d ("%s") was at place %d but should be on %d', $piggyBank->id, $piggyBank->name, $piggyBank->order, $current));
-                $piggyBank->order = $current;
-                $piggyBank->save();
-            }
-            $current++;
-        }
-    }
-
-    /**
-     * @inheritDoc
-     */
     public function setOrder(PiggyBank $piggyBank, int $newOrder): bool
     {
-        $oldOrder = (int)$piggyBank->order;
-        Log::debug(sprintf('Will move piggy bank #%d ("%s") from %d to %d', $piggyBank->id, $piggyBank->name, $oldOrder, $newOrder));
+        $oldOrder         = $piggyBank->order;
+        // Log::debug(sprintf('Will move piggy bank #%d ("%s") from %d to %d', $piggyBank->id, $piggyBank->name, $oldOrder, $newOrder));
         if ($newOrder > $oldOrder) {
-            $this->user->piggyBanks()->where('piggy_banks.order', '<=', $newOrder)->where('piggy_banks.order', '>', $oldOrder)
-                       ->where('piggy_banks.id', '!=', $piggyBank->id)
-                       ->decrement('piggy_banks.order');
+            PiggyBank::leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')
+                ->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')
+                ->where('accounts.user_id', $this->user->id)
+                ->where('piggy_banks.order', '<=', $newOrder)
+                ->where('piggy_banks.order', '>', $oldOrder)
+                ->where('piggy_banks.id', '!=', $piggyBank->id)
+                ->distinct()
+                ->decrement('piggy_banks.order')
+            ;
+
             $piggyBank->order = $newOrder;
-            Log::debug(sprintf('Order of piggy #%d ("%s") is now %d', $piggyBank->id, $piggyBank->name, $newOrder));
+            Log::debug(sprintf('[1] Order of piggy #%d ("%s") from %d to %d', $piggyBank->id, $piggyBank->name, $oldOrder, $newOrder));
             $piggyBank->save();
 
             return true;
         }
+        PiggyBank::leftJoin('account_piggy_bank', 'account_piggy_bank.piggy_bank_id', '=', 'piggy_banks.id')
+            ->leftJoin('accounts', 'accounts.id', '=', 'account_piggy_bank.account_id')
+            ->where('accounts.user_id', $this->user->id)
+            ->where('piggy_banks.order', '>=', $newOrder)
+            ->where('piggy_banks.order', '<', $oldOrder)
+            ->where('piggy_banks.id', '!=', $piggyBank->id)
+            ->distinct()
+            ->increment('piggy_banks.order')
+        ;
 
-        $this->user->piggyBanks()->where('piggy_banks.order', '>=', $newOrder)->where('piggy_banks.order', '<', $oldOrder)
-                   ->where('piggy_banks.id', '!=', $piggyBank->id)
-                   ->increment('piggy_banks.order');
         $piggyBank->order = $newOrder;
-        Log::debug(sprintf('Order of piggy #%d ("%s") is now %d', $piggyBank->id, $piggyBank->name, $newOrder));
+        Log::debug(sprintf('[2] Order of piggy #%d ("%s") from %d to %d', $piggyBank->id, $piggyBank->name, $oldOrder, $newOrder));
         $piggyBank->save();
 
         return true;
     }
 
     /**
-     * @param  PiggyBank  $piggyBank
-     * @param  string  $note
-     *
-     * @return bool
+     * @throws FireflyException
      */
-    private function updateNote(PiggyBank $piggyBank, string $note): bool
+    public function store(array $data): PiggyBank
     {
-        if ('' === $note) {
-            $dbNote = $piggyBank->notes()->first();
-            $dbNote?->delete();
+        $factory       = new PiggyBankFactory();
+        $factory->user = $this->user;
 
-            return true;
-        }
-        $dbNote = $piggyBank->notes()->first();
-        if (null === $dbNote) {
-            $dbNote = new Note();
-            $dbNote->noteable()->associate($piggyBank);
-        }
-        $dbNote->text = trim($note);
-        $dbNote->save();
-
-        return true;
+        return $factory->store($data);
     }
 
-    /**
-     * @param  PiggyBank  $piggyBank
-     * @param  array  $data
-     *
-     * @return PiggyBank
-     */
     public function update(PiggyBank $piggyBank, array $data): PiggyBank
     {
-        $piggyBank = $this->updateProperties($piggyBank, $data);
+        $piggyBank     = $this->updateProperties($piggyBank, $data);
         if (array_key_exists('notes', $data)) {
-            $this->updateNote($piggyBank, (string)$data['notes']);
+            $this->updateNote($piggyBank, (string) $data['notes']);
         }
 
         // update the order of the piggy bank:
-        $oldOrder = (int)$piggyBank->order;
-        $newOrder = (int)($data['order'] ?? $oldOrder);
+        $oldOrder      = $piggyBank->order;
+        $newOrder      = (int) ($data['order'] ?? $oldOrder);
         if ($oldOrder !== $newOrder) {
             $this->setOrder($piggyBank, $newOrder);
         }
 
-        // if the piggy bank is now smaller than the current relevant rep,
-        // remove money from the rep.
-        $repetition = $this->getRepetition($piggyBank);
-        if (null !== $repetition && $repetition->currentamount > $piggyBank->targetamount && 0 !== bccomp($piggyBank->targetamount, '0')) {
-            $difference = bcsub($piggyBank->targetamount, $repetition->currentamount);
+        // update the accounts
+        $factory       = new PiggyBankFactory();
+        $factory->user = $this->user;
+
+        // the piggy bank currency is set or updated FIRST, if it exists.
+        $factory->linkToAccountIds($piggyBank, $data['accounts'] ?? []);
+
+        // if the piggy bank is now smaller than the sum of the money saved,
+        // remove money from all accounts until the piggy bank is the right amount.
+        $currentAmount = $this->getCurrentAmount($piggyBank);
+        if (1 === bccomp((string) $currentAmount, (string) $piggyBank->target_amount) && 0 !== bccomp((string) $piggyBank->target_amount, '0')) {
+            Log::debug(sprintf('Current amount is %s, target amount is %s', $currentAmount, $piggyBank->target_amount));
+            $difference = bcsub((string) $piggyBank->target_amount, (string) $currentAmount);
 
             // an amount will be removed, create "negative" event:
-            event(new ChangedPiggyBankAmount($piggyBank, $difference, null, null));
+            //            Log::debug(sprintf('ChangedAmount: is triggered with difference "%s"', $difference));
+            //            event(new ChangedAmount($piggyBank, $difference, null, null));
 
-            $repetition->currentamount = $piggyBank->targetamount;
-            $repetition->save();
+            // question is, from which account(s) to remove the difference?
+            // solution: just start from the top until there is no more money left to remove.
+            $this->removeAmountFromAll($piggyBank, Steam::positive($difference));
         }
 
         // update using name:
         if (array_key_exists('object_group_title', $data)) {
-            $objectGroupTitle = (string)$data['object_group_title'];
+            $objectGroupTitle = (string) $data['object_group_title'];
             if ('' !== $objectGroupTitle) {
                 $objectGroup = $this->findOrCreateObjectGroup($objectGroupTitle);
                 if (null !== $objectGroup) {
@@ -399,16 +326,13 @@ trait ModifiesPiggyBanks
 
                 return $piggyBank;
             }
-            // remove if name is empty. Should be overruled by ID.
-            if ('' === $objectGroupTitle) {
-                $piggyBank->objectGroups()->sync([]);
-                $piggyBank->save();
-            }
+            $piggyBank->objectGroups()->sync([]);
+            $piggyBank->save();
         }
 
         // try also with ID:
         if (array_key_exists('object_group_id', $data)) {
-            $objectGroupId = (int)($data['object_group_id'] ?? 0);
+            $objectGroupId = (int) ($data['object_group_id'] ?? 0);
             if (0 !== $objectGroupId) {
                 $objectGroup = $this->findObjectGroupById($objectGroupId);
                 if (null !== $objectGroup) {
@@ -423,31 +347,47 @@ trait ModifiesPiggyBanks
         return $piggyBank;
     }
 
-    /**
-     * @param  PiggyBank  $piggyBank
-     * @param  array  $data
-     *
-     * @return PiggyBank
-     */
+    public function updateNote(PiggyBank $piggyBank, string $note): void
+    {
+        if ('' === $note) {
+            $dbNote = $piggyBank->notes()->first();
+            $dbNote?->delete();
+
+            return;
+        }
+        $dbNote       = $piggyBank->notes()->first();
+        if (null === $dbNote) {
+            $dbNote = new Note();
+            $dbNote->noteable()->associate($piggyBank);
+        }
+        $dbNote->text = trim($note);
+        $dbNote->save();
+    }
+
     private function updateProperties(PiggyBank $piggyBank, array $data): PiggyBank
     {
         if (array_key_exists('name', $data) && '' !== $data['name']) {
+            event(new PiggyBankNameIsChanged($piggyBank, $piggyBank->name, $data['name']));
             $piggyBank->name = $data['name'];
         }
-        if (array_key_exists('account_id', $data) && 0 !== $data['account_id']) {
-            $piggyBank->account_id = (int)$data['account_id'];
+        if (array_key_exists('transaction_currency_id', $data) && is_int($data['transaction_currency_id'])) {
+            $currency                           = Amount::getTransactionCurrencyById($data['transaction_currency_id']);
+            $piggyBank->transaction_currency_id = $currency->id;
         }
-        if (array_key_exists('targetamount', $data) && '' !== $data['targetamount']) {
-            $piggyBank->targetamount = $data['targetamount'];
+
+        if (array_key_exists('target_amount', $data) && '' !== $data['target_amount']) {
+            $piggyBank->target_amount = $data['target_amount'];
         }
-        if (array_key_exists('targetamount', $data) && '' === $data['targetamount']) {
-            $piggyBank->targetamount = '0';
+        if (array_key_exists('target_amount', $data) && '' === $data['target_amount']) {
+            $piggyBank->target_amount = '0';
         }
-        if (array_key_exists('targetdate', $data) && '' !== $data['targetdate']) {
-            $piggyBank->targetdate = $data['targetdate'];
+        if (array_key_exists('target_date', $data) && '' !== $data['target_date']) {
+            $piggyBank->target_date    = $data['target_date'];
+            $piggyBank->target_date_tz = $data['target_date']?->format('e');
         }
-        if (array_key_exists('startdate', $data)) {
-            $piggyBank->startdate = $data['startdate'];
+        if (array_key_exists('start_date', $data) && '' !== $data['start_date']) {
+            $piggyBank->start_date    = $data['start_date'];
+            $piggyBank->start_date_tz = $data['start_date']?->format('e');
         }
         $piggyBank->save();
 

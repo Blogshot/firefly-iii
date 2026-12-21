@@ -30,17 +30,13 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * Class CronRequest
- *
- * @codeCoverageIgnore
  */
-class CronRequest extends FormRequest
+final class CronRequest extends FormRequest
 {
     use ConvertsDataTypes;
 
     /**
      * Verify the request.
-     *
-     * @return bool
      */
     public function authorize(): bool
     {
@@ -49,20 +45,19 @@ class CronRequest extends FormRequest
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
-        $data = [
-            'force' => false,
-            'date'  => Carbon::now(),
-        ];
+        $data = ['force' => false, 'date' => now(config('app.timezone'))];
         if ($this->has('force')) {
             $data['force'] = $this->boolean('force');
         }
         if ($this->has('date')) {
             $data['date'] = $this->getCarbonDate('date');
+        }
+        // catch NULL.
+        if (!$data['date'] instanceof Carbon) {
+            $data['date'] = now(config('app.timezone'));
         }
 
         return $data;
@@ -70,14 +65,12 @@ class CronRequest extends FormRequest
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
         return [
             'force' => 'in:true,false',
-            'date'  => 'date',
+            'date'  => ['nullable', 'date', 'after:1970-01-02', 'before:2038-01-17'],
         ];
     }
 }

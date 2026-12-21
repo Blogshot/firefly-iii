@@ -24,21 +24,21 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Requests;
 
 use FireflyIII\Support\Request\ChecksLogin;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class UserRegistrationRequest.
- *
- * @codeCoverageIgnore
  */
-class UserRegistrationRequest extends FormRequest
+final class UserRegistrationRequest extends FormRequest
 {
     use ChecksLogin;
 
+    protected array $acceptedRoles = [];
+
     /**
      * Verify the request.
-     *
-     * @return bool
      */
     public function authorize(): bool
     {
@@ -48,15 +48,17 @@ class UserRegistrationRequest extends FormRequest
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
         // fixed
-        return [
-            'email'    => 'email|required',
-            'password' => 'confirmed|secure_password',
-        ];
+        return ['email' => ['email', 'required'], 'password' => ['confirmed', 'secure_password']];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

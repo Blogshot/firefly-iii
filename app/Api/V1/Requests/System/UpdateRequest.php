@@ -31,27 +31,35 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * Class UpdateRequest
- *
- * @codeCoverageIgnore
  */
-class UpdateRequest extends FormRequest
+final class UpdateRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
+
+    private array $booleans        = [
+        'configuration.is_demo_site',
+        'configuration.single_user_mode',
+        'configuration.enable_exchange_rates',
+        'configuration.use_running_balance',
+        'configuration.enable_external_map',
+        'configuration.enable_external_rates',
+        'configuration.allow_webhooks',
+    ];
+    private array $integers        = ['configuration.permission_update_check', 'configuration.last_update_check'];
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
         $name = $this->route()->parameter('dynamicConfigKey');
-
-        if ($name === 'configuration.is_demo_site' || $name === 'configuration.single_user_mode') {
+        if (in_array($name, $this->booleans, strict: true)) {
             return ['value' => $this->boolean('value')];
         }
-        if ($name === 'configuration.permission_update_check' || $name === 'configuration.last_update_check') {
+        if (in_array($name, $this->integers, strict: true)) {
             return ['value' => $this->convertInteger('value')];
         }
 
@@ -60,21 +68,19 @@ class UpdateRequest extends FormRequest
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
         $name = $this->route()->parameter('configName');
 
-        if ($name === 'configuration.is_demo_site' || $name === 'configuration.single_user_mode') {
+        if (in_array($name, $this->booleans, strict: true)) {
             return ['value' => ['required', new IsBoolean()]];
         }
-        if ($name === 'configuration.permission_update_check') {
-            return ['value' => 'required|numeric|between:-1,1'];
+        if ('configuration.permission_update_check' === $name) {
+            return ['value' => ['required', 'numeric', 'min:-1', 'max:1']];
         }
-        if ($name === 'configuration.last_update_check') {
-            return ['value' => 'required|numeric|min:464272080'];
+        if (in_array($name, $this->integers, strict: true)) {
+            return ['value' => ['required', 'numeric', 'min:464272080']];
         }
 
         return ['value' => 'required'];

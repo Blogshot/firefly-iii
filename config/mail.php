@@ -1,4 +1,5 @@
 <?php
+
 /**
  * mail.php
  * Copyright (c) 2019 james@firefly-iii.org.
@@ -20,9 +21,9 @@
  */
 
 declare(strict_types=1);
+use function Safe\parse_url;
 
 return [
-
     /*
     |--------------------------------------------------------------------------
     | Default Mailer
@@ -33,48 +34,64 @@ return [
     | and used as needed; however, this mailer will be used by default.
     |
     */
-    'default' => env('MAIL_MAILER', 'smtp'),
+    'default'  => env_default_when_empty(env('MAIL_MAILER'), 'log'),
 
-    'mailers' => [
-        'smtp' => [
-            'transport'   => 'smtp',
-            'host'        => env('MAIL_HOST', 'smtp.mailtrap.io'),
-            'port'        => (int)env('MAIL_PORT', 2525),
-            'encryption'  => env('MAIL_ENCRYPTION', 'tls'),
-            'username'    => env('MAIL_USERNAME'),
-            'password'    => env('MAIL_PASSWORD'),
-            'timeout'     => null,
-            'verify_peer' => null !== env('MAIL_ENCRYPTION'),
+    'mailers'  => [
+        'smtp'       => [
+            'transport'         => 'smtp',
+            'host'              => env_default_when_empty(env('MAIL_HOST'), 'smtp.mailtrap.io'),
+            'port'              => (int) env('MAIL_PORT', 2525),
+            'encryption'        => env_default_when_empty(env('MAIL_ENCRYPTION'), 'tls'),
+            'username'          => env_default_when_empty(env('MAIL_USERNAME'), 'user@example.com'),
+            'password'          => env_default_when_empty(env('MAIL_PASSWORD'), 'password'),
+            'timeout'           => null,
+            'scheme'            => env('MAIL_SCHEME'),
+            'url'               => env('MAIL_URL'),
+            'local_domain'      => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
+            'verify_peer'       => env('MAIL_VERIFY_PEER', true),
+            'allow_self_signed' => env('MAIL_ALLOW_SELF_SIGNED', false),
+            'verify_peer_name'  => env('MAIL_VERIFY_PEER_NAME', true),
         ],
-
-        'ses' => [
+        'mailersend' => [
+            'transport' => 'mailersend',
+        ],
+        'ses'        => [
             'transport' => 'ses',
         ],
 
-        'mailgun' => [
+        'mailgun'    => [
             'transport' => 'mailgun',
         ],
 
-        'postmark' => [
+        'mandrill'   => [
+            'transport' => 'mandrill',
+        ],
+
+        'postmark'   => [
             'transport' => 'postmark',
         ],
 
-        'sendmail' => [
+        'sendmail'   => [
             'transport' => 'sendmail',
-            'path'      => '/usr/sbin/sendmail -bs',
+            'path'      => env_default_when_empty(env('MAIL_SENDMAIL_COMMAND'), '/usr/sbin/sendmail -bs'),
         ],
-        'log'      => [
+        'log'        => [
+            'transport' => 'log',
+            'channel'   => env('MAIL_LOG_CHANNEL', 'stack'),
+            'level'     => 'info',
+        ],
+        'null'       => [
             'transport' => 'log',
             'channel'   => env('MAIL_LOG_CHANNEL', 'stack'),
             'level'     => 'notice',
         ],
 
-        'array' => [
+        'array'      => [
             'transport' => 'array',
         ],
     ],
 
-    'from'     => ['address' => envNonEmpty('MAIL_FROM', 'changeme@example.com'), 'name' => 'Firefly III Mailer'],
+    'from'     => ['address' => env_default_when_empty(env('MAIL_FROM'), 'changeme@example.com'), 'name' => 'Firefly III Mailer'],
     'markdown' => [
         'theme' => 'default',
 
@@ -82,5 +99,4 @@ return [
             resource_path('views/vendor/mail'),
         ],
     ],
-
 ];

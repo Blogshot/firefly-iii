@@ -23,6 +23,8 @@ declare(strict_types=1);
 
 namespace FireflyIII\Services\Password;
 
+use SensitiveParameter;
+
 /**
  * Interface Verifier.
  */
@@ -30,10 +32,6 @@ interface Verifier
 {
     /**
      * Verify the given password against (some) service.
-     *
-     * @param  string  $password
-     *
-     * @return bool
      */
-    public function validPassword(string $password): bool;
+    public function validPassword(#[SensitiveParameter] string $password): bool;
 }

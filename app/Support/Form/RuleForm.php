@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RuleForm.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -25,32 +26,24 @@ namespace FireflyIII\Support\Form;
 
 use FireflyIII\Models\RuleGroup;
 use FireflyIII\Repositories\RuleGroup\RuleGroupRepositoryInterface;
-use Form;
-use Illuminate\Support\HtmlString;
 
 /**
  * Class RuleForm
  * TODO cleanup and describe
  */
-class RuleForm
+final class RuleForm
 {
     use FormSupport;
 
-    /**
-     * @param  string  $name
-     * @param  mixed  $value
-     * @param  array|null  $options
-     *
-     * @return string
-     */
-    public function ruleGroupList(string $name, $value = null, array $options = null): string
+    public function ruleGroupList(string $name, mixed $value = null, ?array $options = null): string
     {
         /** @var RuleGroupRepositoryInterface $groupRepos */
         $groupRepos = app(RuleGroupRepositoryInterface::class);
 
         // get all currencies:
-        $list  = $groupRepos->get();
-        $array = [];
+        $list       = $groupRepos->get();
+        $array      = [];
+
         /** @var RuleGroup $group */
         foreach ($list as $group) {
             $array[$group->id] = $group->title;
@@ -59,32 +52,25 @@ class RuleForm
         return $this->select($name, $array, $value, $options);
     }
 
-    /**
-     * @param  string  $name
-     * @param  null  $value
-     * @param  array|null  $options
-     *
-     * @return HtmlString
-     */
-    public function ruleGroupListWithEmpty(string $name, $value = null, array $options = null): HtmlString
+    public function ruleGroupListWithEmpty(string $name, mixed $value = null, ?array $options = null): string
     {
-        $options          = $options ?? [];
+        $options ??= [];
         $options['class'] = 'form-control';
+
         /** @var RuleGroupRepositoryInterface $groupRepos */
-        $groupRepos = app(RuleGroupRepositoryInterface::class);
+        $groupRepos       = app(RuleGroupRepositoryInterface::class);
 
         // get all currencies:
-        $list  = $groupRepos->get();
-        $array = [
-            0 => (string)trans('firefly.none_in_select_list'),
-        ];
+        $list             = $groupRepos->get();
+        $array            = [0 => (string) trans('firefly.none_in_select_list')];
+
         /** @var RuleGroup $group */
         foreach ($list as $group) {
-            if (array_key_exists('hidden', $options) && (int)$options['hidden'] !== $group->id) {
+            if (array_key_exists('hidden', $options) && (int) $options['hidden'] !== $group->id) {
                 $array[$group->id] = $group->title;
             }
         }
 
-        return Form::select($name, $array, $value, $options);
+        return $this->select($name, $array, $value, $options);
     }
 }

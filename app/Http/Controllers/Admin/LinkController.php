@@ -28,38 +28,35 @@ use FireflyIII\Http\Middleware\IsDemoUser;
 use FireflyIII\Http\Requests\LinkTypeFormRequest;
 use FireflyIII\Models\LinkType;
 use FireflyIII\Repositories\LinkType\LinkTypeRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Log;
 
 /**
  * Class LinkController.
  */
-class LinkController extends Controller
+final class LinkController extends Controller
 {
     private LinkTypeRepositoryInterface $repository;
 
     /**
      * LinkController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.administration'));
-                app('view')->share('mainTitleIcon', 'fa-hand-spock-o');
-                $this->repository = app(LinkTypeRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.system_settings'));
+            app('view')->share('mainTitleIcon', 'bi-cpu');
+            $this->repository = app(LinkTypeRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
         $this->middleware(IsDemoUser::class)->except(['index', 'show']);
     }
 
@@ -68,43 +65,35 @@ class LinkController extends Controller
      *
      * @return Factory|View
      */
-    public function create()
+    public function create(): Factory|\Illuminate\Contracts\View\View
     {
         Log::channel('audit')->info('User visits link index.');
 
-        $subTitle     = (string)trans('firefly.create_new_link_type');
-        $subTitleIcon = 'fa-link';
+        $subTitle     = (string) trans('firefly.create_new_link_type');
+        $subTitleIcon = 'bi-link';
 
-        // put previous url in session if not redirect from store (not "create another").
-        if (true !== session('link-types.create.fromStore')) {
-            $this->rememberPreviousUrl('link-types.create.url');
-        }
-
-        return view('admin.link.create', compact('subTitle', 'subTitleIcon'));
+        return view('settings.link.create', ['subTitle' => $subTitle, 'subTitleIcon' => $subTitleIcon, 'from' => $this->requestFrom]);
     }
 
     /**
      * Delete a link form.
      *
-     * @param  Request  $request
-     * @param  LinkType  $linkType
-     *
-     * @return Factory|RedirectResponse|Redirector|View
+     * @return Factory|RedirectResponse|View
      */
-    public function delete(Request $request, LinkType $linkType)
+    public function delete(Request $request, LinkType $linkType): Factory|\Illuminate\Contracts\View\View|Redirector|RedirectResponse
     {
-        if (!$linkType->editable) {
-            $request->session()->flash('error', (string)trans('firefly.cannot_edit_link_type', ['name' => e($linkType->name)]));
+        if (false === $linkType->editable) {
+            $request->session()->flash('error', (string) trans('firefly.cannot_edit_link_type', ['name' => e($linkType->name)]));
 
-            return redirect(route('admin.links.index'));
+            return redirect(route('settings.links.index'));
         }
 
         Log::channel('audit')->info(sprintf('User wants to delete link type #%d', $linkType->id));
-        $subTitle   = (string)trans('firefly.delete_link_type', ['name' => $linkType->name]);
+        $subTitle   = (string) trans('firefly.delete_link_type', ['name' => $linkType->name]);
         $otherTypes = $this->repository->get();
         $count      = $this->repository->countJournals($linkType);
         $moveTo     = [];
-        $moveTo[0]  = (string)trans('firefly.do_not_save_connection');
+        $moveTo[0]  = (string) trans('firefly.do_not_save_connection');
 
         /** @var LinkType $otherType */
         foreach ($otherTypes as $otherType) {
@@ -113,60 +102,43 @@ class LinkController extends Controller
             }
         }
 
-        // put previous url in session
-        $this->rememberPreviousUrl('link-types.delete.url');
-
-        return view('admin.link.delete', compact('linkType', 'subTitle', 'moveTo', 'count'));
+        return view('settings.link.delete', ['linkType' => $linkType, 'subTitle' => $subTitle, 'moveTo' => $moveTo, 'count' => $count, 'from' => $this->requestFrom]);
     }
 
     /**
      * Actually destroy the link.
-     *
-     * @param  Request  $request
-     * @param  LinkType  $linkType
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function destroy(Request $request, LinkType $linkType)
+    public function destroy(Request $request, LinkType $linkType): RedirectResponse
     {
         Log::channel('audit')->info(sprintf('User destroyed link type #%d', $linkType->id));
         $name   = $linkType->name;
-        $moveTo = $this->repository->find((int)$request->get('move_link_type_before_delete'));
+        $moveTo = $this->repository->find((int) $request->input('move_link_type_before_delete'));
         $this->repository->destroy($linkType, $moveTo);
 
-        $request->session()->flash('success', (string)trans('firefly.deleted_link_type', ['name' => $name]));
-        app('preferences')->mark();
+        $request->session()->flash('success', (string) trans('firefly.deleted_link_type', ['name' => $name]));
+        Preferences::mark();
 
-        return redirect($this->getPreviousUrl('link-types.delete.url'));
+        return redirect(route('index').$this->postFrom);
     }
 
     /**
      * Edit a link form.
      *
-     * @param  Request  $request
-     * @param  LinkType  $linkType
-     *
-     * @return Factory|RedirectResponse|Redirector|View
+     * @return Factory|RedirectResponse|View
      */
-    public function edit(Request $request, LinkType $linkType)
+    public function edit(Request $request, LinkType $linkType): Factory|\Illuminate\Contracts\View\View|Redirector|RedirectResponse
     {
-        if (!$linkType->editable) {
-            $request->session()->flash('error', (string)trans('firefly.cannot_edit_link_type', ['name' => e($linkType->name)]));
+        if (false === $linkType->editable) {
+            $request->session()->flash('error', (string) trans('firefly.cannot_edit_link_type', ['name' => e($linkType->name)]));
 
-            return redirect(route('admin.links.index'));
+            return redirect(route('settings.links.index'));
         }
-        $subTitle     = (string)trans('firefly.edit_link_type', ['name' => $linkType->name]);
-        $subTitleIcon = 'fa-link';
+        $subTitle     = (string) trans('firefly.edit_link_type', ['name' => $linkType->name]);
+        $subTitleIcon = 'bi-link';
 
         Log::channel('audit')->info(sprintf('User wants to edit link type #%d', $linkType->id));
 
-        // put previous url in session if not redirect from store (not "return_to_edit").
-        if (true !== session('link-types.edit.fromUpdate')) {
-            $this->rememberPreviousUrl('link-types.edit.url');
-        }
-        $request->session()->forget('link-types.edit.fromUpdate');
-
-        return view('admin.link.edit', compact('subTitle', 'subTitleIcon', 'linkType'));
+        return view('settings.link.edit', ['subTitle' => $subTitle, 'subTitleIcon' => $subTitleIcon, 'linkType' => $linkType, 'from' => $this->requestFrom]);
     }
 
     /**
@@ -174,46 +146,45 @@ class LinkController extends Controller
      *
      * @return Factory|View
      */
-    public function index()
+    public function index(): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle     = (string)trans('firefly.journal_link_configuration');
-        $subTitleIcon = 'fa-link';
+        $subTitle     = (string) trans('firefly.journal_link_configuration');
+        $subTitleIcon = 'bi-link';
         $linkTypes    = $this->repository->get();
 
         Log::channel('audit')->info('User on index of link types in admin.');
-        $linkTypes->each(
-            function (LinkType $linkType) {
-                $linkType->journalCount = $this->repository->countJournals($linkType);
-            }
-        );
+        $linkTypes->each(function (LinkType $linkType): void {
+            $linkType->journalCount = $this->repository->countJournals($linkType);
+        });
 
-        return view('admin.link.index', compact('subTitle', 'subTitleIcon', 'linkTypes'));
+        return view('settings.link.index', ['subTitle' => $subTitle, 'subTitleIcon' => $subTitleIcon, 'linkTypes' => $linkTypes]);
     }
 
     /**
      * Show a single link.
      *
-     * @param  LinkType  $linkType
-     *
      * @return Factory|View
      */
-    public function show(LinkType $linkType)
+    public function show(LinkType $linkType): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle     = (string)trans('firefly.overview_for_link', ['name' => $linkType->name]);
-        $subTitleIcon = 'fa-link';
+        $subTitle     = (string) trans('firefly.overview_for_link', ['name' => $linkType->name]);
+        $subTitleIcon = 'bi-link';
         $links        = $this->repository->getJournalLinks($linkType);
 
         Log::channel('audit')->info(sprintf('User viewing link type #%d', $linkType->id));
 
-        return view('admin.link.show', compact('subTitle', 'subTitleIcon', 'linkType', 'links'));
+        return view('settings.link.show', [
+            'subTitle'     => $subTitle,
+            'subTitleIcon' => $subTitleIcon,
+            'linkType'     => $linkType,
+            'links'        => $links,
+        ]);
     }
 
     /**
      * Store the new link.
      *
-     * @param  LinkTypeFormRequest  $request
-     *
-     * @return $this|RedirectResponse|Redirector
+     * @return RedirectResponse
      */
     public function store(LinkTypeFormRequest $request)
     {
@@ -226,55 +197,38 @@ class LinkController extends Controller
 
         Log::channel('audit')->info('User stored new link type.', $linkType->toArray());
 
-        $request->session()->flash('success', (string)trans('firefly.stored_new_link_type', ['name' => $linkType->name]));
-        $redirect = redirect($this->getPreviousUrl('link-types.create.url'));
-        if (1 === (int)$request->get('create_another')) {
-            // set value so create routine will not overwrite URL:
-            $request->session()->put('link-types.create.fromStore', true);
-
-            $redirect = redirect(route('admin.links.create'))->withInput();
+        $request->session()->flash('success', (string) trans('firefly.stored_new_link_type', ['name' => $linkType->name]));
+        if (1 === (int) $request->input('create_another')) {
+            return redirect(route('settings.links.create'))->withInput();
         }
 
-        // redirect to previous URL.
-        return $redirect;
+        return redirect(route('index').$this->postFrom);
     }
 
     /**
      * Update an existing link.
      *
-     * @param  LinkTypeFormRequest  $request
-     * @param  LinkType  $linkType
-     *
-     * @return $this|RedirectResponse|Redirector
+     * @return RedirectResponse
      */
     public function update(LinkTypeFormRequest $request, LinkType $linkType)
     {
-        if (!$linkType->editable) {
-            $request->session()->flash('error', (string)trans('firefly.cannot_edit_link_type', ['name' => e($linkType->name)]));
+        if (false === $linkType->editable) {
+            $request->session()->flash('error', (string) trans('firefly.cannot_edit_link_type', ['name' => e($linkType->name)]));
 
-            return redirect(route('admin.links.index'));
+            return redirect(route('settings.links.index'));
         }
 
-        $data = [
-            'name'    => $request->convertString('name'),
-            'inward'  => $request->convertString('inward'),
-            'outward' => $request->convertString('outward'),
-        ];
+        $data = ['name' => $request->convertString('name'), 'inward' => $request->convertString('inward'), 'outward' => $request->convertString('outward')];
         $this->repository->update($linkType, $data);
 
         Log::channel('audit')->info(sprintf('User update link type #%d.', $linkType->id), $data);
 
-        $request->session()->flash('success', (string)trans('firefly.updated_link_type', ['name' => $linkType->name]));
-        app('preferences')->mark();
-        $redirect = redirect($this->getPreviousUrl('link-types.edit.url'));
-        if (1 === (int)$request->get('return_to_edit')) {
-            // set value so edit routine will not overwrite URL:
-            $request->session()->put('link-types.edit.fromUpdate', true);
-
-            $redirect = redirect(route('admin.links.edit', [$linkType->id]))->withInput(['return_to_edit' => 1]);
+        $request->session()->flash('success', (string) trans('firefly.updated_link_type', ['name' => $linkType->name]));
+        Preferences::mark();
+        if (1 === (int) $request->input('return_to_edit')) {
+            return redirect(route('settings.links.edit', [$linkType->id]))->withInput(['return_to_edit' => 1]);
         }
 
-        // redirect to previous URL.
-        return $redirect;
+        return redirect(route('index').$this->postFrom);
     }
 }

@@ -23,33 +23,28 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Models\TransactionType;
 use Illuminate\Database\Seeder;
-use PDOEXception;
+use Illuminate\Support\Facades\Log;
+use PDOException;
 
 /**
  * Class TransactionTypeSeeder.
  */
-class TransactionTypeSeeder extends Seeder
+final class TransactionTypeSeeder extends Seeder
 {
-    public function run()
-    {
-        $types = [
-            TransactionType::WITHDRAWAL,
-            TransactionType::DEPOSIT,
-            TransactionType::TRANSFER,
-            TransactionType::OPENING_BALANCE,
-            TransactionType::RECONCILIATION,
-            TransactionType::INVALID,
-            TransactionType::LIABILITY_CREDIT,
-        ];
-
-        foreach ($types as $type) {
-            try {
-                TransactionType::create(['type' => $type]);
-            } catch (PDOException $e) {
-                // @ignoreException
-            }
+  public function run(): void
+  {
+    /** @var TransactionTypeEnum $type */
+    foreach (TransactionTypeEnum::cases() as $type) {
+      if (null === TransactionType::query()->where('type', $type->value)->first()) {
+        try {
+          TransactionType::create(['type' => $type->value]);
+        } catch (PDOException $e) {
+          Log::debug(sprintf('Transaction type with value "%s" already exists and that is OK.', $type->value));
         }
+      }
     }
+  }
 }

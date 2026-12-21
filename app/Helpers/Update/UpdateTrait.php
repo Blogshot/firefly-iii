@@ -1,4 +1,5 @@
 <?php
+
 /**
  * UpdateTrait.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,15 +24,14 @@ declare(strict_types=1);
 
 namespace FireflyIII\Helpers\Update;
 
-use FireflyIII\Exceptions\FireflyException;
+use Carbon\Carbon;
 use FireflyIII\Services\FireflyIIIOrg\Update\UpdateRequestInterface;
-use Log;
-use Psr\Container\ContainerExceptionInterface;
-use Psr\Container\NotFoundExceptionInterface;
+use FireflyIII\Services\FireflyIIIOrg\Update\UpdateResponse;
+use FireflyIII\Support\Facades\AppConfiguration;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait UpdateTrait
- *
  */
 trait UpdateTrait
 {
@@ -39,20 +39,18 @@ trait UpdateTrait
      * Returns an array with info on the next release, if any.
      * 'message' => 'A new version is available.
      * 'level' => 'info' / 'success' / 'error'
-     *
-     * @return array
-     * @throws FireflyException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
      */
-    public function getLatestRelease(): array
+    public function getLatestRelease(): UpdateResponse
     {
         Log::debug('Now in getLatestRelease()');
+
         /** @var UpdateRequestInterface $checker */
         $checker       = app(UpdateRequestInterface::class);
-        $channelConfig = app('fireflyconfig')->get('update_channel', 'stable');
-        $channel       = $channelConfig ? $channelConfig->data : 'stable';
+        $channelConfig = AppConfiguration::get('update_channel', 'stable');
+        $channel       = (string) $channelConfig->data;
+        $build         = Carbon::createFromTimestamp(config('firefly.build_time'), config('app.timezone'));
+        $version       = config('firefly.version');
 
-        return $checker->getUpdateInformation($channel);
+        return $checker->getUpdateInformation($version, $build, $channel);
     }
 }

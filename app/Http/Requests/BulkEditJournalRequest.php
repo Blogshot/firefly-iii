@@ -25,27 +25,36 @@ namespace FireflyIII\Http\Requests;
 
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class MassEditBulkJournalRequest.
  */
-class BulkEditJournalRequest extends FormRequest
+final class BulkEditJournalRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
         // fixed
         return [
-            'journals.*'  => 'required|belongsToUser:transaction_journals,id',
+            'journals.*'  => ['required', 'belongsToUser:transaction_journals,id'],
             'tags_action' => 'in:no_nothing,do_replace,do_append',
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

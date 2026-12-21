@@ -24,19 +24,17 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Facades;
 
 use Illuminate\Support\Facades\Facade;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class CurrencyForm.
- *
  */
-class CurrencyForm extends Facade
+final class CurrencyForm extends Facade
 {
     /**
      * Get the registered name of the component.
-     *
-     * @return string
      */
+    #[Override]
     protected static function getFacadeAccessor(): string
     {
         return 'currencyform';

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * EditController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -27,127 +28,103 @@ use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\RuleGroupFormRequest;
 use FireflyIII\Models\RuleGroup;
 use FireflyIII\Repositories\RuleGroup\RuleGroupRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
 use Illuminate\View\View;
 
 /**
  * Class EditController
  */
-class EditController extends Controller
+final class EditController extends Controller
 {
     private RuleGroupRepositoryInterface $repository;
 
     /**
      * EditController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.rules'));
-                app('view')->share('mainTitleIcon', 'fa-random');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.rules'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                $this->repository = app(RuleGroupRepositoryInterface::class);
+            $this->repository = app(RuleGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Edit a rule group.
      *
-     * @param  Request  $request
-     * @param  RuleGroup  $ruleGroup
-     *
      * @return Factory|View
      */
-    public function edit(Request $request, RuleGroup $ruleGroup)
+    public function edit(Request $request, RuleGroup $ruleGroup): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle = (string)trans('firefly.edit_rule_group', ['title' => $ruleGroup->title]);
+        $subTitle    = (string) trans('firefly.edit_rule_group', ['title' => $ruleGroup->title]);
 
         $hasOldInput = null !== $request->old('_token');
-        $preFilled   = [
-            'active' => $hasOldInput ? (bool)$request->old('active') : $ruleGroup->active,
-        ];
-        // put previous url in session if not redirect from store (not "return_to_edit").
-        if (true !== session('rule-groups.edit.fromUpdate')) {
-            $this->rememberPreviousUrl('rule-groups.edit.url');
-        }
-        session()->forget('rule-groups.edit.fromUpdate');
+        $preFilled   = ['active' => $hasOldInput ? (bool) $request->old('active') : $ruleGroup->active];
         session()->flash('preFilled', $preFilled);
 
-        return view('rules.rule-group.edit', compact('ruleGroup', 'subTitle'));
+        return view('rules.rule-group.edit', ['ruleGroup' => $ruleGroup, 'subTitle' => $subTitle, 'from' => $this->requestFrom]);
     }
 
     /**
      * Move a rule group in either direction.
-     *
-     * @param  Request  $request
-     *
-     * @return JsonResponse
      */
     public function moveGroup(Request $request): JsonResponse
     {
-        $groupId   = (int)$request->get('id');
+        $groupId   = (int) $request->input('id');
         $ruleGroup = $this->repository->find($groupId);
-        if (null !== $ruleGroup) {
-            $direction = $request->get('direction');
+        if ($ruleGroup instanceof RuleGroup) {
+            $direction = $request->input('direction');
             if ('down' === $direction) {
                 $maxOrder = $this->repository->maxOrder();
-                $order    = (int)$ruleGroup->order;
+                $order    = $ruleGroup->order;
                 if ($order < $maxOrder) {
                     $newOrder = $order + 1;
                     $this->repository->setOrder($ruleGroup, $newOrder);
                 }
             }
             if ('up' === $direction) {
-                $order = (int)$ruleGroup->order;
+                $order = $ruleGroup->order;
                 if ($order > 1) {
                     $newOrder = $order - 1;
                     $this->repository->setOrder($ruleGroup, $newOrder);
                 }
             }
         }
+
         return new JsonResponse(['OK']);
     }
 
     /**
      * Update the rule group.
      *
-     * @param  RuleGroupFormRequest  $request
-     * @param  RuleGroup  $ruleGroup
-     *
-     * @return $this|RedirectResponse|Redirector
+     * @return RedirectResponse
      */
     public function update(RuleGroupFormRequest $request, RuleGroup $ruleGroup)
     {
         $data = [
             'title'       => $request->convertString('title'),
             'description' => $request->stringWithNewlines('description'),
-            'active'      => 1 === (int)$request->input('active'),
+            'active'      => 1 === (int) $request->input('active'),
         ];
 
         $this->repository->update($ruleGroup, $data);
 
-        session()->flash('success', (string)trans('firefly.updated_rule_group', ['title' => $ruleGroup->title]));
-        app('preferences')->mark();
-        $redirect = redirect($this->getPreviousUrl('rule-groups.edit.url'));
-        if (1 === (int)$request->get('return_to_edit')) {
-            session()->put('rule-groups.edit.fromUpdate', true);
-
-            $redirect = redirect(route('rule-groups.edit', [$ruleGroup->id]))->withInput(['return_to_edit' => 1]);
+        session()->flash('success', (string) trans('firefly.updated_rule_group', ['title' => $ruleGroup->title]));
+        Preferences::mark();
+        if (1 === (int) $request->input('return_to_edit')) {
+            return redirect(route('rule-groups.edit', [$ruleGroup->id]))->withInput(['return_to_edit' => 1]);
         }
 
-        // redirect to previous URL.
-        return $redirect;
+        return redirect(route('index').$this->postFrom);
     }
 }

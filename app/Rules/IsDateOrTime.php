@@ -27,68 +27,74 @@ namespace FireflyIII\Rules;
 use Carbon\Carbon;
 use Carbon\Exceptions\InvalidDateException;
 use Carbon\Exceptions\InvalidFormatException;
-use Illuminate\Contracts\Validation\Rule;
-use Log;
+use Closure;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class IsDateOrTime
  */
-class IsDateOrTime implements Rule
+final class IsDateOrTime implements ValidationRule
 {
     /**
-     * Get the validation error message.
-     *
-     * @return string
-     * @codeCoverageIgnore
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function message()
+    #[Override]
+    public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        return (string)trans('validation.date_or_time');
-    }
-
-    /**
-     * Determine if the validation rule passes.
-     *
-     * @param  string  $attribute
-     * @param  mixed  $value
-     *
-     * @return bool
-     */
-    public function passes($attribute, $value): bool
-    {
-        $value = (string)$value;
+        $value = (string) $value;
         if ('' === $value) {
-            return false;
+            $fail('validation.date_or_time')->translate();
+
+            return;
         }
         if (10 === strlen($value)) {
             // probably a date format.
             try {
-                Carbon::createFromFormat('Y-m-d', $value);
+                $object = Carbon::createFromFormat('Y-m-d', $value);
             } catch (InvalidDateException $e) {
                 Log::error(sprintf('"%s" is not a valid date: %s', $value, $e->getMessage()));
 
-                return false;
+                $fail('validation.date_or_time')->translate();
+
+                return;
             } catch (InvalidFormatException $e) {
                 Log::error(sprintf('"%s" is of an invalid format: %s', $value, $e->getMessage()));
 
-                return false;
+                $fail('validation.date_or_time')->translate();
+
+                return;
+            }
+            if ($object->year < 1970) {
+                $fail('validation.date_or_time')->translate();
+
+                return;
             }
 
-            return true;
+            return;
         }
+
         // is an atom string, I hope?
         try {
-            Carbon::parse($value);
+            $object = Carbon::parse($value);
         } catch (InvalidDateException $e) {
             Log::error(sprintf('"%s" is not a valid date or time: %s', $value, $e->getMessage()));
 
-            return false;
+            $fail('validation.date_or_time')->translate();
+
+            return;
         } catch (InvalidFormatException $e) {
             Log::error(sprintf('"%s" is of an invalid format: %s', $value, $e->getMessage()));
 
-            return false;
-        }
+            $fail('validation.date_or_time')->translate();
 
-        return true;
+            return;
+        }
+        if ($object->year < 1970) {
+            $fail('validation.date_or_time')->translate();
+
+            return;
+        }
     }
 }

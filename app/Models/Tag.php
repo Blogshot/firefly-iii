@@ -23,142 +23,148 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use Carbon\Carbon;
+use FireflyIII\Casts\SeparateTimezoneCaster;
+use FireflyIII\Handlers\Observer\DeletedTagObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\Tag
+ * @property null|Carbon                         $date
+ * @property int                                 $id
+ * @property null|\Illuminate\Support\Carbon     $created_at
+ * @property null|\Illuminate\Support\Carbon     $updated_at
+ * @property null|\Illuminate\Support\Carbon     $deleted_at
+ * @property int                                 $user_id
+ * @property int                                 $user_group_id
+ * @property string                              $tag
+ * @property string                              $tag_mode
+ * @property null|string                         $date_tz
+ * @property null|string                         $description
+ * @property null|float                          $latitude
+ * @property null|float                          $longitude
+ * @property null|int                            $zoomLevel
+ * @property Collection<int, Attachment>         $attachments
+ * @property null|int                            $attachments_count
+ * @property Collection<int, Location>           $locations
+ * @property null|int                            $locations_count
+ * @property Collection<int, PeriodStatistic>    $primaryPeriodStatistics
+ * @property null|int                            $primary_period_statistics_count
+ * @property Collection<int, TransactionJournal> $transactionJournals
+ * @property null|int                            $transaction_journals_count
+ * @property User                                $user
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $user_id
- * @property string $tag
- * @property string $tagMode
- * @property Carbon|null $date
- * @property string|null $description
- * @property float|null $latitude
- * @property float|null $longitude
- * @property int|null $zoomLevel
- * @property-read Collection|Attachment[] $attachments
- * @property-read int|null $attachments_count
- * @property-read Collection|Location[] $locations
- * @property-read int|null $locations_count
- * @property-read Collection|TransactionJournal[] $transactionJournals
- * @property-read int|null $transaction_journals_count
- * @property-read User $user
- * @method static \Illuminate\Database\Eloquent\Builder|Tag newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|Tag newQuery()
- * @method static Builder|Tag onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|Tag query()
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereDate($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereDescription($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereLatitude($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereLongitude($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereTag($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereTagMode($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereUserId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereZoomLevel($value)
- * @method static Builder|Tag withTrashed()
- * @method static Builder|Tag withoutTrashed()
- * @mixin Eloquent
- * @property int|null $user_group_id
- * @method static \Illuminate\Database\Eloquent\Builder|Tag whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereDescription($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereLatitude($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereLongitude($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereTag($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereTagMode($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag whereZoomLevel($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Tag withoutTrashed()
  */
-class Tag extends Model
+#[ObservedBy([DeletedTagObserver::class])]
+final class Tag extends Model
 {
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-            'date'       => 'date',
-            'zoomLevel'  => 'int',
-            'latitude'   => 'float',
-            'longitude'  => 'float',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['user_id', 'tag', 'date', 'description', 'tagMode'];
+    #[Override]
+    protected $fillable = ['user_id', 'user_group_id', 'tag', 'date', 'date_tz', 'description', 'tag_mode'];
 
-    protected $hidden = ['zoomLevel', 'latitude', 'longitude'];
+    #[Override]
+    protected $hidden   = ['zoomLevel', 'zoom_level', 'latitude', 'longitude'];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return Tag
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): Tag
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $tagId = (int)$value;
+            $tagId = clamp((int) $value, 0, 2_147_483_646);
+
             /** @var User $user */
-            $user = auth()->user();
-            /** @var Tag $tag */
-            $tag = $user->tags()->find($tagId);
+            $user  = auth()->user();
+
+            /** @var null|Tag $tag */
+            $tag   = $user->tags()->find($tagId);
             if (null !== $tag) {
                 return $tag;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return MorphMany
-     */
     public function attachments(): MorphMany
     {
         return $this->morphMany(Attachment::class, 'attachable');
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return MorphMany
-     */
     public function locations(): MorphMany
     {
         return $this->morphMany(Location::class, 'locatable');
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsToMany
-     */
+    public function primaryPeriodStatistics(): MorphMany
+    {
+        return $this->morphMany(PeriodStatistic::class, 'primary_statable');
+    }
+
     public function transactionJournals(): BelongsToMany
     {
         return $this->belongsToMany(TransactionJournal::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
+            'created_at'    => 'datetime',
+            'updated_at'    => 'datetime',
+            'deleted_at'    => 'datetime',
+            'date'          => SeparateTimezoneCaster::class,
+            'zoomLevel'     => 'int',
+            'latitude'      => 'float',
+            'longitude'     => 'float',
+            'user_id'       => 'integer',
+            'user_group_id' => 'integer',
+        ];
     }
 }

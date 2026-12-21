@@ -25,6 +25,8 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Export;
 
 use Carbon\Carbon;
+use FireflyIII\Enums\AccountTypeEnum;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Models\Account;
@@ -40,6 +42,7 @@ use FireflyIII\Models\Rule;
 use FireflyIII\Models\RuleAction;
 use FireflyIII\Models\RuleTrigger;
 use FireflyIII\Models\Tag;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Bill\BillRepositoryInterface;
 use FireflyIII\Repositories\Budget\BudgetLimitRepositoryInterface;
@@ -50,59 +53,60 @@ use FireflyIII\Repositories\Recurring\RecurringRepositoryInterface;
 use FireflyIII\Repositories\Rule\RuleRepositoryInterface;
 use FireflyIII\Repositories\Tag\TagRepositoryInterface;
 use FireflyIII\Repositories\TransactionGroup\TransactionGroupRepositoryInterface;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\Steam;
 use FireflyIII\Support\Request\ConvertsDataTypes;
 use FireflyIII\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use League\Csv\CannotInsertRecord;
+use League\Csv\EscapeFormula;
 use League\Csv\Exception;
 use League\Csv\Writer;
+use Override;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 
 /**
  * Class ExportDataGenerator
  */
-class ExportDataGenerator
+final class ExportDataGenerator
 {
     use ConvertsDataTypes;
 
-    private const ADD_RECORD_ERR = 'Could not add record to set: %s';
-    private const EXPORT_ERR     = 'Could not export to string: %s';
+    private const string ADD_RECORD_ERR = 'Could not add record to set: %s';
+    private const string EXPORT_ERR     = 'Could not export to string: %s';
+
     private Collection $accounts;
-    private Carbon     $end;
-    private bool       $exportAccounts;
-    private bool       $exportBills;
-    private bool       $exportBudgets;
-    private bool       $exportCategories;
-    private bool       $exportPiggies;
-    private bool       $exportRecurring;
-    private bool       $exportRules;
-    private bool       $exportTags;
-    private bool       $exportTransactions;
-    private Carbon     $start;
-    private User       $user;
+    private Carbon $end;
+    private bool $exportAccounts        = false;
+    private bool $exportBills           = false;
+    private bool $exportBudgets         = false;
+    private bool $exportCategories      = false;
+    private bool $exportPiggies         = false;
+    private bool $exportRecurring       = false;
+    private bool $exportRules           = false;
+    private bool $exportTags            = false;
+    private bool $exportTransactions    = false;
+    private Carbon $start;
+    private User $user;
+
+    // private UserGroup $userGroup;
 
     public function __construct()
     {
         $this->accounts = new Collection();
         $this->start    = today(config('app.timezone'));
         $this->start->subYear();
-        $this->end                = today(config('app.timezone'));
-        $this->exportTransactions = false;
-        $this->exportAccounts     = false;
-        $this->exportBudgets      = false;
-        $this->exportCategories   = false;
-        $this->exportTags         = false;
-        $this->exportRecurring    = false;
-        $this->exportRules        = false;
-        $this->exportBills        = false;
-        $this->exportPiggies      = false;
+        $this->end      = today(config('app.timezone'));
     }
 
     /**
-     * @return array
+     * @throws CannotInsertRecord
+     * @throws ContainerExceptionInterface
+     * @throws Exception
      * @throws FireflyException
+     * @throws NotFoundExceptionInterface
      */
     public function export(): array
     {
@@ -139,12 +143,106 @@ class ExportDataGenerator
     }
 
     /**
-     * @return string
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+     */
+    #[Override]
+    public function get(string $key, mixed $default = null): mixed
+    {
+        return null;
+    }
+
+    /**
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+     */
+    #[Override]
+    public function has(mixed $key): mixed
+    {
+        return null;
+    }
+
+    public function post(mixed $key = null, mixed $default = null): mixed
+    {
+        return null;
+    }
+
+    public function setAccounts(Collection $accounts): void
+    {
+        $this->accounts = $accounts;
+    }
+
+    public function setEnd(Carbon $end): void
+    {
+        $this->end = $end;
+    }
+
+    public function setExportAccounts(bool $exportAccounts): void
+    {
+        $this->exportAccounts = $exportAccounts;
+    }
+
+    public function setExportBills(bool $exportBills): void
+    {
+        $this->exportBills = $exportBills;
+    }
+
+    public function setExportBudgets(bool $exportBudgets): void
+    {
+        $this->exportBudgets = $exportBudgets;
+    }
+
+    public function setExportCategories(bool $exportCategories): void
+    {
+        $this->exportCategories = $exportCategories;
+    }
+
+    public function setExportPiggies(bool $exportPiggies): void
+    {
+        $this->exportPiggies = $exportPiggies;
+    }
+
+    public function setExportRecurring(bool $exportRecurring): void
+    {
+        $this->exportRecurring = $exportRecurring;
+    }
+
+    public function setExportRules(bool $exportRules): void
+    {
+        $this->exportRules = $exportRules;
+    }
+
+    public function setExportTags(bool $exportTags): void
+    {
+        $this->exportTags = $exportTags;
+    }
+
+    public function setExportTransactions(bool $exportTransactions): void
+    {
+        $this->exportTransactions = $exportTransactions;
+    }
+
+    public function setStart(Carbon $start): void
+    {
+        $this->start = $start;
+    }
+
+    public function setUser(User $user): void
+    {
+        $this->user = $user;
+    }
+
+    public function setUserGroup(UserGroup $userGroup): void
+    {
+        // $this->userGroup = $userGroup;
+    }
+
+    /**
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      */
     private function exportAccounts(): string
     {
-        $header = [
+        $header      = [
             'user_id',
             'account_id',
             'created_at',
@@ -163,11 +261,13 @@ class ExportDataGenerator
             'interest',
             'interest_period',
         ];
+
         /** @var AccountRepositoryInterface $repository */
-        $repository = app(AccountRepositoryInterface::class);
+        $repository  = app(AccountRepositoryInterface::class);
         $repository->setUser($this->user);
         $allAccounts = $repository->getAccountsByType([]);
         $records     = [];
+
         /** @var Account $account */
         foreach ($allAccounts as $account) {
             $currency  = $repository->getAccountCurrency($account);
@@ -192,23 +292,26 @@ class ExportDataGenerator
             ];
         }
 
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv         = Writer::fromString();
+        $escaper     = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
@@ -216,15 +319,8 @@ class ExportDataGenerator
     }
 
     /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-    }
-
-    /**
-     * @return string
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      */
     private function exportBills(): string
@@ -232,8 +328,8 @@ class ExportDataGenerator
         /** @var BillRepositoryInterface $repository */
         $repository = app(BillRepositoryInterface::class);
         $repository->setUser($this->user);
-        $bills   = $repository->getBills();
-        $header  = [
+        $bills      = $repository->getBills();
+        $header     = [
             'user_id',
             'bill_id',
             'created_at',
@@ -247,7 +343,7 @@ class ExportDataGenerator
             'skip',
             'active',
         ];
-        $records = [];
+        $records    = [];
 
         /** @var Bill $bill */
         foreach ($bills as $bill) {
@@ -267,23 +363,26 @@ class ExportDataGenerator
             ];
         }
 
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv        = Writer::fromString();
+        $escaper    = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
@@ -291,31 +390,24 @@ class ExportDataGenerator
     }
 
     /**
-     * @return string
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      */
     private function exportBudgets(): string
     {
-        $header = [
-            'user_id',
-            'budget_id',
-            'name',
-            'active',
-            'order',
-            'start_date',
-            'end_date',
-            'currency_code',
-            'amount',
-        ];
+        $header      = ['user_id', 'budget_id', 'name', 'active', 'order', 'start_date', 'end_date', 'currency_code', 'amount'];
 
         $budgetRepos = app(BudgetRepositoryInterface::class);
         $budgetRepos->setUser($this->user);
-        $limitRepos = app(BudgetLimitRepositoryInterface::class);
-        $budgets    = $budgetRepos->getBudgets();
-        $records    = [];
+        $limitRepos  = app(BudgetLimitRepositoryInterface::class);
+        $budgets     = $budgetRepos->getBudgets();
+        $records     = [];
+
         /** @var Budget $budget */
         foreach ($budgets as $budget) {
             $limits = $limitRepos->getBudgetLimits($budget);
+
             /** @var BudgetLimit $limit */
             foreach ($limits as $limit) {
                 $records[] = [
@@ -332,23 +424,26 @@ class ExportDataGenerator
             }
         }
 
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv         = Writer::fromString();
+        $escaper     = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
@@ -356,15 +451,16 @@ class ExportDataGenerator
     }
 
     /**
-     * @return string
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      */
     private function exportCategories(): string
     {
-        $header = ['user_id', 'category_id', 'created_at', 'updated_at', 'name'];
+        $header     = ['user_id', 'category_id', 'created_at', 'updated_at', 'name'];
 
         /** @var CategoryRepositoryInterface $catRepos */
-        $catRepos = app(CategoryRepositoryInterface::class);
+        $catRepos   = app(CategoryRepositoryInterface::class);
         $catRepos->setUser($this->user);
 
         $records    = [];
@@ -372,32 +468,29 @@ class ExportDataGenerator
 
         /** @var Category $category */
         foreach ($categories as $category) {
-            $records[] = [
-                $this->user->id,
-                $category->id,
-                $category->created_at->toAtomString(),
-                $category->updated_at->toAtomString(),
-                $category->name,
-            ];
+            $records[] = [$this->user->id, $category->id, $category->created_at->toAtomString(), $category->updated_at->toAtomString(), $category->name];
         }
 
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv        = Writer::fromString();
+        $escaper    = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
@@ -405,20 +498,21 @@ class ExportDataGenerator
     }
 
     /**
-     * @return string
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      */
     private function exportPiggies(): string
     {
         /** @var PiggyBankRepositoryInterface $piggyRepos */
-        $piggyRepos = app(PiggyBankRepositoryInterface::class);
+        $piggyRepos   = app(PiggyBankRepositoryInterface::class);
         $piggyRepos->setUser($this->user);
 
         /** @var AccountRepositoryInterface $accountRepos */
         $accountRepos = app(AccountRepositoryInterface::class);
         $accountRepos->setUser($this->user);
 
-        $header  = [
+        $header       = [
             'user_id',
             'piggy_bank_id',
             'created_at',
@@ -434,8 +528,8 @@ class ExportDataGenerator
             'order',
             'active',
         ];
-        $records = [];
-        $piggies = $piggyRepos->getPiggyBanks();
+        $records      = [];
+        $piggies      = $piggyRepos->getPiggyBanks();
 
         /** @var PiggyBank $piggy */
         foreach ($piggies as $piggy) {
@@ -450,32 +544,35 @@ class ExportDataGenerator
                 $piggy->account->accountType->type,
                 $piggy->name,
                 $currency?->code,
-                $piggy->targetamount,
-                $repetition?->currentamount,
-                $piggy->startdate?->format('Y-m-d'),
-                $piggy->targetdate?->format('Y-m-d'),
+                $piggy->target_amount,
+                $repetition?->current_amount,
+                $piggy->start_date?->format('Y-m-d'),
+                $piggy->target_date?->format('Y-m-d'),
                 $piggy->order,
                 $piggy->active,
             ];
         }
 
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv          = Writer::fromString();
+        $escaper      = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
@@ -483,7 +580,8 @@ class ExportDataGenerator
     }
 
     /**
-     * @return string
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      */
     private function exportRecurring(): string
@@ -491,7 +589,7 @@ class ExportDataGenerator
         /** @var RecurringRepositoryInterface $recurringRepos */
         $recurringRepos = app(RecurringRepositoryInterface::class);
         $recurringRepos->setUser($this->user);
-        $header      = [
+        $header         = [
             // recurrence:
             'user_id',
             'recurrence_id',
@@ -527,8 +625,9 @@ class ExportDataGenerator
             'piggy_bank',
             'tags',
         ];
-        $records     = [];
-        $recurrences = $recurringRepos->getAll();
+        $records        = [];
+        $recurrences    = $recurringRepos->get();
+
         /** @var Recurrence $recurrence */
         foreach ($recurrences as $recurrence) {
             // add recurrence:
@@ -548,6 +647,7 @@ class ExportDataGenerator
                 $recurrence->apply_rules,
                 $recurrence->active,
             ];
+
             // add new row for each repetition
             /** @var RecurrenceRepetition $repetition */
             foreach ($recurrence->recurrenceRepetitions as $repetition) {
@@ -575,6 +675,7 @@ class ExportDataGenerator
                     $repetition->weekend,
                 ];
             }
+
             /** @var RecurrenceTransaction $transaction */
             foreach ($recurrence->recurrenceTransactions as $transaction) {
                 $categoryName = $recurringRepos->getCategoryName($transaction);
@@ -582,7 +683,7 @@ class ExportDataGenerator
                 $piggyBankId  = $recurringRepos->getPiggyBank($transaction);
                 $tags         = $recurringRepos->getTags($transaction);
 
-                $records[] = [
+                $records[]    = [
                     // recurrence
                     $this->user->id,
                     $recurrence->id,
@@ -621,23 +722,26 @@ class ExportDataGenerator
                 ];
             }
         }
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv            = Writer::fromString();
+        $escaper        = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
@@ -645,7 +749,8 @@ class ExportDataGenerator
     }
 
     /**
-     * @return string
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      */
     private function exportRules(): string
@@ -657,7 +762,6 @@ class ExportDataGenerator
             'created_at',
             'updated_at',
             'group_id',
-            'group_name',
             'title',
             'description',
             'order',
@@ -677,11 +781,12 @@ class ExportDataGenerator
         ];
         $ruleRepos = app(RuleRepositoryInterface::class);
         $ruleRepos->setUser($this->user);
-        $rules   = $ruleRepos->getAll();
-        $records = [];
+        $rules     = $ruleRepos->getAll();
+        $records   = [];
+
         /** @var Rule $rule */
         foreach ($rules as $rule) {
-            $records[] = [
+            $entry     = [
                 $this->user->id,
                 $rule->id,
                 'rule',
@@ -695,14 +800,24 @@ class ExportDataGenerator
                 $rule->active,
                 $rule->stop_processing,
                 $rule->strict,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
             ];
+            $records[] = $entry;
+
             /** @var RuleTrigger $trigger */
             foreach ($rule->ruleTriggers as $trigger) {
-                $records[] = [
+                $entry     = [
                     $this->user->id,
                     $rule->id,
                     'trigger',
-                    null,
                     null,
                     null,
                     null,
@@ -717,16 +832,21 @@ class ExportDataGenerator
                     $trigger->order,
                     $trigger->active,
                     $trigger->stop_processing,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
                 ];
+                $records[] = $entry;
             }
 
             /** @var RuleAction $action */
             foreach ($rule->ruleActions as $action) {
-                $records[] = [
+                $entry     = [
                     $this->user->id,
                     $rule->id,
                     'action',
-                    null,
                     null,
                     null,
                     null,
@@ -747,26 +867,30 @@ class ExportDataGenerator
                     $action->active,
                     $action->stop_processing,
                 ];
+                $records[] = $entry;
             }
         }
 
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv       = Writer::fromString();
+        $escaper   = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
@@ -774,19 +898,21 @@ class ExportDataGenerator
     }
 
     /**
-     * @return string
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      */
     private function exportTags(): string
     {
-        $header = ['user_id', 'tag_id', 'created_at', 'updated_at', 'tag', 'date', 'description', 'latitude', 'longitude', 'zoom_level'];
+        $header   = ['user_id', 'tag_id', 'created_at', 'updated_at', 'tag', 'date', 'description']; // 'latitude', 'longitude', 'zoom_level'
 
         $tagRepos = app(TagRepositoryInterface::class);
         $tagRepos->setUser($this->user);
-        $tags    = $tagRepos->get();
-        $records = [];
+        $tags     = $tagRepos->get();
+        $records  = [];
+
         /** @var Tag $tag */
         foreach ($tags as $tag) {
             $records[] = [
@@ -797,29 +923,32 @@ class ExportDataGenerator
                 $tag->tag,
                 $tag->date?->format('Y-m-d'),
                 $tag->description,
-                $tag->latitude,
-                $tag->longitude,
-                $tag->zoomLevel,
+                //                $tag->latitude,
+                //                $tag->longitude,
+                //                $tag->zoomLevel,
             ];
         }
 
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv      = Writer::fromString();
+        $escaper  = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
@@ -827,13 +956,15 @@ class ExportDataGenerator
     }
 
     /**
-     * @return string
+     * @throws CannotInsertRecord
+     * @throws Exception
      * @throws FireflyException
      */
     private function exportTransactions(): string
     {
+        Log::debug('Will now export transactions.');
         // TODO better place for keys?
-        $header = [
+        $header     = [
             'user_id',
             'group_id',
             'journal_id',
@@ -841,10 +972,13 @@ class ExportDataGenerator
             'updated_at',
             'group_title',
             'type',
-            'amount',
-            'foreign_amount',
             'currency_code',
+            'amount',
             'foreign_currency_code',
+            'foreign_amount',
+            'primary_currency_code',
+            'pc_amount',
+            'pc_foreign_amount',
             'description',
             'date',
             'source_name',
@@ -859,31 +993,51 @@ class ExportDataGenerator
             'bill',
             'tags',
             'notes',
-            // all optional meta fields:
         ];
 
         $metaFields = config('firefly.journal_meta_fields');
         $header     = array_merge($header, $metaFields);
+        $primary    = Amount::getPrimaryCurrency();
 
-        $collector = app(GroupCollectorInterface::class);
+        $collector  = app(GroupCollectorInterface::class);
         $collector->setUser($this->user);
-        $collector->setRange($this->start, $this->end)->withAccountInformation()->withCategoryInformation()->withBillInformation()
-                  ->withBudgetInformation()->withTagInformation()->withNotes();
+        $collector->setRange($this->start, $this->end)->withAccountInformation()->withCategoryInformation()->withBillInformation()->withBudgetInformation()->withTagInformation()->withNotes();
         if (0 !== $this->accounts->count()) {
             $collector->setAccounts($this->accounts);
         }
 
-        $journals = $collector->getExtractedJournals();
+        $journals   = $collector->getExtractedJournals();
 
         // get repository for meta data:
         $repository = app(TransactionGroupRepositoryInterface::class);
         $repository->setUser($this->user);
 
-        $records = [];
+        $records    = [];
+
         /** @var array $journal */
         foreach ($journals as $journal) {
-            $metaData  = $repository->getMetaFields($journal['transaction_journal_id'], $metaFields);
-            $records[] = [
+            $metaData        = $repository->getMetaFields($journal['transaction_journal_id'], $metaFields);
+            $amount          = Steam::bcround(Steam::negative($journal['amount']), $journal['currency_decimal_places']);
+            $foreignAmount   = null === $journal['foreign_amount'] ? null : Steam::bcround(Steam::negative($journal['foreign_amount']), $journal['foreign_currency_decimal_places']);
+            $pcAmount        = null === $journal['pc_amount'] ? null : Steam::bcround(Steam::negative($journal['pc_amount']), $primary->decimal_places);
+            $pcForeignAmount = null === $journal['pc_foreign_amount'] ? null : Steam::bcround(Steam::negative($journal['pc_foreign_amount']), $primary->decimal_places);
+
+            if (TransactionTypeEnum::WITHDRAWAL->value !== $journal['transaction_type_type']) {
+                $amount          = Steam::bcround(Steam::positive($journal['amount']), $journal['currency_decimal_places']);
+                $foreignAmount   = null === $journal['foreign_amount'] ? null : Steam::bcround(Steam::positive($journal['foreign_amount']), $journal['foreign_currency_decimal_places']);
+                $pcAmount        = null === $journal['pc_amount'] ? null : Steam::bcround(Steam::positive($journal['pc_amount']), $primary->decimal_places);
+                $pcForeignAmount = null === $journal['pc_foreign_amount'] ? null : Steam::bcround(Steam::positive($journal['pc_foreign_amount']), $primary->decimal_places);
+            }
+
+            // opening balance depends on source account type.
+            if (TransactionTypeEnum::OPENING_BALANCE->value === $journal['transaction_type_type'] && AccountTypeEnum::ASSET->value === $journal['source_account_type']) {
+                $amount          = Steam::bcround(Steam::negative($journal['amount']), $journal['currency_decimal_places']);
+                $foreignAmount   = null === $journal['foreign_amount'] ? null : Steam::bcround(Steam::negative($journal['foreign_amount']), $journal['foreign_currency_decimal_places']);
+                $pcAmount        = null === $journal['pc_amount'] ? null : Steam::bcround(Steam::negative($journal['pc_amount']), $primary->decimal_places);
+                $pcForeignAmount = null === $journal['pc_foreign_amount'] ? null : Steam::bcround(Steam::negative($journal['pc_foreign_amount']), $primary->decimal_places);
+            }
+
+            $records[]       = [
                 $journal['user_id'],
                 $journal['transaction_group_id'],
                 $journal['transaction_journal_id'],
@@ -891,10 +1045,16 @@ class ExportDataGenerator
                 $journal['updated_at']->toAtomString(),
                 $journal['transaction_group_title'],
                 $journal['transaction_type_type'],
-                $journal['amount'],
-                $journal['foreign_amount'],
+                // amounts and currencies
                 $journal['currency_code'],
+                $amount,
                 $journal['foreign_currency_code'],
+                $foreignAmount,
+                $primary->code,
+                $pcAmount,
+                $pcForeignAmount,
+
+                // more fields
                 $journal['description'],
                 $journal['date']->toAtomString(),
                 $journal['source_account_name'],
@@ -908,9 +1068,7 @@ class ExportDataGenerator
                 $journal['budget_name'],
                 $journal['bill_name'],
                 $this->mergeTags($journal['tags']),
-                $this->clearString($journal['notes'], true),
-
-                // export also the optional fields (ALL)
+                $this->clearStringKeepNewlines($journal['notes']),
 
                 // sepa
                 $metaData['sepa_cc'],
@@ -946,42 +1104,32 @@ class ExportDataGenerator
             ];
         }
 
-        //load the CSV document from a string
-        $csv = Writer::createFromString();
+        // load the CSV document from a string
+        $csv        = Writer::fromString();
+        $escaper    = new EscapeFormula();
+        $csv->addFormatter($escaper->escapeRecord(...));
 
-        //insert the header
+        // insert the header
         try {
             $csv->insertOne($header);
         } catch (CannotInsertRecord $e) {
             throw new FireflyException(sprintf(self::ADD_RECORD_ERR, $e->getMessage()), 0, $e);
         }
 
-        //insert all the records
+        // insert all the records
         $csv->insertAll($records);
 
         try {
             $string = $csv->toString();
         } catch (Exception $e) { // intentional generic exception
             Log::error($e->getMessage());
+
             throw new FireflyException(sprintf(self::EXPORT_ERR, $e->getMessage()), 0, $e);
         }
 
         return $string;
     }
 
-    /**
-     * @param  Collection  $accounts
-     */
-    public function setAccounts(Collection $accounts): void
-    {
-        $this->accounts = $accounts;
-    }
-
-    /**
-     * @param  array  $tags
-     *
-     * @return string
-     */
     private function mergeTags(array $tags): string
     {
         if (0 === count($tags)) {
@@ -993,109 +1141,5 @@ class ExportDataGenerator
         }
 
         return implode(',', $smol);
-    }
-
-    /**
-     * @param  Carbon  $end
-     */
-    public function setEnd(Carbon $end): void
-    {
-        $this->end = $end;
-    }
-
-    /**
-     * @param  bool  $exportAccounts
-     */
-    public function setExportAccounts(bool $exportAccounts): void
-    {
-        $this->exportAccounts = $exportAccounts;
-    }
-
-    /**
-     * @param  bool  $exportBills
-     */
-    public function setExportBills(bool $exportBills): void
-    {
-        $this->exportBills = $exportBills;
-    }
-
-    /**
-     * @param  bool  $exportBudgets
-     */
-    public function setExportBudgets(bool $exportBudgets): void
-    {
-        $this->exportBudgets = $exportBudgets;
-    }
-
-    /**
-     * @param  bool  $exportCategories
-     */
-    public function setExportCategories(bool $exportCategories): void
-    {
-        $this->exportCategories = $exportCategories;
-    }
-
-    /**
-     * @param  bool  $exportPiggies
-     */
-    public function setExportPiggies(bool $exportPiggies): void
-    {
-        $this->exportPiggies = $exportPiggies;
-    }
-
-    /**
-     * @param  bool  $exportRecurring
-     */
-    public function setExportRecurring(bool $exportRecurring): void
-    {
-        $this->exportRecurring = $exportRecurring;
-    }
-
-    /**
-     * @param  bool  $exportRules
-     */
-    public function setExportRules(bool $exportRules): void
-    {
-        $this->exportRules = $exportRules;
-    }
-
-    /**
-     * @param  bool  $exportTags
-     */
-    public function setExportTags(bool $exportTags): void
-    {
-        $this->exportTags = $exportTags;
-    }
-
-    /**
-     * @param  bool  $exportTransactions
-     */
-    public function setExportTransactions(bool $exportTransactions): void
-    {
-        $this->exportTransactions = $exportTransactions;
-    }
-
-    /**
-     * @param  Carbon  $start
-     */
-    public function setStart(Carbon $start): void
-    {
-        $this->start = $start;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function get(string $key, mixed $default = null): mixed
-    {
-        return null;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function has(mixed $key): mixed
-    {
-        return null;
     }
 }

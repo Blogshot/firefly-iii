@@ -1,4 +1,5 @@
 <?php
+
 /**
  * OperationsRepository.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,18 +25,79 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Category;
 
 use Carbon\Carbon;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
-use FireflyIII\Models\TransactionType;
-use FireflyIII\User;
+use FireflyIII\Models\Category;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\Support\Report\Summarizer\TransactionSummarizer;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
- *
  * Class OperationsRepository
  */
-class OperationsRepository implements OperationsRepositoryInterface
+final class OperationsRepository implements OperationsRepositoryInterface, UserGroupInterface
 {
-    private User $user;
+    use UserGroupTrait;
+
+    #[Override]
+    public function collectExpenses(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $categories = null): array
+    {
+        /** @var GroupCollectorInterface $collector */
+        $collector = app(GroupCollectorInterface::class);
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::WITHDRAWAL->value]);
+
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
+            $collector->setAccounts($accounts);
+        }
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
+            $categories = $this->getCategories();
+        }
+        $collector->setCategories($categories);
+        $collector->withCategoryInformation();
+
+        return $collector->getExtractedJournals();
+    }
+
+    #[Override]
+    public function collectIncome(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $categories = null): array
+    {
+        /** @var GroupCollectorInterface $collector */
+        $collector = app(GroupCollectorInterface::class);
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::DEPOSIT->value]);
+
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
+            $collector->setAccounts($accounts);
+        }
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
+            $categories = $this->getCategories();
+        }
+        $collector->setCategories($categories);
+
+        return $collector->getExtractedJournals();
+    }
+
+    #[Override]
+    public function collectTransfers(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $categories = null): array
+    {
+        /** @var GroupCollectorInterface $collector */
+        $collector = app(GroupCollectorInterface::class);
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::TRANSFER->value]);
+
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
+            $collector->setAccounts($accounts);
+        }
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
+            $categories = $this->getCategories();
+        }
+        $collector->setCategories($categories);
+
+        return $collector->getExtractedJournals();
+    }
 
     /**
      * This method returns a list of all the withdrawal transaction journals (as arrays) set in that period
@@ -43,36 +105,31 @@ class OperationsRepository implements OperationsRepositoryInterface
      * as possible. Amounts are always negative.
      *
      * First currency, then categories.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     * @param  Collection|null  $categories
-     *
-     * @return array
      */
+    #[Override]
     public function listExpenses(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $categories = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::WITHDRAWAL]);
-        if (null !== $accounts && $accounts->count() > 0) {
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::WITHDRAWAL->value]);
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
+            $collector->excludeDestinationAccounts($accounts); // to exclude withdrawals to liabilities.
         }
-        if (null !== $categories && $categories->count() > 0) {
+        if ($categories instanceof Collection && $categories->count() > 0) {
             $collector->setCategories($categories);
         }
-        if (null === $categories || (null !== $categories && 0 === $categories->count())) {
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
             $collector->setCategories($this->getCategories());
         }
         $collector->withCategoryInformation()->withAccountInformation()->withBudgetInformation();
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId   = (int)$journal['currency_id'];
-            $categoryId   = (int)$journal['category_id'];
-            $categoryName = (string)$journal['category_name'];
+            $currencyId                                                                        = (int) $journal['currency_id'];
+            $categoryId                                                                        = (int) $journal['category_id'];
+            $categoryName                                                                      = (string) $journal['category_name'];
 
             // catch "no category" entries.
             if (0 === $categoryId) {
@@ -80,9 +137,9 @@ class OperationsRepository implements OperationsRepositoryInterface
             }
 
             // info about the currency:
-            $array[$currencyId] = $array[$currencyId] ?? [
+            $array[$currencyId]                            ??= [
                 'categories'              => [],
-                'currency_id'             => $currencyId,
+                'currency_id'             => (string) $currencyId,
                 'currency_name'           => $journal['currency_name'],
                 'currency_symbol'         => $journal['currency_symbol'],
                 'currency_code'           => $journal['currency_code'],
@@ -90,93 +147,78 @@ class OperationsRepository implements OperationsRepositoryInterface
             ];
 
             // info about the categories:
-            $array[$currencyId]['categories'][$categoryId] = $array[$currencyId]['categories'][$categoryId] ?? [
-                'id'                   => $categoryId,
+            $array[$currencyId]['categories'][$categoryId] ??= [
+                'id'                   => (string) $categoryId,
                 'name'                 => $categoryName,
                 'transaction_journals' => [],
             ];
 
             // add journal to array:
             // only a subset of the fields.
-            $journalId                                                                         = (int)$journal['transaction_journal_id'];
+            $journalId                                                                         = (int) $journal['transaction_journal_id'];
             $array[$currencyId]['categories'][$categoryId]['transaction_journals'][$journalId] = [
-                'amount'                   => app('steam')->negative($journal['amount']),
+                'amount'                   => Steam::negative($journal['amount']),
+                'currency_id'              => (int) $journal['currency_id'],
+                'currency_name'            => (string) $journal['currency_name'],
+                'currency_symbol'          => (string) $journal['currency_symbol'],
+                'currency_code'            => (string) $journal['currency_code'],
+                'currency_decimal_places'  => (int) $journal['currency_decimal_places'],
+                'foreign_currency_id'      => (int) ($journal['foreign_currency_id'] ?? 0),
+                'foreign_amount'           => array_key_exists('foreign_amount', $journal) && null !== $journal['foreign_amount'] ? Steam::negative((string) $journal['foreign_amount']) : null,
+                'pc_amount'                => array_key_exists('pc_amount', $journal) && null !== $journal['pc_amount'] ? Steam::negative((string) $journal['pc_amount']) : null,
                 'date'                     => $journal['date'],
-                'source_account_id'        => $journal['source_account_id'],
+                'source_account_id'        => (string) $journal['source_account_id'],
                 'budget_name'              => $journal['budget_name'],
                 'source_account_name'      => $journal['source_account_name'],
-                'destination_account_id'   => $journal['destination_account_id'],
+                'destination_account_id'   => (string) $journal['destination_account_id'],
                 'destination_account_name' => $journal['destination_account_name'],
                 'description'              => $journal['description'],
-                'transaction_group_id'     => $journal['transaction_group_id'],
+                'transaction_group_id'     => (string) $journal['transaction_group_id'],
             ];
         }
 
         return $array;
-    }
-
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-    }
-
-    /**
-     * Returns a list of all the categories belonging to a user.
-     *
-     * @return Collection
-     */
-    private function getCategories(): Collection
-    {
-        return $this->user->categories()->get();
     }
 
     /**
      * This method returns a list of all the deposit transaction journals (as arrays) set in that period
      * which have the specified category set to them. It's grouped per currency, with as few details in the array
      * as possible. Amounts are always positive.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     * @param  Collection|null  $categories
-     *
-     * @return array
      */
+    #[Override]
     public function listIncome(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $categories = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::DEPOSIT]);
-        if (null !== $accounts && $accounts->count() > 0) {
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::DEPOSIT->value]);
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
+            $collector->excludeSourceAccounts($accounts); // to prevent income from liabilities.
         }
-        if (null !== $categories && $categories->count() > 0) {
+        if ($categories instanceof Collection && $categories->count() > 0) {
             $collector->setCategories($categories);
         }
-        if (null === $categories || (null !== $categories && 0 === $categories->count())) {
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
             $collector->setCategories($this->getCategories());
         }
         $collector->withCategoryInformation()->withAccountInformation();
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId   = (int)$journal['currency_id'];
-            $categoryId   = (int)$journal['category_id'];
-            $categoryName = (string)$journal['category_name'];
+            $currencyId                                                                        = (int) $journal['currency_id'];
+            $categoryId                                                                        = (int) $journal['category_id'];
+            $categoryName                                                                      = (string) $journal['category_name'];
 
             // catch "no category" entries.
             if (0 === $categoryId) {
-                $categoryName = (string)trans('firefly.no_category');
+                continue;
             }
 
             // info about the currency:
-            $array[$currencyId] = $array[$currencyId] ?? [
+            $array[$currencyId]                            ??= [
                 'categories'              => [],
-                'currency_id'             => $currencyId,
+                'currency_id'             => (string) $currencyId,
                 'currency_name'           => $journal['currency_name'],
                 'currency_symbol'         => $journal['currency_symbol'],
                 'currency_code'           => $journal['currency_code'],
@@ -184,53 +226,58 @@ class OperationsRepository implements OperationsRepositoryInterface
             ];
 
             // info about the categories:
-            $array[$currencyId]['categories'][$categoryId] = $array[$currencyId]['categories'][$categoryId] ?? [
-                'id'                   => $categoryId,
+            $array[$currencyId]['categories'][$categoryId] ??= [
+                'id'                   => (string) $categoryId,
                 'name'                 => $categoryName,
                 'transaction_journals' => [],
             ];
 
             // add journal to array:
             // only a subset of the fields.
-            $journalId                                                                         = (int)$journal['transaction_journal_id'];
+            $journalId                                                                         = (int) $journal['transaction_journal_id'];
             $array[$currencyId]['categories'][$categoryId]['transaction_journals'][$journalId] = [
-                'amount'                   => app('steam')->positive($journal['amount']),
+                'amount'                   => Steam::positive($journal['amount']),
+                'currency_id'              => (int) $journal['currency_id'],
+                'currency_name'            => (string) $journal['currency_name'],
+                'currency_symbol'          => (string) $journal['currency_symbol'],
+                'currency_code'            => (string) $journal['currency_code'],
+                'currency_decimal_places'  => (int) $journal['currency_decimal_places'],
+                'foreign_currency_id'      => (int) ($journal['foreign_currency_id'] ?? 0),
+                'foreign_amount'           => array_key_exists('foreign_amount', $journal) && null !== $journal['foreign_amount'] ? Steam::positive((string) $journal['foreign_amount']) : null,
+                'pc_amount'                => array_key_exists('pc_amount', $journal) && null !== $journal['pc_amount'] ? Steam::positive((string) $journal['pc_amount']) : null,
                 'date'                     => $journal['date'],
-                'source_account_id'        => $journal['source_account_id'],
-                'destination_account_id'   => $journal['destination_account_id'],
+                'source_account_id'        => (string) $journal['source_account_id'],
+                'destination_account_id'   => (string) $journal['destination_account_id'],
                 'source_account_name'      => $journal['source_account_name'],
                 'destination_account_name' => $journal['destination_account_name'],
                 'description'              => $journal['description'],
-                'transaction_group_id'     => $journal['transaction_group_id'],
+                'transaction_group_id'     => (string) $journal['transaction_group_id'],
             ];
         }
 
         return $array;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function listTransferredIn(Carbon $start, Carbon $end, Collection $accounts, ?Collection $categories = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::TRANSFER])
-                  ->setDestinationAccounts($accounts)->excludeSourceAccounts($accounts);
-        if (null !== $categories && $categories->count() > 0) {
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::TRANSFER->value])->setDestinationAccounts($accounts)->excludeSourceAccounts($accounts);
+        if ($categories instanceof Collection && $categories->count() > 0) {
             $collector->setCategories($categories);
         }
-        if (null === $categories || (null !== $categories && 0 === $categories->count())) {
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
             $collector->setCategories($this->getCategories());
         }
         $collector->withCategoryInformation()->withAccountInformation()->withBudgetInformation();
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId   = (int)$journal['currency_id'];
-            $categoryId   = (int)$journal['category_id'];
-            $categoryName = (string)$journal['category_name'];
+            $currencyId                                                                        = (int) $journal['currency_id'];
+            $categoryId                                                                        = (int) $journal['category_id'];
+            $categoryName                                                                      = (string) $journal['category_name'];
 
             // catch "no category" entries.
             if (0 === $categoryId) {
@@ -238,9 +285,9 @@ class OperationsRepository implements OperationsRepositoryInterface
             }
 
             // info about the currency:
-            $array[$currencyId] = $array[$currencyId] ?? [
+            $array[$currencyId]                            ??= [
                 'categories'              => [],
-                'currency_id'             => $currencyId,
+                'currency_id'             => (string) $currencyId,
                 'currency_name'           => $journal['currency_name'],
                 'currency_symbol'         => $journal['currency_symbol'],
                 'currency_code'           => $journal['currency_code'],
@@ -248,54 +295,51 @@ class OperationsRepository implements OperationsRepositoryInterface
             ];
 
             // info about the categories:
-            $array[$currencyId]['categories'][$categoryId] = $array[$currencyId]['categories'][$categoryId] ?? [
-                'id'                   => $categoryId,
+            $array[$currencyId]['categories'][$categoryId] ??= [
+                'id'                   => (string) $categoryId,
                 'name'                 => $categoryName,
                 'transaction_journals' => [],
             ];
 
             // add journal to array:
             // only a subset of the fields.
-            $journalId                                                                         = (int)$journal['transaction_journal_id'];
+            $journalId                                                                         = (int) $journal['transaction_journal_id'];
             $array[$currencyId]['categories'][$categoryId]['transaction_journals'][$journalId] = [
-                'amount'                   => app('steam')->positive($journal['amount']),
+                'amount'                   => Steam::positive($journal['amount']),
                 'date'                     => $journal['date'],
-                'source_account_id'        => $journal['source_account_id'],
+                'source_account_id'        => (string) $journal['source_account_id'],
                 'category_name'            => $journal['category_name'],
                 'source_account_name'      => $journal['source_account_name'],
-                'destination_account_id'   => $journal['destination_account_id'],
+                'destination_account_id'   => (string) $journal['destination_account_id'],
                 'destination_account_name' => $journal['destination_account_name'],
                 'description'              => $journal['description'],
-                'transaction_group_id'     => $journal['transaction_group_id'],
+                'transaction_group_id'     => (string) $journal['transaction_group_id'],
             ];
         }
 
         return $array;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function listTransferredOut(Carbon $start, Carbon $end, Collection $accounts, ?Collection $categories = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::TRANSFER])
-                  ->setSourceAccounts($accounts)->excludeDestinationAccounts($accounts);
-        if (null !== $categories && $categories->count() > 0) {
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::TRANSFER->value])->setSourceAccounts($accounts)->excludeDestinationAccounts($accounts);
+        if ($categories instanceof Collection && $categories->count() > 0) {
             $collector->setCategories($categories);
         }
-        if (null === $categories || (null !== $categories && 0 === $categories->count())) {
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
             $collector->setCategories($this->getCategories());
         }
         $collector->withCategoryInformation()->withAccountInformation()->withBudgetInformation();
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId   = (int)$journal['currency_id'];
-            $categoryId   = (int)$journal['category_id'];
-            $categoryName = (string)$journal['category_name'];
+            $currencyId                                                                        = (int) $journal['currency_id'];
+            $categoryId                                                                        = (int) $journal['category_id'];
+            $categoryName                                                                      = (string) $journal['category_name'];
 
             // catch "no category" entries.
             if (0 === $categoryId) {
@@ -303,9 +347,9 @@ class OperationsRepository implements OperationsRepositoryInterface
             }
 
             // info about the currency:
-            $array[$currencyId] = $array[$currencyId] ?? [
+            $array[$currencyId]                            ??= [
                 'categories'              => [],
-                'currency_id'             => $currencyId,
+                'currency_id'             => (string) $currencyId,
                 'currency_name'           => $journal['currency_name'],
                 'currency_symbol'         => $journal['currency_symbol'],
                 'currency_code'           => $journal['currency_code'],
@@ -313,113 +357,131 @@ class OperationsRepository implements OperationsRepositoryInterface
             ];
 
             // info about the categories:
-            $array[$currencyId]['categories'][$categoryId] = $array[$currencyId]['categories'][$categoryId] ?? [
-                'id'                   => $categoryId,
+            $array[$currencyId]['categories'][$categoryId] ??= [
+                'id'                   => (string) $categoryId,
                 'name'                 => $categoryName,
                 'transaction_journals' => [],
             ];
 
             // add journal to array:
             // only a subset of the fields.
-            $journalId                                                                         = (int)$journal['transaction_journal_id'];
+            $journalId                                                                         = (int) $journal['transaction_journal_id'];
             $array[$currencyId]['categories'][$categoryId]['transaction_journals'][$journalId] = [
-                'amount'                   => app('steam')->negative($journal['amount']),
+                'amount'                   => Steam::negative($journal['amount']),
                 'date'                     => $journal['date'],
-                'source_account_id'        => $journal['source_account_id'],
+                'source_account_id'        => (string) $journal['source_account_id'],
                 'category_name'            => $journal['category_name'],
                 'source_account_name'      => $journal['source_account_name'],
-                'destination_account_id'   => $journal['destination_account_id'],
+                'destination_account_id'   => (string) $journal['destination_account_id'],
                 'destination_account_name' => $journal['destination_account_name'],
                 'description'              => $journal['description'],
-                'transaction_group_id'     => $journal['transaction_group_id'],
+                'transaction_group_id'     => (string) $journal['transaction_group_id'],
             ];
         }
 
         return $array;
+    }
+
+    #[Override]
+    public function sumCollectedTransactionsByCategory(array $expenses, Category $category, string $method, bool $convertToPrimary = false): array
+    {
+        //        Log::debug(sprintf('Start of %s.', __METHOD__));
+        $summarizer = new TransactionSummarizer($this->user);
+        $summarizer->setConvertToPrimary($convertToPrimary);
+
+        // filter $journals by range AND currency if it is present.
+        $expenses   = array_filter($expenses, static fn (array $expense): bool => $expense['category_id'] === $category->id);
+
+        return $summarizer->groupByCurrencyId($expenses, $method, false);
     }
 
     /**
      * Sum of withdrawal journals in period for a set of categories, grouped per currency. Amounts are always negative.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     * @param  Collection|null  $categories
-     *
-     * @return array
      */
+    #[Override]
     public function sumExpenses(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $categories = null): array
     {
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)
-                  ->setTypes([TransactionType::WITHDRAWAL]);
+        $collector  = app(GroupCollectorInterface::class);
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::WITHDRAWAL->value]);
 
-        if (null !== $accounts && $accounts->count() > 0) {
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
         }
-        if (null === $categories || (null !== $categories && 0 === $categories->count())) {
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
             $categories = $this->getCategories();
         }
         $collector->setCategories($categories);
         $collector->withCategoryInformation();
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals   = $collector->getExtractedJournals();
+        $summarizer = new TransactionSummarizer($this->user);
 
-        foreach ($journals as $journal) {
-            $currencyId                = (int)$journal['currency_id'];
-            $array[$currencyId]        = $array[$currencyId] ?? [
-                'sum'                     => '0',
-                'currency_id'             => $currencyId,
-                'currency_name'           => $journal['currency_name'],
-                'currency_symbol'         => $journal['currency_symbol'],
-                'currency_code'           => $journal['currency_code'],
-                'currency_decimal_places' => (int)$journal['currency_decimal_places'],
-            ];
-            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], app('steam')->negative($journal['amount']));
-        }
-
-        return $array;
+        return $summarizer->groupByCurrencyId($journals);
     }
 
     /**
      * Sum of income journals in period for a set of categories, grouped per currency. Amounts are always positive.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     * @param  Collection|null  $categories
-     *
-     * @return array
      */
+    #[Override]
     public function sumIncome(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $categories = null): array
     {
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)
-                  ->setTypes([TransactionType::DEPOSIT]);
+        $collector        = app(GroupCollectorInterface::class);
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::DEPOSIT->value]);
 
-        if (null !== $accounts && $accounts->count() > 0) {
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
         }
-        if (null === $categories || (null !== $categories && 0 === $categories->count())) {
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
             $categories = $this->getCategories();
         }
         $collector->setCategories($categories);
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals         = $collector->getExtractedJournals();
+        $convertToPrimary = Amount::convertToPrimary($this->user);
+        $primary          = Amount::getPrimaryCurrency();
+        $array            = [];
 
         foreach ($journals as $journal) {
-            $currencyId                = (int)$journal['currency_id'];
-            $array[$currencyId]        = $array[$currencyId] ?? [
+            // Almost the same as in \FireflyIII\Repositories\Budget\OperationsRepository::sumExpenses
+            $amount                    = '0';
+            $currencyId                = (int) $journal['currency_id'];
+            $currencyName              = $journal['currency_name'];
+            $currencySymbol            = $journal['currency_symbol'];
+            $currencyCode              = $journal['currency_code'];
+            $currencyDecimalPlaces     = $journal['currency_decimal_places'];
+            if ($convertToPrimary) {
+                $amount = Amount::getAmountFromJournal($journal);
+                if ($primary->id !== (int) $journal['currency_id'] && $primary->id !== (int) $journal['foreign_currency_id']) {
+                    $currencyId            = $primary->id;
+                    $currencyName          = $primary->name;
+                    $currencySymbol        = $primary->symbol;
+                    $currencyCode          = $primary->code;
+                    $currencyDecimalPlaces = $primary->decimal_places;
+                }
+                if ($primary->id !== (int) $journal['currency_id'] && $primary->id === (int) $journal['foreign_currency_id']) {
+                    $currencyId            = $journal['foreign_currency_id'];
+                    $currencyName          = $journal['foreign_currency_name'];
+                    $currencySymbol        = $journal['foreign_currency_symbol'];
+                    $currencyCode          = $journal['foreign_currency_code'];
+                    $currencyDecimalPlaces = $journal['foreign_currency_decimal_places'];
+                }
+                Log::debug(sprintf('[a] Add amount %s %s', $currencyCode, $amount));
+            }
+            if (!$convertToPrimary) {
+                // ignore the amount in foreign currency.
+                Log::debug(sprintf('[b] Add amount %s %s', $currencyCode, $journal['amount']));
+                $amount = $journal['amount'];
+            }
+
+            $array[$currencyId] ??= [
                 'sum'                     => '0',
-                'currency_id'             => $currencyId,
-                'currency_name'           => $journal['currency_name'],
-                'currency_symbol'         => $journal['currency_symbol'],
-                'currency_code'           => $journal['currency_code'],
-                'currency_decimal_places' => $journal['currency_decimal_places'],
+                'currency_id'             => (string) $currencyId,
+                'currency_name'           => $currencyName,
+                'currency_symbol'         => $currencySymbol,
+                'currency_code'           => $currencyCode,
+                'currency_decimal_places' => $currencyDecimalPlaces,
             ];
-            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], app('steam')->positive($journal['amount']));
+            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], Steam::positive($amount));
         }
 
         return $array;
@@ -427,44 +489,45 @@ class OperationsRepository implements OperationsRepositoryInterface
 
     /**
      * Sum of income journals in period for a set of categories, grouped per currency. Amounts are always positive.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     * @param  Collection|null  $categories
-     *
-     * @return array
      */
+    #[Override]
     public function sumTransfers(Carbon $start, Carbon $end, ?Collection $accounts = null, ?Collection $categories = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)
-                  ->setTypes([TransactionType::TRANSFER]);
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::TRANSFER->value]);
 
-        if (null !== $accounts && $accounts->count() > 0) {
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
         }
-        if (null === $categories || (null !== $categories && 0 === $categories->count())) {
+        if (!$categories instanceof Collection || 0 === $categories->count()) {
             $categories = $this->getCategories();
         }
         $collector->setCategories($categories);
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId                = (int)$journal['currency_id'];
-            $array[$currencyId]        = $array[$currencyId] ?? [
+            $currencyId                = (int) $journal['currency_id'];
+            $array[$currencyId] ??= [
                 'sum'                     => '0',
-                'currency_id'             => $currencyId,
+                'currency_id'             => (string) $currencyId,
                 'currency_name'           => $journal['currency_name'],
                 'currency_symbol'         => $journal['currency_symbol'],
                 'currency_code'           => $journal['currency_code'],
                 'currency_decimal_places' => $journal['currency_decimal_places'],
             ];
-            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], app('steam')->positive($journal['amount']));
+            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], Steam::positive($journal['amount']));
         }
 
         return $array;
+    }
+
+    /**
+     * Returns a list of all the categories belonging to a user.
+     */
+    private function getCategories(): Collection
+    {
+        return $this->user->categories()->get();
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CreateStuff.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -28,31 +29,26 @@ use FireflyIII\Http\Requests\NewUserFormRequest;
 use FireflyIII\Models\TransactionCurrency;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\User;
+use Illuminate\Support\Facades\Log;
 use Laravel\Passport\Passport;
-use Log;
-use phpseclib\Crypt\RSA as LegacyRSA;
-use phpseclib3\Crypt\RSA;
+use phpseclib4\Crypt\RSA;
+
+use function Safe\file_put_contents;
 
 /**
  * Trait CreateStuff
- *
  */
 trait CreateStuff
 {
     /**
      * Creates an asset account.
-     *
-     * @param  NewUserFormRequest  $request
-     * @param  TransactionCurrency  $currency
-     *
-     * @return bool
      */
-    protected function createAssetAccount(NewUserFormRequest $request, TransactionCurrency $currency): bool // create stuff
-    {
+    protected function createAssetAccount(NewUserFormRequest $request, TransactionCurrency $currency): bool
+    { // create stuff
         /** @var AccountRepositoryInterface $repository */
         $repository   = app(AccountRepositoryInterface::class);
         $assetAccount = [
-            'name'                 => $request->get('bank_name'),
+            'name'                 => $request->input('bank_name'),
             'iban'                 => null,
             'account_type_name'    => 'asset',
             'virtual_balance'      => 0,
@@ -71,18 +67,13 @@ trait CreateStuff
 
     /**
      * Creates a cash wallet.
-     *
-     * @param  TransactionCurrency  $currency
-     * @param  string  $language
-     *
-     * @return bool
      */
-    protected function createCashWalletAccount(TransactionCurrency $currency, string $language): bool // create stuff
-    {
+    protected function createCashWalletAccount(TransactionCurrency $currency, string $language): bool
+    { // create stuff
         /** @var AccountRepositoryInterface $repository */
         $repository   = app(AccountRepositoryInterface::class);
         $assetAccount = [
-            'name'                 => (string)trans('firefly.cash_wallet', [], $language),
+            'name'                 => (string) trans('firefly.cash_wallet', [], $language),
             'iban'                 => null,
             'account_type_name'    => 'asset',
             'virtual_balance'      => 0,
@@ -104,52 +95,29 @@ trait CreateStuff
      */
     protected function createOAuthKeys(): void // create stuff
     {
-        [$publicKey, $privateKey] = [
-            Passport::keyPath('oauth-public.key'),
-            Passport::keyPath('oauth-private.key'),
-        ];
+        [$publicKey, $privateKey] = [Passport::keyPath('oauth-public.key'), Passport::keyPath('oauth-private.key')];
 
         if (file_exists($publicKey) || file_exists($privateKey)) {
             return;
         }
 
-        // switch on class existence.
-        $keys = [];
-        Log::info(sprintf('PHP version is %s', phpversion()));
-        if (class_exists(LegacyRSA::class)) {
-            // PHP 7
-            Log::info('Will run PHP7 code.');
-            $keys = (new LegacyRSA())->createKey(4096);
-        }
-
-        if (!class_exists(LegacyRSA::class)) {
-            // PHP 8
-            Log::info('Will run PHP8 code.');
-            $keys = RSA::createKey(4096);
-        }
-
+        $key                      = RSA::createKey(4096);
 
         Log::alert('NO OAuth keys were found. They have been created.');
 
-        file_put_contents($publicKey, $keys['publickey']);
-        file_put_contents($privateKey, $keys['privatekey']);
+        file_put_contents($publicKey, (string) $key->getPublicKey());
+        file_put_contents($privateKey, $key->toString('PKCS1'));
     }
 
     /**
      * Create a savings account.
-     *
-     * @param  NewUserFormRequest  $request
-     * @param  TransactionCurrency  $currency
-     * @param  string  $language
-     *
-     * @return bool
      */
-    protected function createSavingsAccount(NewUserFormRequest $request, TransactionCurrency $currency, string $language): bool // create stuff
-    {
+    protected function createSavingsAccount(NewUserFormRequest $request, TransactionCurrency $currency, string $language): bool
+    { // create stuff
         /** @var AccountRepositoryInterface $repository */
         $repository     = app(AccountRepositoryInterface::class);
         $savingsAccount = [
-            'name'                 => (string)trans('firefly.new_savings_account', ['bank_name' => $request->get('bank_name')], $language),
+            'name'                 => (string) trans('firefly.new_savings_account', ['bank_name' => $request->input('bank_name')], $language),
             'iban'                 => null,
             'account_type_name'    => 'asset',
             'account_type_id'      => null,
@@ -167,18 +135,9 @@ trait CreateStuff
 
     /**
      * Create a new user instance after a valid registration.
-     *
-     * @param  array  $data
-     *
-     * @return User
      */
     protected function createUser(array $data): User // create object
     {
-        return User::create(
-            [
-                'email'    => $data['email'],
-                'password' => bcrypt($data['password']),
-            ]
-        );
+        return User::create(['email' => $data['email'], 'password' => bcrypt($data['password'])]);
     }
 }

@@ -28,9 +28,5 @@ use Exception;
 
 /**
  * Class ValidationExceptions.
- *
- * @codeCoverageIgnore
  */
-class ValidationException extends Exception
-{
-}
+final class ValidationException extends Exception {}

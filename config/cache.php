@@ -1,4 +1,5 @@
 <?php
+
 /**
  * cache.php
  * Copyright (c) 2019 james@firefly-iii.org.
@@ -35,7 +36,7 @@ return [
     |
     */
 
-    'default' => envNonEmpty('CACHE_DRIVER', 'file'),
+    'default' => env_default_when_empty(env('CACHE_STORE', env('CACHE_DRIVER', 'file'))),
 
     /*
     |--------------------------------------------------------------------------
@@ -48,24 +49,23 @@ return [
     |
     */
 
-    'stores' => [
-
-        'apc' => [
+    'stores'  => [
+        'apc'       => [
             'driver' => 'apc',
         ],
 
-        'array' => [
+        'array'     => [
             'driver'    => 'array',
             'serialize' => false,
         ],
 
-        'database' => [
+        'database'  => [
             'driver'     => 'database',
             'table'      => 'cache',
             'connection' => null,
         ],
 
-        'file' => [
+        'file'      => [
             'driver' => 'file',
             'path'   => storage_path('framework/cache/data'),
         ],
@@ -83,17 +83,17 @@ return [
             'servers'       => [
                 [
                     'host'   => env('MEMCACHED_HOST', '127.0.0.1'),
-                    'port'   => (int)env('MEMCACHED_PORT', 11211),
+                    'port'   => (int) env('MEMCACHED_PORT', 11211),
                     'weight' => 100,
                 ],
             ],
         ],
 
-        'redis'    => [
+        'redis'     => [
             'driver'     => 'redis',
             'connection' => 'default',
         ],
-        'dynamodb' => [
+        'dynamodb'  => [
             'driver'   => 'dynamodb',
             'key'      => env('AWS_ACCESS_KEY_ID'),
             'secret'   => env('AWS_SECRET_ACCESS_KEY'),
@@ -114,5 +114,5 @@ return [
     |
     */
 
-    'prefix' => env('CACHE_PREFIX', 'firefly'),
+    'prefix'  => env('CACHE_PREFIX', 'firefly'),
 ];

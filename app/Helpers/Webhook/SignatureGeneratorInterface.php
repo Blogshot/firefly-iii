@@ -1,4 +1,5 @@
 <?php
+
 /*
  * SignatureGeneratorInterface.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -30,17 +31,10 @@ use FireflyIII\Models\WebhookMessage;
  */
 interface SignatureGeneratorInterface
 {
-    /**
-     * @param  WebhookMessage  $message
-     *
-     * @return string
-     */
     public function generate(WebhookMessage $message): string;
 
     /**
      * Return the version of this signature generator.
-     *
-     * @return int
      */
     public function getVersion(): int;
 }

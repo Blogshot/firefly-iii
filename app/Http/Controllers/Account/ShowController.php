@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ShowController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -29,22 +30,24 @@ use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\Account;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\Facades\Steam;
 use FireflyIII\Support\Http\Controllers\PeriodOverview;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use JsonException;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class ShowController
- *
  */
-class ShowController extends Controller
+final class ShowController extends Controller
 {
     use PeriodOverview;
 
@@ -52,8 +55,6 @@ class ShowController extends Controller
 
     /**
      * ShowController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
@@ -62,116 +63,121 @@ class ShowController extends Controller
         app('view')->share('showCategory', true);
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-credit-card');
-                app('view')->share('title', (string)trans('firefly.accounts'));
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-credit-card');
+            app('view')->share('title', (string) trans('firefly.accounts'));
 
-                $this->repository = app(AccountRepositoryInterface::class);
+            $this->repository = app(AccountRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Show an account.
      *
-     * @param  Request  $request
-     * @param  Account  $account
-     * @param  Carbon|null  $start
-     * @param  Carbon|null  $end
+     * @return Factory|RedirectResponse|View
      *
-     * @return RedirectResponse|Redirector|Factory|View
-     * @throws FireflyException
-     * @throws JsonException
      * @throws ContainerExceptionInterface
+     * @throws FireflyException
      * @throws NotFoundExceptionInterface
      */
-    public function show(Request $request, Account $account, Carbon $start = null, Carbon $end = null)
+    public function show(Request $request, Account $account, ?Carbon $start = null, ?Carbon $end = null): Factory|\Illuminate\Contracts\View\View|Redirector|RedirectResponse
     {
-        $objectType = config(sprintf('firefly.shortNamesByFullName.%s', $account->accountType->type));
+        if (0 === $account->id) {
+            throw new NotFoundHttpException();
+        }
+        $objectType       = config(sprintf('firefly.shortNamesByFullName.%s', $account->accountType->type));
 
         if (!$this->isEditableAccount($account)) {
             return $this->redirectAccountToAccount($account);
         }
 
-        /** @var Carbon $start */
-        $start = $start ?? session('start');
-        /** @var Carbon $end */
-        $end = $end ?? session('end');
+        $start ??= session('start');
+        $end   ??= session('end');
 
-        if ($end < $start) {
+        /** @var Carbon $start */
+        /** @var Carbon $end */
+        if ($end->lt($start)) {
             [$start, $end] = [$end, $start];
         }
+
+        // make sure dates are end of day and start of day:
+        $start->startOfDay();
+        $end->endOfDay()->milli(0);
+
         $location         = $this->repository->getLocation($account);
         $attachments      = $this->repository->getAttachments($account);
         $today            = today(config('app.timezone'));
         $subTitleIcon     = config(sprintf('firefly.subIconsByIdentifier.%s', $account->accountType->type));
-        $page             = (int)$request->get('page');
-        $pageSize         = (int)app('preferences')->get('listPageSize', 50)->data;
-        $currency         = $this->repository->getAccountCurrency($account) ?? app('amount')->getDefaultCurrency();
+        $page             = (int) $request->input('page');
+        $pageSize         = (int) Preferences::get('listPageSize', 50)->data;
+        $accountCurrency  = $this->repository->getAccountCurrency($account);
+        $currency         = $accountCurrency ?? $this->primaryCurrency;
         $fStart           = $start->isoFormat($this->monthAndDayFormat);
         $fEnd             = $end->isoFormat($this->monthAndDayFormat);
-        $subTitle         = (string)trans('firefly.journals_in_period_for_account', ['name' => $account->name, 'start' => $fStart, 'end' => $fEnd]);
+        $isLiability      = $this->repository->isLiability($account);
+        $subTitle         = (string) trans('firefly.journals_in_period_for_account', ['name' => $account->name, 'start' => $fStart, 'end' => $fEnd]);
         $chartUrl         = route('chart.account.period', [$account->id, $start->format('Y-m-d'), $end->format('Y-m-d')]);
         $firstTransaction = $this->repository->oldestJournalDate($account) ?? $start;
-        $periods          = $this->getAccountPeriodOverview($account, $firstTransaction, $end);
 
-        // if layout = v2, overrule the page title.
-        if ('v1' !== config('firefly.layout')) {
-            $subTitle = (string)trans('firefly.all_journals_for_account', ['name' => $account->name]);
+        // go back max 3 years.
+        $threeYearsAgo    = clone $start;
+        $threeYearsAgo->startOfYear()->subYears(3);
+        if ($firstTransaction->lt($threeYearsAgo)) {
+            $firstTransaction = clone $threeYearsAgo;
         }
 
+        $periods          = $this->getAccountPeriodOverview($account, $firstTransaction, $end);
 
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector
-            ->setAccounts(new Collection([$account]))
-            ->setLimit($pageSize)
-            ->setPage($page)->withAccountInformation()->withCategoryInformation()
-            ->setRange($start, $end);
-        $groups = $collector->getPaginatedGroups();
+        $collector        = app(GroupCollectorInterface::class);
+        $collector->setAccounts(new Collection()->push($account))->setLimit($pageSize)->setPage($page)->withAttachmentInformation()->withAPIInformation()->setRange($start, $end);
+        // this search will not include transaction groups where this asset account (or liability)
+        // is just part of ONE of the journals. To force this:
+        $collector->setExpandGroupSearch(true);
+        $groups           = $collector->getPaginatedGroups();
 
         $groups->setPath(route('accounts.show', [$account->id, $start->format('Y-m-d'), $end->format('Y-m-d')]));
-        $showAll = false;
-        $balance = app('steam')->balance($account, $end);
+        $now              = now();
+        if ($now->gt($end) || $now->lt($start)) {
+            $now = $end;
+        }
 
-        return view(
-            'accounts.show',
-            compact(
-                'account',
-                'showAll',
-                'objectType',
-                'currency',
-                'today',
-                'periods',
-                'subTitleIcon',
-                'groups',
-                'attachments',
-                'subTitle',
-                'start',
-                'end',
-                'chartUrl',
-                'location',
-                'balance'
-            )
-        );
+        // 2025-10-08 replace finalAccountBalance with accountsBalancesOptimized.
+        $balances         = Steam::accountsBalancesOptimized(new Collection()->push($account), $now)[$account->id];
+        // $balances         = Steam::filterAccountBalance(Steam::finalAccountBalance($account, $now), $account, $this->convertToPrimary, $accountCurrency);
+
+        return view('accounts.show', [
+            'account'      => $account,
+            'showAll'      => false,
+            'objectType'   => $objectType,
+            'currency'     => $currency,
+            'today'        => $today,
+            'periods'      => $periods,
+            'isLiability'  => $isLiability,
+            'subTitleIcon' => $subTitleIcon,
+            'groups'       => $groups,
+            'attachments'  => $attachments,
+            'subTitle'     => $subTitle,
+            'start'        => $start,
+            'end'          => $end,
+            'chartUrl'     => $chartUrl,
+            'location'     => $location,
+            'balances'     => $balances,
+            'now'          => $now,
+        ]);
     }
 
     /**
      * Show an account.
      *
-     * @param  Request  $request
-     * @param  Account  $account
+     * @return Factory|RedirectResponse|View
      *
-     * @return RedirectResponse|Redirector|Factory|View
-     * @throws FireflyException
-     * @throws JsonException
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      */
-    public function showAll(Request $request, Account $account)
+    public function showAll(Request $request, Account $account): Factory|\Illuminate\Contracts\View\View|Redirector|RedirectResponse
     {
         if (!$this->isEditableAccount($account)) {
             return $this->redirectAccountToAccount($account);
@@ -182,42 +188,61 @@ class ShowController extends Controller
         $objectType   = config(sprintf('firefly.shortNamesByFullName.%s', $account->accountType->type));
         $end          = today(config('app.timezone'));
         $today        = today(config('app.timezone'));
-        $start        = $this->repository->oldestJournalDate($account) ?? Carbon::now()->startOfMonth();
+        $this->repository->getAccountCurrency($account);
+        $start        = $this->repository->oldestJournalDate($account) ?? today(config('app.timezone'))->startOfMonth();
         $subTitleIcon = config('firefly.subIconsByIdentifier.'.$account->accountType->type);
-        $page         = (int)$request->get('page');
-        $pageSize     = (int)app('preferences')->get('listPageSize', 50)->data;
-        $currency     = $this->repository->getAccountCurrency($account) ?? app('amount')->getDefaultCurrency();
-        $subTitle     = (string)trans('firefly.all_journals_for_account', ['name' => $account->name]);
+        $page         = (int) $request->input('page');
+        $page         = clamp($page, 1, 2 ** 16);
+        $pageSize     = (int) Preferences::get('listPageSize', 50)->data;
+        $currency     = $this->repository->getAccountCurrency($account) ?? $this->primaryCurrency;
+        $subTitle     = (string) trans('firefly.all_journals_for_account', ['name' => $account->name]);
         $periods      = new Collection();
-        /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setAccounts(new Collection([$account]))->setLimit($pageSize)->setPage($page)->withAccountInformation()->withCategoryInformation();
-        $groups = $collector->getPaginatedGroups();
-        $groups->setPath(route('accounts.show.all', [$account->id]));
-        $chartUrl = route('chart.account.period', [$account->id, $start->format('Y-m-d'), $end->format('Y-m-d')]);
-        $showAll  = true;
-        $balance  = app('steam')->balance($account, $end);
 
-        return view(
-            'accounts.show',
-            compact(
-                'account',
-                'showAll',
-                'location',
-                'objectType',
-                'isLiability',
-                'attachments',
-                'currency',
-                'today',
-                'chartUrl',
-                'periods',
-                'subTitleIcon',
-                'groups',
-                'subTitle',
-                'start',
-                'end',
-                'balance'
-            )
-        );
+        $end->endOfDay();
+
+        /** @var GroupCollectorInterface $collector */
+        $collector    = app(GroupCollectorInterface::class);
+        $collector->setAccounts(new Collection()->push($account))->withAttachmentInformation()->withAPIInformation()->setLimit($pageSize)->setPage($page)->withAccountInformation();
+
+        // this search will not include transaction groups where this asset account (or liability)
+        // is just part of ONE of the journals. To force this:
+        $collector->setExpandGroupSearch(true);
+
+        $groups       = $collector->getPaginatedGroups();
+        $groups->setPath(route('accounts.show.all', [$account->id]));
+        $chartUrl     = route('chart.account.period', [$account->id, $start->format('Y-m-d'), $end->format('Y-m-d')]);
+        $showAll      = true;
+        // correct
+        Log::debug(sprintf('showAll: Call accountsBalancesOptimized with date/time "%s"', $end->toIso8601String()));
+
+        $now          = now();
+        if ($now->gt($end) || $now->lt($start)) {
+            $now = $end;
+        }
+
+        // 2025-10-08 replace finalAccountBalance with accountsBalancesOptimized.
+        // $balances = Steam::finalAccountBalance($account, $end);
+        // $balances        = Steam::filterAccountBalance($balances, $account, $this->convertToPrimary, $accountCurrency);
+        $balances     = Steam::accountsBalancesOptimized(new Collection()->push($account), $now)[$account->id];
+
+        return view('accounts.show', [
+            'account'      => $account,
+            'showAll'      => $showAll,
+            'location'     => $location,
+            'objectType'   => $objectType,
+            'isLiability'  => $isLiability,
+            'attachments'  => $attachments,
+            'currency'     => $currency,
+            'today'        => $today,
+            'chartUrl'     => $chartUrl,
+            'periods'      => $periods,
+            'subTitleIcon' => $subTitleIcon,
+            'groups'       => $groups,
+            'subTitle'     => $subTitle,
+            'start'        => $start,
+            'end'          => $end,
+            'balances'     => $balances,
+            'now'          => $now,
+        ]);
     }
 }

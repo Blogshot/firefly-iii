@@ -1,4 +1,5 @@
 <?php
+
 /**
  * JournalServiceTrait.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,41 +24,39 @@ declare(strict_types=1);
 
 namespace FireflyIII\Services\Internal\Support;
 
+use FireflyIII\Enums\AccountTypeEnum;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Factory\AccountMetaFactory;
 use FireflyIII\Factory\TagFactory;
 use FireflyIII\Models\Account;
-use FireflyIII\Models\AccountType;
 use FireflyIII\Models\Note;
 use FireflyIII\Models\TransactionJournal;
-use FireflyIII\Models\TransactionType;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Budget\BudgetRepositoryInterface;
 use FireflyIII\Repositories\Category\CategoryRepositoryInterface;
+use FireflyIII\Rules\UniqueIban;
 use FireflyIII\Support\NullArrayObject;
-use Log;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Log;
+use Safe\Exceptions\JsonException;
+
+use function Safe\json_encode;
 
 /**
  * Trait JournalServiceTrait
- *
  */
 trait JournalServiceTrait
 {
-    private AccountRepositoryInterface  $accountRepository;
-    private BudgetRepositoryInterface   $budgetRepository;
+    private AccountRepositoryInterface $accountRepository;
+    private BudgetRepositoryInterface $budgetRepository;
     private CategoryRepositoryInterface $categoryRepository;
-    private TagFactory                  $tagFactory;
+    private TagFactory $tagFactory;
 
     /**
-     * @param  string  $transactionType
-     * @param  string  $direction
-     * @param  array  $data
-     *
-     * @return Account|null
-     * @codeCoverageIgnore
      * @throws FireflyException
      */
-    protected function getAccount(string $transactionType, string $direction, array $data): ?Account
+    protected function getAccount(string $transactionType, string $direction, array $data, ?Account $opposite = null): ?Account
     {
         // some debug logging:
         Log::debug(sprintf('Now in getAccount(%s)', $direction), $data);
@@ -69,223 +68,53 @@ trait JournalServiceTrait
         unset($array);
 
         // and now try to find it, based on the type of transaction.
-        $message = 'Based on the fact that the transaction is a %s, the %s account should be in: %s. Direction is %s.';
+        $message       = 'Transaction = %s, %s account should be in: %s. Direction is %s.';
         Log::debug(sprintf($message, $transactionType, $direction, implode(', ', $expectedTypes[$transactionType] ?? ['UNKNOWN']), $direction));
 
-        Log::debug('Now searching by ID');
-        $result = $this->findAccountById($data, $expectedTypes[$transactionType]);
-        Log::debug('If nothing is found, searching by IBAN');
-        $result = $this->findAccountByIban($result, $data, $expectedTypes[$transactionType]);
-        Log::debug('If nothing is found, searching by number');
-        $result = $this->findAccountByNumber($result, $data, $expectedTypes[$transactionType]);
-        Log::debug('If nothing is found, searching by name');
-        $result = $this->findAccountByName($result, $data, $expectedTypes[$transactionType]);
-        Log::debug('If nothing is found, create it.');
-        $result = $this->createAccount($result, $data, $expectedTypes[$transactionType][0]);
-        Log::debug('If cant be created, return cash account.');
-        return $this->getCashAccount($result, $data, $expectedTypes[$transactionType]);
-    }
+        $result        = $this->findAccountById($data, $expectedTypes[$transactionType], $opposite);
+        $result        = $this->findAccountByIban($result, $data, $expectedTypes[$transactionType], $opposite);
+        $ibanResult    = $result;
+        $result        = $this->findAccountByNumber($result, $data, $expectedTypes[$transactionType], $opposite);
+        $numberResult  = $result;
+        $result        = $this->findAccountByName($result, $data, $expectedTypes[$transactionType], $opposite);
+        $nameResult    = $result;
 
-    /**
-     * @param  array  $data
-     * @param  array  $types
-     *
-     * @return Account|null
-     */
-    private function findAccountById(array $data, array $types): ?Account
-    {
-        $search = null;
-        // first attempt, find by ID.
-        if (null !== $data['id']) {
-            $search = $this->accountRepository->find((int)$data['id']);
-            if (null !== $search && in_array($search->accountType->type, $types, true)) {
-                Log::debug(
-                    sprintf('Found "account_id" object: #%d, "%s" of type %s', $search->id, $search->name, $search->accountType->type)
-                );
-            }
+        // if $result (find by name) is NULL, but IBAN is set, any result of the search by NAME can't overrule
+        // this account. In such a case, the name search must be retried with a new name.
+        if (null !== $nameResult && null === $numberResult && null === $ibanResult && '' !== (string) $data['iban'] && '' !== (string) $nameResult->iban) {
+            $data['name'] = sprintf('%s (%s)', $data['name'], $data['iban']);
+            Log::debug(sprintf('Search again using the new name, "%s".', $data['name']));
+            $result       = $this->findAccountByName(null, $data, $expectedTypes[$transactionType], $opposite);
         }
 
-        return $search;
-    }
+        // the account that Firefly III creates must be "creatable", aka select the one we can create from the list just in case
+        $creatableType = $this->getCreatableType($expectedTypes[$transactionType]);
+        Log::debug(sprintf('Creatable type is "%s"', $creatableType), $expectedTypes[$transactionType]);
 
-    /**
-     * @param  Account|null  $account
-     * @param  array  $data
-     * @param  array  $types
-     *
-     * @return Account|null
-     */
-    private function findAccountByIban(?Account $account, array $data, array $types): ?Account
-    {
-        // third attempt, find by IBAN
-        if (null === $account && null !== $data['iban']) {
-            Log::debug(sprintf('Found nothing by account iban "%s".', $data['iban']));
-            // find by preferred type.
-            $source = $this->accountRepository->findByIbanNull($data['iban'], [$types[0]]);
-            // or any expected type.
-            $source = $source ?? $this->accountRepository->findByIbanNull($data['iban'], $types);
-
-            if (null !== $source) {
-                Log::debug(sprintf('Found "account_iban" object: #%d, %s', $source->id, $source->name));
-
-                $account = $source;
+        // if the result is NULL but the ID is set, an account could exist of the wrong type.
+        // that data can be used to create a new account of the right type.
+        if (null === $result && null !== $data['id'] && null !== $creatableType) {
+            Log::debug(sprintf('Account #%d may exist and be of the wrong type, use data to create one of the right type.', $data['id']));
+            $temp = $this->findAccountById(['id' => $data['id']], []);
+            if (null !== $temp) {
+                $tempData = ['name' => $temp->name, 'iban' => $temp->iban, 'number' => null, 'bic' => null];
+                $result   = $this->createAccount(null, $tempData, $creatableType);
             }
         }
-
-        return $account;
-    }
-
-    /**
-     * @param  Account|null  $account
-     * @param  array  $data
-     * @param  array  $types
-     *
-     * @return Account|null
-     */
-    private function findAccountByNumber(?Account $account, array $data, array $types): ?Account
-    {
-        // third attempt, find by account number
-        if (null === $account && null !== $data['number'] && '' !== (string)$data['number']) {
-            Log::debug(sprintf('Searching for account number "%s".', $data['number']));
-            // find by preferred type.
-            $source = $this->accountRepository->findByAccountNumber((string)$data['number'], [$types[0]]);
-
-            // or any expected type.
-            $source = $source ?? $this->accountRepository->findByAccountNumber((string)$data['number'], $types);
-
-            if (null !== $source) {
-                Log::debug(sprintf('Found account: #%d, %s', $source->id, $source->name));
-
-                $account = $source;
-            }
+        if (null === $result && null !== $creatableType) {
+            Log::debug('If nothing is found, create it.');
+            $result = $this->createAccount($result, $data, $creatableType);
+        }
+        if (null === $result) {
+            Log::debug('If cant be created, return cash account.');
+            $result = $this->getCashAccount($result, $data, $expectedTypes[$transactionType]);
         }
 
-        return $account;
+        return $result;
     }
 
     /**
-     * @param  Account|null  $account
-     * @param  array  $data
-     * @param  array  $types
-     *
-     * @return Account|null
-     */
-    private function findAccountByName(?Account $account, array $data, array $types): ?Account
-    {
-        // second attempt, find by name.
-        if (null === $account && null !== $data['name']) {
-            // find by preferred type.
-            $source = $this->accountRepository->findByName($data['name'], [$types[0]]);
-            // or any expected type.
-            $source = $source ?? $this->accountRepository->findByName($data['name'], $types);
-
-            if (null !== $source) {
-                Log::debug(sprintf('Found "account_name" object: #%d, %s', $source->id, $source->name));
-
-                $account = $source;
-            }
-        }
-
-        return $account;
-    }
-
-    /**
-     * @param  Account|null  $account
-     * @param  array  $data
-     * @param  string  $preferredType
-     *
-     * @return Account|null
      * @throws FireflyException
-     */
-    private function createAccount(?Account $account, array $data, string $preferredType): ?Account
-    {
-        Log::debug('Now in createAccount()', $data);
-        // return new account.
-        if (null !== $account) {
-            Log::debug(
-                sprintf(
-                    'Was given %s account #%d ("%s") so will simply return that.',
-                    $account->accountType->type,
-                    $account->id,
-                    $account->name
-                )
-            );
-        }
-        if (null === $account) {
-            // final attempt, create it.
-            if (AccountType::ASSET === $preferredType) {
-                throw new FireflyException(sprintf('TransactionFactory: Cannot create asset account with these values: %s', json_encode($data)));
-            }
-            // fix name of account if only IBAN is given:
-            if ('' === (string)$data['name'] && '' !== (string)$data['iban']) {
-                Log::debug(sprintf('Account name is now IBAN ("%s")', $data['iban']));
-                $data['name'] = $data['iban'];
-            }
-            // fix name of account if only number is given:
-            if ('' === (string)$data['name'] && '' !== (string)$data['number']) {
-                Log::debug(sprintf('Account name is now account number ("%s")', $data['number']));
-                $data['name'] = $data['number'];
-            }
-            // if name is still NULL, return NULL.
-            if ('' === (string)$data['name']) {
-                Log::debug('Account name is still NULL, return NULL.');
-                return null;
-            }
-            //$data['name'] = $data['name'] ?? '(no name)';
-
-            $account = $this->accountRepository->store(
-                [
-                    'account_type_id'   => null,
-                    'account_type_name' => $preferredType,
-                    'name'              => $data['name'],
-                    'virtual_balance'   => null,
-                    'active'            => true,
-                    'iban'              => $data['iban'],
-                    'currency_id'       => $data['currency_id'] ?? null,
-                    'order'             => $this->accountRepository->maxOrder($preferredType),
-                ]
-            );
-            // store BIC
-            if (null !== $data['bic']) {
-                /** @var AccountMetaFactory $metaFactory */
-                $metaFactory = app(AccountMetaFactory::class);
-                $metaFactory->create(['account_id' => $account->id, 'name' => 'BIC', 'data' => $data['bic']]);
-            }
-            // store account number
-            if (null !== $data['number']) {
-                /** @var AccountMetaFactory $metaFactory */
-                $metaFactory = app(AccountMetaFactory::class);
-                $metaFactory->create(['account_id' => $account->id, 'name' => 'account_number', 'data' => $data['number']]);
-            }
-        }
-
-        return $account;
-    }
-
-    /**
-     * @param  Account|null  $account
-     * @param  array  $data
-     * @param  array  $types
-     *
-     * @return Account|null
-     */
-    private function getCashAccount(?Account $account, array $data, array $types): ?Account
-    {
-        // return cash account.
-        if (null === $account && '' === (string)$data['name']
-            && in_array(AccountType::CASH, $types, true)) {
-            $account = $this->accountRepository->getCashAccount();
-        }
-        Log::debug('Cannot return cash account, return input instead.');
-        return $account;
-    }
-
-    /**
-     * @param  string  $amount
-     *
-     * @return string
-     * @throws FireflyException
-     * @codeCoverageIgnore
      */
     protected function getAmount(string $amount): string
     {
@@ -300,12 +129,6 @@ trait JournalServiceTrait
         return $amount;
     }
 
-    /**
-     * @param  string|null  $amount
-     *
-     * @return string|null
-     * @codeCoverageIgnore
-     */
     protected function getForeignAmount(?string $amount): ?string
     {
         if (null === $amount) {
@@ -328,15 +151,9 @@ trait JournalServiceTrait
         return $amount;
     }
 
-    /**
-     * @param  TransactionJournal  $journal
-     * @param  NullArrayObject  $data
-     *
-     * @codeCoverageIgnore
-     */
     protected function storeBudget(TransactionJournal $journal, NullArrayObject $data): void
     {
-        if (TransactionType::WITHDRAWAL !== $journal->transactionType->type) {
+        if (TransactionTypeEnum::WITHDRAWAL->value !== $journal->transactionType->type) {
             $journal->budgets()->sync([]);
 
             return;
@@ -352,12 +169,6 @@ trait JournalServiceTrait
         $journal->budgets()->sync([]);
     }
 
-    /**
-     * @param  TransactionJournal  $journal
-     * @param  NullArrayObject  $data
-     *
-     * @codeCoverageIgnore
-     */
     protected function storeCategory(TransactionJournal $journal, NullArrayObject $data): void
     {
         $category = $this->categoryRepository->findCategory($data['category_id'], $data['category_name']);
@@ -371,15 +182,9 @@ trait JournalServiceTrait
         $journal->categories()->sync([]);
     }
 
-    /**
-     * @param  TransactionJournal  $journal
-     * @param  string|null  $notes
-     *
-     * @codeCoverageIgnore
-     */
     protected function storeNotes(TransactionJournal $journal, ?string $notes): void
     {
-        $notes = (string)$notes;
+        $notes = (string) $notes;
         $note  = $journal->notes()->first();
         if ('' !== $notes) {
             if (null === $note) {
@@ -392,19 +197,12 @@ trait JournalServiceTrait
 
             return;
         }
-        if ('' === $notes && null !== $note) {
-            // try to delete existing notes.
-            $note->delete();
-        }
+        // try to delete existing notes.
+        $note?->delete();
     }
 
     /**
      * Link tags to journal.
-     *
-     * @param  TransactionJournal  $journal
-     * @param  array|null  $tags
-     *
-     * @codeCoverageIgnore
      */
     protected function storeTags(TransactionJournal $journal, ?array $tags): void
     {
@@ -418,7 +216,7 @@ trait JournalServiceTrait
         }
         Log::debug('Start of loop.');
         foreach ($tags as $string) {
-            $string = (string)$string;
+            $string = (string) $string;
             Log::debug(sprintf('Now at tag "%s"', $string));
             if ('' !== $string) {
                 $tag = $this->tagFactory->findOrCreate($string);
@@ -427,9 +225,243 @@ trait JournalServiceTrait
                 }
             }
         }
+        $set = array_unique($set);
         Log::debug('End of loop.');
         Log::debug(sprintf('Total nr. of tags: %d', count($tags)), $tags);
-        $journal->tags()->sync($set);
-        Log::debug('Done!');
+
+        try {
+            $journal->tags()->sync($set);
+            $journal->touch();
+        } catch (UniqueConstraintViolationException $e) {
+            Log::error(sprintf('Firefly III could not sync tags: %s', $e->getMessage()));
+        }
+    }
+
+    /**
+     * @throws FireflyException
+     * @throws JsonException
+     */
+    private function createAccount(?Account $account, array $data, string $preferredType): ?Account
+    {
+        Log::debug('Now in createAccount()', $data);
+        // return new account.
+        if ($account instanceof Account) {
+            Log::debug(sprintf('Was given %s account #%d ("%s") so will simply return that.', $account->accountType->type, $account->id, $account->name));
+        }
+        if (!$account instanceof Account) {
+            // final attempt, create it.
+            if (AccountTypeEnum::ASSET->value === $preferredType) {
+                throw new FireflyException(sprintf('TransactionFactory: Cannot create asset account with these values: %s', json_encode($data)));
+            }
+            // fix name of account if only IBAN is given:
+            if ('' === (string) $data['name'] && '' !== (string) $data['iban']) {
+                Log::debug(sprintf('Account name is now IBAN ("%s")', $data['iban']));
+                $data['name'] = $data['iban'];
+            }
+            // fix name of account if only number is given:
+            if ('' === (string) $data['name'] && '' !== (string) $data['number']) {
+                Log::debug(sprintf('Account name is now account number ("%s")', $data['number']));
+                $data['name'] = $data['number'];
+            }
+            // if name is still NULL, return NULL.
+            if ('' === (string) $data['name']) {
+                Log::debug('Account name is still NULL, return NULL.');
+
+                return null;
+            }
+            // 2025-04-19 sanity check on IBAN.
+            $validator = new UniqueIban(null, $preferredType);
+            if ('' !== (string) $data['iban'] && !$validator->passes('iban', $data['iban'])) {
+                Log::warning(sprintf('IBAN "%s" is already in use, quietly ignore it.', $data['iban']));
+                $data['iban'] = null;
+            }
+
+            // $data['name'] = $data['name'] ?? '(no name)';
+
+            $account   = $this->accountRepository->store([
+                'account_type_id'   => null,
+                'account_type_name' => $preferredType,
+                'name'              => $data['name'],
+                'virtual_balance'   => null,
+                'active'            => true,
+                'iban'              => $data['iban'],
+                'currency_id'       => $data['currency_id'] ?? null,
+                'order'             => $this->accountRepository->maxOrder($preferredType),
+            ]);
+            // store BIC
+            if (null !== $data['bic']) {
+                /** @var AccountMetaFactory $metaFactory */
+                $metaFactory = app(AccountMetaFactory::class);
+                $metaFactory->create(['account_id' => $account->id, 'name' => 'BIC', 'data' => $data['bic']]);
+            }
+            // store account number
+            if (null !== $data['number']) {
+                /** @var AccountMetaFactory $metaFactory */
+                $metaFactory = app(AccountMetaFactory::class);
+                $metaFactory->create(['account_id' => $account->id, 'name' => 'account_number', 'data' => $data['number']]);
+            }
+        }
+
+        return $account;
+    }
+
+    private function findAccountByIban(?Account $account, array $data, array $types, ?Account $opposite = null): ?Account
+    {
+        if ($account instanceof Account) {
+            Log::debug(sprintf('Already have account #%d ("%s"), return that.', $account->id, $account->name));
+
+            return $account;
+        }
+        if (null === $data['iban'] || '' === $data['iban']) {
+            Log::debug('IBAN is empty, will not search for IBAN.');
+
+            return null;
+        }
+        // find by preferred type.
+        $result = $this->accountRepository->findByIbanNull($data['iban'], [$types[0]]);
+        // or any expected type.
+        $result ??= $this->accountRepository->findByIbanNull($data['iban'], $types);
+
+        if (null !== $result) {
+            Log::debug(sprintf('Found "account_iban" object: #%d, %s', $result->id, $result->name));
+
+            if ($opposite?->id === $result->id) {
+                Log::debug(sprintf('Account #%d is the same as opposite account #%d, returning NULL.', $result->id, $opposite->id));
+
+                return null;
+            }
+
+            return $result;
+        }
+        Log::debug(sprintf('Found no account with IBAN "%s" of expected types', $data['iban']), $types);
+
+        return null;
+    }
+
+    private function findAccountById(array $data, array $types, ?Account $opposite = null): ?Account
+    {
+        // first attempt, find by ID.
+        if (null !== $data['id']) {
+            $search = $this->accountRepository->find((int) $data['id']);
+            if (null !== $search && in_array($search->accountType->type, $types, true)) {
+                Log::debug(sprintf('Found "account_id" object: #%d, "%s" of type %s (1)', $search->id, $search->name, $search->accountType->type));
+
+                if ($opposite?->id === $search->id) {
+                    Log::debug(sprintf('Account #%d is the same as opposite account #%d, returning NULL.', $search->id, $opposite->id));
+
+                    return null;
+                }
+
+                return $search;
+            }
+            if (null !== $search && 0 === count($types)) {
+                Log::debug(sprintf('Found "account_id" object: #%d, "%s" of type %s (2)', $search->id, $search->name, $search->accountType->type));
+
+                return $search;
+            }
+        }
+        Log::debug(sprintf('Found no account by ID #%d of types', $data['id']), $types);
+
+        return null;
+    }
+
+    private function findAccountByName(?Account $account, array $data, array $types, ?Account $opposite = null): ?Account
+    {
+        if ($account instanceof Account) {
+            Log::debug(sprintf('Already have account #%d ("%s"), return that.', $account->id, $account->name));
+
+            return $account;
+        }
+        if (null === $data['name'] || '' === $data['name']) {
+            Log::debug('Account name is empty, will not search for account name.');
+
+            return null;
+        }
+
+        // find by preferred type.
+        Log::debug('Find by preferred type.');
+        $result = $this->accountRepository->findByName($data['name'], [$types[0]]);
+
+        // or any expected type.
+        Log::debug('Find by any expected type.');
+        $result ??= $this->accountRepository->findByName($data['name'], $types);
+
+        if (null !== $result) {
+            Log::debug(sprintf('Found "account_name" object: #%d, %s', $result->id, $result->name));
+
+            if ($opposite?->id === $result->id) {
+                Log::debug(sprintf('Account #%d is the same as opposite account #%d, returning NULL.', $result->id, $opposite->id));
+
+                return null;
+            }
+
+            return $result;
+        }
+        Log::debug(sprintf('Found no account with account name "%s" of expected types', $data['name']), $types);
+
+        return null;
+    }
+
+    private function findAccountByNumber(?Account $account, array $data, array $types, ?Account $opposite = null): ?Account
+    {
+        if ($account instanceof Account) {
+            Log::debug(sprintf('Already have account #%d ("%s"), return that.', $account->id, $account->name));
+
+            return $account;
+        }
+        if (null === $data['number'] || '' === $data['number']) {
+            Log::debug('Account number is empty, will not search for account number.');
+
+            return null;
+        }
+        // find by preferred type.
+        $result = $this->accountRepository->findByAccountNumber((string) $data['number'], [$types[0]]);
+
+        // or any expected type.
+        $result ??= $this->accountRepository->findByAccountNumber((string) $data['number'], $types);
+
+        if (null !== $result) {
+            Log::debug(sprintf('Found account: #%d, %s', $result->id, $result->name));
+
+            if ($opposite?->id === $result->id) {
+                Log::debug(sprintf('Account #%d is the same as opposite account #%d, returning NULL.', $result->id, $opposite->id));
+
+                return null;
+            }
+
+            return $result;
+        }
+
+        Log::debug(sprintf('Found no account with account number "%s" of expected types', $data['number']), $types);
+
+        return null;
+    }
+
+    private function getCashAccount(?Account $account, array $data, array $types): ?Account
+    {
+        // return cash account.
+        if (!$account instanceof Account && '' === (string) $data['name'] && in_array(AccountTypeEnum::CASH->value, $types, true)) {
+            $account = $this->accountRepository->getCashAccount();
+        }
+        Log::debug('Cannot return cash account, return input instead.');
+
+        return $account;
+    }
+
+    private function getCreatableType(array $types): ?string
+    {
+        $result = null;
+        $list   = config('firefly.dynamic_creation_allowed');
+
+        /** @var string $type */
+        foreach ($types as $type) {
+            if (in_array($type, $list, true)) {
+                $result = $type;
+
+                break;
+            }
+        }
+
+        return $result;
     }
 }

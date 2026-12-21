@@ -27,28 +27,30 @@ use Carbon\Carbon;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Generator\Report\ReportGeneratorInterface;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Throwable;
 
 /**
  * Class MonthReportGenerator.
- *
- * @codeCoverageIgnore
  */
-class YearReportGenerator implements ReportGeneratorInterface
+final class YearReportGenerator implements ReportGeneratorInterface
 {
     /** @var Collection The accounts involved. */
-    private $accounts;
+    private ?Collection $accounts = null;
+
     /** @var Carbon The end date. */
-    private $end;
+    private ?Carbon $end          = null;
+
     /** @var Carbon The start date. */
-    private $start;
+    private ?Carbon $start        = null;
 
     /**
      * Generates the report.
      *
-     * @return string
+     * @throws FireflyException
      */
+    #[Override]
     public function generate(): string
     {
         // and some id's, joined:
@@ -56,13 +58,17 @@ class YearReportGenerator implements ReportGeneratorInterface
         $reportType = 'default';
 
         try {
-            $result = view(
-                'reports.default.year',
-                compact('accountIds', 'reportType')
-            )->with('start', $this->start)->with('end', $this->end)->render();
+            $result = view('reports.default.year', [
+                'accountIds' => $accountIds,
+                'reportType' => $reportType,
+                'start'      => $this->start,
+                'end'        => $this->end,
+            ])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.account.report: %s', $e->getMessage()));
-            $result = 'Could not render report view.';
+            Log::error($e->getTraceAsString());
+            $result = sprintf('Could not render report view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -71,11 +77,8 @@ class YearReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the accounts.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setAccounts(Collection $accounts): ReportGeneratorInterface
     {
         $this->accounts = $accounts;
@@ -85,11 +88,8 @@ class YearReportGenerator implements ReportGeneratorInterface
 
     /**
      * Unused budget setter.
-     *
-     * @param  Collection  $budgets
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setBudgets(Collection $budgets): ReportGeneratorInterface
     {
         return $this;
@@ -97,11 +97,8 @@ class YearReportGenerator implements ReportGeneratorInterface
 
     /**
      * Unused categories setter.
-     *
-     * @param  Collection  $categories
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setCategories(Collection $categories): ReportGeneratorInterface
     {
         return $this;
@@ -109,11 +106,8 @@ class YearReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the end date.
-     *
-     * @param  Carbon  $date
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setEndDate(Carbon $date): ReportGeneratorInterface
     {
         $this->end = $date;
@@ -123,11 +117,8 @@ class YearReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the expenses used.
-     *
-     * @param  Collection  $expense
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setExpense(Collection $expense): ReportGeneratorInterface
     {
         return $this;
@@ -135,11 +126,8 @@ class YearReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the start date.
-     *
-     * @param  Carbon  $date
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setStartDate(Carbon $date): ReportGeneratorInterface
     {
         $this->start = $date;
@@ -149,11 +137,8 @@ class YearReportGenerator implements ReportGeneratorInterface
 
     /**
      * Unused tags setter.
-     *
-     * @param  Collection  $tags
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setTags(Collection $tags): ReportGeneratorInterface
     {
         return $this;

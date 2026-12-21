@@ -23,136 +23,121 @@ declare(strict_types=1);
 
 namespace FireflyIII\TransactionRules\Actions;
 
-use DB;
-use FireflyIII\Events\TriggeredAuditLog;
+use FireflyIII\Enums\TransactionTypeEnum;
+use FireflyIII\Events\Model\Rule\RuleActionFailedOnArray;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupRequestsAuditLogEntry;
 use FireflyIII\Models\Account;
 use FireflyIII\Models\RuleAction;
 use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionJournal;
-use FireflyIII\Models\TransactionType;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\User;
-use Log;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class SetSourceAccount.
  */
-class SetSourceAccount implements ActionInterface
+final class SetSourceAccount implements ActionInterface
 {
-    private RuleAction                 $action;
     private AccountRepositoryInterface $repository;
 
     /**
      * TriggerInterface constructor.
-     *
-     * @param  RuleAction  $action
      */
-    public function __construct(RuleAction $action)
-    {
-        $this->action = $action;
-    }
+    public function __construct(
+        private readonly RuleAction $action,
+    ) {}
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function actOnArray(array $journal): bool
     {
-        $user = User::find($journal['user_id']);
-        $type = $journal['transaction_type_type'];
-        /** @var TransactionJournal|null $object */
-        $object           = $user->transactionJournals()->find((int)$journal['transaction_journal_id']);
+        $accountName      = $this->action->getValue($journal);
+
+        /** @var User $user */
+        $user             = User::find($journal['user_id']);
+
+        /** @var null|TransactionJournal $object */
+        $object           = $user->transactionJournals()->find((int) $journal['transaction_journal_id']);
         $this->repository = app(AccountRepositoryInterface::class);
         if (null === $object) {
             Log::error('Could not find journal.');
+            event(new RuleActionFailedOnArray($this->action, $journal, trans('rules.no_such_journal')));
 
             return false;
         }
-        $type = $object->transactionType->type;
+        $type             = $object->transactionType->type;
         $this->repository->setUser($user);
 
         // if this is a transfer or a withdrawal, the new source account must be an asset account or a default account, and it MUST exist:
-        $newAccount = $this->findAssetAccount($type);
-        if ((TransactionType::WITHDRAWAL === $type || TransactionType::TRANSFER === $type) && null === $newAccount) {
-            Log::error(
-                sprintf('Cant change source account of journal #%d because no asset account with name "%s" exists.', $object->id, $this->action->action_value)
-            );
+        $newAccount       = $this->findAssetAccount($type, $accountName);
+        if ((TransactionTypeEnum::WITHDRAWAL->value === $type || TransactionTypeEnum::TRANSFER->value === $type) && !$newAccount instanceof Account) {
+            Log::error(sprintf('Cant change source account of journal #%d because no asset account with name "%s" exists.', $object->id, $accountName));
+            event(new RuleActionFailedOnArray($this->action, $journal, trans('rules.cannot_find_asset', ['name' => $accountName])));
 
             return false;
         }
 
         // new source account must be different from the current destination account:
-        /** @var Transaction|null $destination */
-        $destination = $object->transactions()->where('amount', '>', 0)->first();
+        /** @var null|Transaction $destination */
+        $destination      = $object->transactions()->where('amount', '>', 0)->first();
         if (null === $destination) {
             Log::error('Could not find destination transaction.');
+            event(new RuleActionFailedOnArray($this->action, $journal, trans('rules.cannot_find_destination_transaction')));
 
             return false;
         }
         // account must not be deleted (in the meantime):
         if (null === $destination->account) {
             Log::error('Could not find destination transaction account.');
+            event(new RuleActionFailedOnArray($this->action, $journal, trans('rules.cannot_find_destination_transaction_account')));
 
             return false;
         }
-        if (null !== $newAccount && (int)$newAccount->id === (int)$destination->account_id) {
-            Log::error(
-                sprintf(
-                    'New source account ID #%d and current destination account ID #%d are the same. Do nothing.',
-                    $newAccount->id,
-                    $destination->account_id
-                )
-            );
+        if ($newAccount instanceof Account && $newAccount->id === $destination->account_id) {
+            Log::error(sprintf('New source account ID #%d and current destination account ID #%d are the same. Do nothing.', $newAccount->id, $destination->account_id));
+            event(new RuleActionFailedOnArray($this->action, $journal, trans('rules.already_has_source', ['name' => $newAccount->name])));
 
             return false;
         }
 
         // if this is a deposit, the new source account must be a revenue account and may be created:
-        // or its a liability
-        if (TransactionType::DEPOSIT === $type) {
-            $newAccount = $this->findDepositSourceAccount();
+        // or it's a liability
+        if (TransactionTypeEnum::DEPOSIT->value === $type) {
+            $newAccount = $this->findDepositSourceAccount($accountName);
         }
 
         Log::debug(sprintf('New source account is #%d ("%s").', $newAccount->id, $newAccount->name));
 
         // update source transaction with new source account:
-        DB::table('transactions')
-          ->where('transaction_journal_id', '=', $object->id)
-          ->where('amount', '<', 0)
-          ->update(['account_id' => $newAccount->id]);
+        DB::table('transactions')->where('transaction_journal_id', '=', $object->id)->where('amount', '<', 0)->update(['account_id' => $newAccount->id]);
 
-        event(new TriggeredAuditLog($this->action->rule, $object, 'set_source', null, $newAccount->name));
+        event(new TransactionGroupRequestsAuditLogEntry($this->action->rule, $object, 'set_source', null, $newAccount->name));
 
         Log::debug(sprintf('Updated journal #%d (group #%d) and gave it new source account ID.', $object->id, $object->transaction_group_id));
 
         return true;
     }
 
-    /**
-     * @param  string  $type
-     *
-     * @return Account|null
-     */
-    private function findAssetAccount(string $type): ?Account
+    private function findAssetAccount(string $type, string $accountName): ?Account
     {
         // switch on type:
         $allowed = config(sprintf('firefly.expected_source_types.source.%s', $type));
         $allowed = is_array($allowed) ? $allowed : [];
         Log::debug(sprintf('Check config for expected_source_types.source.%s, result is', $type), $allowed);
 
-        return $this->repository->findByName($this->action->action_value, $allowed);
+        return $this->repository->findByName($accountName, $allowed);
     }
 
-    /**
-     * @return Account
-     */
-    private function findDepositSourceAccount(): Account
+    private function findDepositSourceAccount(string $accountName): Account
     {
         $allowed = config('firefly.expected_source_types.source.Deposit');
-        $account = $this->repository->findByName($this->action->action_value, $allowed);
-        if (null === $account) {
+        $account = $this->repository->findByName($accountName, $allowed);
+        if (!$account instanceof Account) {
             // create new revenue account with this name:
             $data    = [
-                'name'              => $this->action->action_value,
+                'name'              => $accountName,
                 'account_type_name' => 'revenue',
                 'account_type_id'   => null,
                 'virtual_balance'   => 0,

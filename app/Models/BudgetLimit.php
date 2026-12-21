@@ -23,114 +23,136 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
-use Illuminate\Database\Eloquent\Builder;
+use Carbon\Carbon;
+use FireflyIII\Casts\SeparateTimezoneCaster;
+use FireflyIII\Handlers\Observer\BudgetLimitObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Carbon;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\BudgetLimit
+ * Class BudgetLimit
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property int $budget_id
- * @property int|null $transaction_currency_id
- * @property Carbon $start_date
- * @property Carbon|null $end_date
- * @property string $amount
- * @property string $spent
- * @property string|null $period
- * @property int $generated
- * @property-read Budget $budget
- * @property-read TransactionCurrency|null $transactionCurrency
- * @method static Builder|BudgetLimit newModelQuery()
- * @method static Builder|BudgetLimit newQuery()
- * @method static Builder|BudgetLimit query()
- * @method static Builder|BudgetLimit whereAmount($value)
- * @method static Builder|BudgetLimit whereBudgetId($value)
- * @method static Builder|BudgetLimit whereCreatedAt($value)
- * @method static Builder|BudgetLimit whereEndDate($value)
- * @method static Builder|BudgetLimit whereGenerated($value)
- * @method static Builder|BudgetLimit whereId($value)
- * @method static Builder|BudgetLimit wherePeriod($value)
- * @method static Builder|BudgetLimit whereStartDate($value)
- * @method static Builder|BudgetLimit whereTransactionCurrencyId($value)
- * @method static Builder|BudgetLimit whereUpdatedAt($value)
- * @mixin Eloquent
+ * @property TransactionCurrency             $transactionCurrency
+ * @property Carbon                          $start_date
+ * @property null|Carbon                     $end_date
+ * @property string                          $amount
+ * @property int                             $id
+ * @property null|\Illuminate\Support\Carbon $created_at
+ * @property null|\Illuminate\Support\Carbon $updated_at
+ * @property int                             $budget_id
+ * @property null|int                        $transaction_currency_id
+ * @property null|string                     $start_date_tz
+ * @property null|string                     $end_date_tz
+ * @property null|string                     $period
+ * @property int                             $generated
+ * @property null|string                     $native_amount
+ * @property null|Budget                     $budget
+ * @property Collection<int, Note>           $notes
+ * @property null|int                        $notes_count
+ *
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereBudgetId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereEndDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereEndDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereGenerated($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereNativeAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit wherePeriod($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereStartDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereStartDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereTransactionCurrencyId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|BudgetLimit whereUpdatedAt($value)
  */
-class BudgetLimit extends Model
+#[ObservedBy([BudgetLimitObserver::class])]
+final class BudgetLimit extends Model
 {
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at'  => 'datetime',
-            'updated_at'  => 'datetime',
-            'start_date'  => 'date',
-            'end_date'    => 'date',
-            'auto_budget' => 'boolean',
-        ];
+    use ReturnsIntegerIdTrait;
 
-    /** @var array Fields that can be filled */
-    protected $fillable = ['budget_id', 'start_date', 'end_date', 'amount', 'transaction_currency_id'];
+    #[Override]
+    protected $fillable = ['budget_id', 'start_date', 'end_date', 'start_date_tz', 'end_date_tz', 'amount', 'transaction_currency_id', 'native_amount'];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return BudgetLimit
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): BudgetLimit
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $budgetLimitId = (int)$value;
-            $budgetLimit   = self::where('budget_limits.id', $budgetLimitId)
-                                 ->leftJoin('budgets', 'budgets.id', '=', 'budget_limits.budget_id')
-                                 ->where('budgets.user_id', auth()->user()->id)
-                                 ->first(['budget_limits.*']);
+            $budgetLimitId = clamp((int) $value, 0, 2_147_483_646);
+            $budgetLimit   = self::where('budget_limits.id', $budgetLimitId)->leftJoin('budgets', 'budgets.id', '=', 'budget_limits.budget_id')->where('budgets.user_id', auth()->user()->id)->first(['budget_limits.*']);
             if (null !== $budgetLimit) {
                 return $budgetLimit;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
     /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
+     * Get the amount
      */
+    public function amount(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
     public function budget(): BelongsTo
     {
         return $this->belongsTo(Budget::class);
     }
 
+    public function budgetId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
     /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
+     * Get all the notes.
      */
+    public function notes(): MorphMany
+    {
+        return $this->morphMany(Note::class, 'noteable');
+    }
+
     public function transactionCurrency(): BelongsTo
     {
         return $this->belongsTo(TransactionCurrency::class);
     }
 
-    /**
-     * Get the amount
-     *
-     * @return Attribute
-     */
-    protected function amount(): Attribute
+    public function transactionCurrencyId(): Attribute
     {
-        return Attribute::make(
-            get: fn ($value) => (string)$value,
-        );
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
+            'created_at'    => 'datetime',
+            'updated_at'    => 'datetime',
+            'start_date'    => SeparateTimezoneCaster::class,
+            'end_date'      => SeparateTimezoneCaster::class,
+            'auto_budget'   => 'boolean',
+            'amount'        => 'string',
+            'native_amount' => 'string',
+        ];
     }
 }

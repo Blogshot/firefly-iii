@@ -27,27 +27,21 @@ use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\RuleAction;
 use FireflyIII\Support\Domain;
 use FireflyIII\TransactionRules\Actions\ActionInterface;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class ActionFactory can create actions.
- *
- * @codeCoverageIgnore
  */
-class ActionFactory
+final class ActionFactory
 {
     /** @var array array of action types */
-    protected static $actionTypes = [];
+    private static array $actionTypes = [];
 
     /**
      * This method returns the actual implementation (TransactionRules/Actions/[object]) for a given
      * RuleAction (database object). If for example the database object contains action_type "change_category"
      * with value "Groceries" this method will return a corresponding SetCategory object preset
      * to "Groceries". Any transaction journal then fed to this object will have its category changed.
-     *
-     * @param  RuleAction  $action
-     *
-     * @return ActionInterface
      *
      * @throws FireflyException
      */
@@ -64,10 +58,6 @@ class ActionFactory
      * that will match the given action type (ie. "change_category") to the matching class name
      * (SetCategory) using the configuration (firefly.php).
      *
-     * @param  string  $actionType
-     *
-     * @return string
-     *
      * @throws FireflyException
      */
     public static function getActionClass(string $actionType): string
@@ -78,7 +68,7 @@ class ActionFactory
             throw new FireflyException('No such action exists ("'.e($actionType).'").');
         }
 
-        $class = $actionTypes[$actionType];
+        $class       = $actionTypes[$actionType];
         if (!class_exists($class)) {
             throw new FireflyException('Could not instantiate class for rule action type "'.e($actionType).'" ('.e($class).').');
         }
@@ -88,10 +78,8 @@ class ActionFactory
 
     /**
      * Returns a map with actiontypes, mapped to the class representing that type.
-     *
-     * @return array
      */
-    protected static function getActionTypes(): array
+    private static function getActionTypes(): array
     {
         if (0 === count(self::$actionTypes)) {
             self::$actionTypes = Domain::getRuleActions();

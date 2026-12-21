@@ -1,4 +1,5 @@
 <?php
+
 /**
  * auth.php
  * Copyright (c) 2019 james@firefly-iii.org.
@@ -21,9 +22,7 @@
 
 declare(strict_types=1);
 
-if ('ldap' === strtolower((string)env('AUTHENTICATION_GUARD'))) {
-    die('LDAP is no longer supported by Firefly III v5.7+. Sorry about that. You will have to switch to "remote_user_guard", and use tools like Authelia or Keycloak to use LDAP together with Firefly III.');
-}
+use FireflyIII\User;
 
 return [
     /*
@@ -37,12 +36,12 @@ return [
     |
     */
 
-    'defaults'     => [
-        'guard'     => envNonEmpty('AUTHENTICATION_GUARD', 'web'),
+    'defaults'         => [
+        'guard'     => env_default_when_empty(env('AUTHENTICATION_GUARD'), 'web'),
         'passwords' => 'users',
     ],
-    'guard_header' => envNonEmpty('AUTHENTICATION_GUARD_HEADER', 'REMOTE_USER'),
-    'guard_email'  => envNonEmpty('AUTHENTICATION_GUARD_EMAIL', null),
+    'guard_header'     => env_default_when_empty(env('AUTHENTICATION_GUARD_HEADER'), 'REMOTE_USER'),
+    'guard_email'      => env('AUTHENTICATION_GUARD_EMAIL'),
 
     /*
     |--------------------------------------------------------------------------
@@ -61,10 +60,11 @@ return [
     |
     */
 
-    'guards' => [
+    'guards'           => [
         'web'               => [
             'driver'   => 'session',
             'provider' => 'users',
+            'remember' => 364 * 24 * 60, // 364 days.
         ],
         'remote_user_guard' => [
             'driver'   => 'remote_user_guard',
@@ -93,14 +93,14 @@ return [
     |
     */
 
-    'providers' => [
+    'providers'        => [
         'users'                => [
             'driver' => 'eloquent',
-            'model'  => FireflyIII\User::class,
+            'model'  => User::class,
         ],
         'remote_user_provider' => [
             'driver' => 'remote_user_provider',
-            'model'  => FireflyIII\User::class,
+            'model'  => User::class,
         ],
     ],
 
@@ -119,7 +119,7 @@ return [
     |
     */
 
-    'passwords' => [
+    'passwords'        => [
         'users' => [
             'provider' => 'users',
             'table'    => 'password_resets',
@@ -139,5 +139,4 @@ return [
     */
 
     'password_timeout' => 10800,
-
 ];

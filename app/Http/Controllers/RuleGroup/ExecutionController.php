@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ExecutionController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -28,74 +29,80 @@ use Exception;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\SelectTransactionsRequest;
 use FireflyIII\Models\RuleGroup;
+use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\RuleGroup\RuleGroupRepositoryInterface;
 use FireflyIII\TransactionRules\Engine\RuleEngineInterface;
 use FireflyIII\User;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 /**
  * Class ExecutionController
  */
-class ExecutionController extends Controller
+final class ExecutionController extends Controller
 {
-    private RuleGroupRepositoryInterface $ruleGroupRepository;
+    private readonly AccountRepositoryInterface $repository;
+    private readonly RuleGroupRepositoryInterface $ruleGroupRepository;
 
     /**
      * ExecutionController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
+        $this->repository          = app(AccountRepositoryInterface::class);
+        $this->ruleGroupRepository = app(RuleGroupRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.rules'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
+            $this->repository->setUser(auth()->user());
+            $this->ruleGroupRepository->setUser(auth()->user());
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.rules'));
-                app('view')->share('mainTitleIcon', 'fa-random');
-
-                $this->ruleGroupRepository = app(RuleGroupRepositoryInterface::class);
-
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Execute the given rulegroup on a set of existing transactions.
      *
-     * @param  SelectTransactionsRequest  $request
-     * @param  RuleGroup  $ruleGroup
-     *
-     * @return RedirectResponse
      * @throws Exception
      */
     public function execute(SelectTransactionsRequest $request, RuleGroup $ruleGroup): RedirectResponse
     {
-        // Get parameters specified by the user
+        Log::debug(sprintf('You have selected rule group #%d', $ruleGroup->id));
+
+        // start code
         /** @var User $user */
-        $user      = auth()->user();
-        $accounts  = implode(',', $request->get('accounts'));
-        $startDate = new Carbon($request->get('start'));
-        $endDate   = new Carbon($request->get('end'));
-        $rules     = $this->ruleGroupRepository->getActiveRules($ruleGroup);
+        $user          = auth()->user();
+        $accounts      = implode(',', $request->input('accounts'));
         // create new rule engine:
         $newRuleEngine = app(RuleEngineInterface::class);
         $newRuleEngine->setUser($user);
 
+        // add date operators.
+        if (null !== $request->input('start')) {
+            $startDate = new Carbon($request->input('start'));
+            $newRuleEngine->addOperator(['type' => 'date_after', 'value' => $startDate->format('Y-m-d')]);
+        }
+        if (null !== $request->input('end')) {
+            $endDate = new Carbon($request->input('end'));
+            $newRuleEngine->addOperator(['type' => 'date_before', 'value' => $endDate->format('Y-m-d')]);
+        }
+
         // add extra operators:
-        $newRuleEngine->addOperator(['type' => 'date_after', 'value' => $startDate->format('Y-m-d')]);
-        $newRuleEngine->addOperator(['type' => 'date_before', 'value' => $endDate->format('Y-m-d')]);
         $newRuleEngine->addOperator(['type' => 'account_id', 'value' => $accounts]);
 
         // set rules:
+        $rules         = $this->ruleGroupRepository->getActiveRules($ruleGroup);
+
         $newRuleEngine->setRules($rules);
         $newRuleEngine->fire();
+        $resultCount   = $newRuleEngine->getResults();
 
         // Tell the user that the job is queued
-        session()->flash('success', (string)trans('firefly.applied_rule_group_selection', ['title' => $ruleGroup->title]));
+        session()->flash('success', trans_choice('firefly.applied_rule_group_selection', $resultCount, ['title' => $ruleGroup->title]));
 
         return redirect()->route('rules.index');
     }
@@ -103,16 +110,12 @@ class ExecutionController extends Controller
     /**
      * Select transactions to apply the group on.
      *
-     * @param  RuleGroup  $ruleGroup
-     *
      * @return Factory|View
      */
-    public function selectTransactions(RuleGroup $ruleGroup)
+    public function selectTransactions(RuleGroup $ruleGroup): Factory|\Illuminate\Contracts\View\View
     {
-        $first    = session('first')->format('Y-m-d');
-        $today    = Carbon::now()->format('Y-m-d');
-        $subTitle = (string)trans('firefly.apply_rule_group_selection', ['title' => $ruleGroup->title]);
+        $subTitle = (string) trans('firefly.apply_rule_group_selection', ['title' => $ruleGroup->title]);
 
-        return view('rules.rule-group.select-transactions', compact('first', 'today', 'ruleGroup', 'subTitle'));
+        return view('rules.rule-group.select-transactions', ['ruleGroup' => $ruleGroup, 'subTitle' => $subTitle]);
     }
 }

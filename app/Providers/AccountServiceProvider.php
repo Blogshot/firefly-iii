@@ -31,23 +31,22 @@ use FireflyIII\Repositories\Account\OperationsRepository;
 use FireflyIII\Repositories\Account\OperationsRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class AccountServiceProvider.
  */
-class AccountServiceProvider extends ServiceProvider
+final class AccountServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
         $this->registerRepository();
@@ -59,35 +58,29 @@ class AccountServiceProvider extends ServiceProvider
      */
     private function registerRepository(): void
     {
-        $this->app->bind(
-            AccountRepositoryInterface::class,
-            function (Application $app) {
-                /** @var AccountRepositoryInterface $repository */
-                $repository = app(AccountRepository::class);
+        $this->app->bind(static function (Application $app): AccountRepositoryInterface {
+            /** @var AccountRepositoryInterface $repository */
+            $repository = app(AccountRepository::class);
 
-                // phpstan thinks auth does not exist.
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+            // phpstan thinks auth does not exist.
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
 
-        $this->app->bind(
-            OperationsRepositoryInterface::class,
-            static function (Application $app) {
-                /** @var OperationsRepository $repository */
-                $repository = app(OperationsRepository::class);
+            return $repository;
+        });
 
-                // phpstan thinks auth does not exist.
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
+        $this->app->bind(static function (Application $app): OperationsRepositoryInterface {
+            /** @var OperationsRepository $repository */
+            $repository = app(OperationsRepository::class);
 
-                return $repository;
+            // phpstan thinks auth does not exist.
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 
     /**
@@ -95,19 +88,16 @@ class AccountServiceProvider extends ServiceProvider
      */
     private function registerTasker(): void
     {
-        $this->app->bind(
-            AccountTaskerInterface::class,
-            function (Application $app) {
-                /** @var AccountTaskerInterface $tasker */
-                $tasker = app(AccountTasker::class);
+        $this->app->bind(static function (Application $app): AccountTaskerInterface {
+            /** @var AccountTaskerInterface $tasker */
+            $tasker = app(AccountTasker::class);
 
-                // phpstan thinks auth does not exist.
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $tasker->setUser(auth()->user());
-                }
-
-                return $tasker;
+            // phpstan thinks auth does not exist.
+            if ($app->auth->check()) {
+                $tasker->setUser(auth()->user());
             }
-        );
+
+            return $tasker;
+        });
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * filesystems.php
  * Copyright (c) 2019 james@firefly-iii.org.
@@ -51,47 +52,50 @@ return [
     |
     */
 
-    'disks' => [
-        'local'     => [
+    'disks'   => [
+        'local'             => [
             'driver' => 'local',
             'root'   => storage_path('app'),
         ],
+        'release-notes'     => [
+            'driver' => 'local',
+            'root'   => resource_path('release-notes'),
+        ],
 
         // local storage configuration for upload and export:
-        'upload'    => [
+        'upload'            => [
             'driver' => 'local',
             'root'   => storage_path('upload'),
         ],
-        'export'    => [
+        'export'            => [
             'driver' => 'local',
             'root'   => storage_path('export'),
         ],
 
         // various other paths:
-        'database'  => [
+        'database'          => [
             'driver' => 'local',
             'root'   => storage_path('database'),
         ],
-        'seeds'     => [
+        'seeds'             => [
             'driver' => 'local',
             'root'   => base_path('resources/seeds'),
         ],
-        'stubs'     => [
+        'stubs'             => [
             'driver' => 'local',
             'root'   => base_path('resources/stubs'),
         ],
-        'resources' => [
+        'resources'         => [
             'driver' => 'local',
             'root'   => base_path('resources'),
         ],
 
-        'public' => [
+        'public'            => [
             'driver'     => 'local',
             'root'       => storage_path('app/public'),
             'url'        => env('APP_URL').'/storage',
             'visibility' => 'public',
         ],
-
     ],
 
     /*

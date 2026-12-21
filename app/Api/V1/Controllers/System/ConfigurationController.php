@@ -1,4 +1,5 @@
 <?php
+
 /*
  * ConfigurationController.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -25,41 +26,22 @@ namespace FireflyIII\Api\V1\Controllers\System;
 
 use FireflyIII\Api\V1\Controllers\Controller;
 use FireflyIII\Api\V1\Requests\System\UpdateRequest;
+use FireflyIII\Enums\WebhookDelivery;
+use FireflyIII\Enums\WebhookResponse;
+use FireflyIII\Enums\WebhookTrigger;
 use FireflyIII\Exceptions\FireflyException;
-use FireflyIII\Repositories\User\UserRepositoryInterface;
 use FireflyIII\Support\Binder\EitherConfigKey;
+use FireflyIII\Support\Facades\AppConfiguration;
 use Illuminate\Http\JsonResponse;
-use Log;
-use Psr\Container\ContainerExceptionInterface;
-use Psr\Container\NotFoundExceptionInterface;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Class ConfigurationController
  */
-class ConfigurationController extends Controller
+final class ConfigurationController extends Controller
 {
-    private UserRepositoryInterface $repository;
-
     /**
-     * ConfigurationController constructor.
-     */
-    public function __construct()
-    {
-        parent::__construct();
-        $this->middleware(
-            function ($request, $next) {
-                $this->repository = app(UserRepositoryInterface::class);
-
-                return $next($request);
-            }
-        );
-    }
-
-    /**
-     * This endpoint is documented at:
-     * https://api-docs.firefly-iii.org/#/configuration/getConfiguration
-     *
-     * @return JsonResponse
      * @throws FireflyException
      */
     public function index(): JsonResponse
@@ -69,6 +51,7 @@ class ConfigurationController extends Controller
         } catch (FireflyException $e) {
             Log::error($e->getMessage());
             Log::error($e->getTraceAsString());
+
             throw new FireflyException('200030: Could not load config variables.', 0, $e);
         }
         $staticData = $this->getStaticConfiguration();
@@ -88,35 +71,107 @@ class ConfigurationController extends Controller
             ];
         }
 
-        return response()->json($return);
+        return response()->api($return);
+    }
+
+    /**
+     * This endpoint is documented at:
+     * https://api-docs.firefly-iii.org/?urls.primaryName=2.0.0%20(v1)#/configuration/getSingleConfiguration
+     */
+    public function show(string $configKey): JsonResponse
+    {
+        $dynamic  = $this->getDynamicConfiguration();
+        $shortKey = str_replace('configuration.', '', $configKey);
+        if (str_starts_with($configKey, 'configuration.')) {
+            $data = [
+                'title'    => $configKey,
+                'value'    => $dynamic[$shortKey],
+                'editable' => true,
+            ];
+
+            return response()->api(['data' => $data])->header('Content-Type', self::JSON_CONTENT_TYPE);
+        }
+        if (str_starts_with($configKey, 'webhook.')) {
+            $data = [
+                'title'    => $configKey,
+                'value'    => $this->getWebhookConfiguration($configKey),
+                'editable' => false,
+            ];
+
+            return response()->api(['data' => $data])->header('Content-Type', self::JSON_CONTENT_TYPE);
+        }
+
+        // fallback
+        $data     = [
+            'title'    => $configKey,
+            'value'    => config($shortKey),
+            'editable' => false,
+        ];
+
+        return response()->api(['data' => $data])->header('Content-Type', self::JSON_CONTENT_TYPE);
+    }
+
+    /**
+     * This endpoint is documented at:
+     * https://api-docs.firefly-iii.org/?urls.primaryName=2.0.0%20(v1)#/configuration/setConfiguration
+     *
+     * Update the configuration.
+     *
+     * @throws FireflyException
+     * @throws ValidationException
+     */
+    public function update(UpdateRequest $request, string $name): JsonResponse
+    {
+        $data      = $request->getAll();
+        $shortName = str_replace('configuration.', '', $name);
+
+        AppConfiguration::set($shortName, $data['value']);
+
+        // get updated config:
+        $newConfig = $this->getDynamicConfiguration();
+        $data      = [
+            'title'    => $name,
+            'value'    => $newConfig[$shortName],
+            'editable' => true,
+        ];
+
+        return response()->api(['data' => $data])->header('Content-Type', self::CONTENT_TYPE);
     }
 
     /**
      * Get all config values.
      *
-     * @return array
      * @throws FireflyException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
      */
     private function getDynamicConfiguration(): array
     {
-        $isDemoSite  = app('fireflyconfig')->get('is_demo_site');
-        $updateCheck = app('fireflyconfig')->get('permission_update_check');
-        $lastCheck   = app('fireflyconfig')->get('last_update_check');
-        $singleUser  = app('fireflyconfig')->get('single_user_mode');
+        $isDemoSite            = AppConfiguration::get('is_demo_site', false);
+        $updateCheck           = AppConfiguration::get('permission_update_check', -1);
+        $singleUser            = AppConfiguration::get('single_user_mode', true);
+        $lastCheck             = AppConfiguration::get('last_update_check', 1);
+        $enableExchangeRates   = AppConfiguration::get('enable_exchange_rates', config('cer.enabled'));
+        $useRunningBalance     = AppConfiguration::get('use_running_balance', true);
+        $enableExternalMap     = AppConfiguration::get('enable_external_map', false);
+        $enableExternalRates   = AppConfiguration::get('enable_external_rates', false);
+        $allowWebhooks         = AppConfiguration::get('allow_webhooks', false);
+        $enableBatchProcessing = AppConfiguration::get('enable_batch_processing', true);
+        $validUrlProtocols     = AppConfiguration::get('valid_url_protocols', config('firefly.valid_url_protocols'));
 
         return [
             'is_demo_site'            => $isDemoSite?->data,
-            'permission_update_check' => null === $updateCheck ? null : (int)$updateCheck->data,
-            'last_update_check'       => null === $lastCheck ? null : (int)$lastCheck->data,
+            'permission_update_check' => null === $updateCheck ? null : (int) $updateCheck->data,
             'single_user_mode'        => $singleUser?->data,
+            'last_update_check'       => null === $lastCheck ? null : (int) $lastCheck->data,
+            'enable_exchange_rates'   => $enableExchangeRates?->data,
+            'use_running_balance'     => $useRunningBalance?->data,
+            'enable_external_map'     => $enableExternalMap?->data,
+            'enable_external_rates'   => $enableExternalRates?->data,
+            'allow_webhooks'          => $allowWebhooks?->data,
+            'enable_batch_processing' => $enableBatchProcessing?->data,
+            'valid_url_protocols'     => $validUrlProtocols->data ?? config('firefly.valid_url_protocols'),
         ];
     }
 
-    /**
-     * @return array
-     */
     private function getStaticConfiguration(): array
     {
         $list   = EitherConfigKey::$static;
@@ -128,68 +183,38 @@ class ConfigurationController extends Controller
         return $return;
     }
 
-    /**
-     * This endpoint is documented at:
-     * https://api-docs.firefly-iii.org/#/configuration/getSingleConfiguration
-     *
-     * @param  string  $configKey
-     *
-     * @return JsonResponse
-     * @throws FireflyException
-     */
-    public function show(string $configKey): JsonResponse
+    private function getWebhookConfiguration(string $configKey): array
     {
-        $data     = [];
-        $dynamic  = $this->getDynamicConfiguration();
-        $shortKey = str_replace('configuration.', '', $configKey);
-        if (str_starts_with($configKey, 'configuration.')) {
-            $data = [
-                'title'    => $configKey,
-                'value'    => $dynamic[$shortKey],
-                'editable' => true,
-            ];
+        switch ($configKey) {
+            case 'webhook.triggers':
+                $cases = WebhookTrigger::cases();
+                $data  = [];
+                foreach ($cases as $c) {
+                    $data[$c->name] = $c->value;
+                }
+
+                return $data;
+
+            case 'webhook.responses':
+                $cases = WebhookResponse::cases();
+                $data  = [];
+                foreach ($cases as $c) {
+                    $data[$c->name] = $c->value;
+                }
+
+                return $data;
+
+            case 'webhook.deliveries':
+                $cases = WebhookDelivery::cases();
+                $data  = [];
+                foreach ($cases as $c) {
+                    $data[$c->name] = $c->value;
+                }
+
+                return $data;
+
+            default:
+                throw new FireflyException(sprintf('Unknown webhook configuration key "%s".', $configKey));
         }
-        if (!str_starts_with($configKey, 'configuration.')) {
-            $data = [
-                'title'    => $configKey,
-                'value'    => config($configKey),
-                'editable' => false,
-            ];
-        }
-
-        return response()->json(['data' => $data])->header('Content-Type', self::CONTENT_TYPE);
-    }
-
-    /**
-     * This endpoint is documented at:
-     * https://api-docs.firefly-iii.org/#/configuration/setConfiguration
-     *
-     * Update the configuration.
-     *
-     * @param  UpdateRequest  $request
-     * @param  string  $name
-     *
-     * @return JsonResponse
-     * @throws FireflyException
-     */
-    public function update(UpdateRequest $request, string $name): JsonResponse
-    {
-        if (!$this->repository->hasRole(auth()->user(), 'owner')) {
-            throw new FireflyException('200005: You need the "owner" role to do this.');
-        }
-        $data      = $request->getAll();
-        $shortName = str_replace('configuration.', '', $name);
-
-        app('fireflyconfig')->set($shortName, $data['value']);
-
-        // get updated config:
-        $newConfig = $this->getDynamicConfiguration();
-        $data      = [
-            'title'    => $name,
-            'value'    => $newConfig[$shortName],
-            'editable' => true,
-        ];
-
-        return response()->json(['data' => $data])->header('Content-Type', self::CONTENT_TYPE);
     }
 }

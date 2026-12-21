@@ -24,54 +24,38 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
-use Illuminate\Database\Eloquent\Builder;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Override;
 
 /**
- * Class UserRole
+ * @property int                              $id
+ * @property null|Carbon                      $created_at
+ * @property null|Carbon                      $updated_at
+ * @property null|string                      $deleted_at
+ * @property string                           $title
+ * @property Collection<int, GroupMembership> $groupMemberships
+ * @property null|int                         $group_memberships_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property string|null $deleted_at
- * @property string $title
- * @property-read Collection|GroupMembership[] $groupMemberships
- * @property-read int|null $group_memberships_count
- * @method static Builder|UserRole newModelQuery()
- * @method static Builder|UserRole newQuery()
- * @method static Builder|UserRole query()
- * @method static Builder|UserRole whereCreatedAt($value)
- * @method static Builder|UserRole whereDeletedAt($value)
- * @method static Builder|UserRole whereId($value)
- * @method static Builder|UserRole whereTitle($value)
- * @method static Builder|UserRole whereUpdatedAt($value)
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|UserRole newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|UserRole newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|UserRole query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|UserRole whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|UserRole whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|UserRole whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|UserRole whereTitle($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|UserRole whereUpdatedAt($value)
  */
-class UserRole extends Model
+final class UserRole extends Model
 {
-    public const CHANGE_PIGGY_BANKS  = 'change_piggies';
-    public const CHANGE_REPETITIONS  = 'change_reps';
-    public const CHANGE_RULES        = 'change_rules';
-    public const CHANGE_TRANSACTIONS = 'change_tx';
-    public const FULL                = 'full';
-    public const MANAGE_CURRENCIES   = 'manage_currencies';
-    public const MANAGE_WEBHOOKS     = 'manage_webhooks';
-    public const OWNER               = 'owner';
-    public const READ_ONLY           = 'ro';
-    public const VIEW_REPORTS        = 'view_reports';
+    use ReturnsIntegerIdTrait;
 
-
+    #[Override]
     protected $fillable = ['title'];
 
-    /**
-     * @codeCoverageIgnore
-     *
-     * @return HasMany
-     */
     public function groupMemberships(): HasMany
     {
         return $this->hasMany(GroupMembership::class);

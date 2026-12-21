@@ -29,49 +29,43 @@ use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Repositories\Account\AccountTaskerInterface;
 use FireflyIII\Support\CacheProperties;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Class OperationsController.
  */
-class OperationsController extends Controller
+final class OperationsController extends Controller
 {
     /** @var AccountTaskerInterface Some specific account things. */
     private $tasker;
 
     /**
      * OperationsController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                $this->tasker = app(AccountTaskerInterface::class);
+        $this->middleware(function ($request, $next) {
+            $this->tasker = app(AccountTaskerInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * View of income and expense.
      *
-     * @param  Collection  $accounts
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
      * @return mixed|string
+     *
+     * @throws FireflyException
      */
     public function expenses(Collection $accounts, Carbon $start, Carbon $end)
     {
         // chart properties for cache:
-        $cache = new CacheProperties();
+        $cache           = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty('expense-report');
@@ -79,13 +73,17 @@ class OperationsController extends Controller
         if ($cache->has()) {
             return $cache->get();
         }
-        $report = $this->tasker->getExpenseReport($start, $end, $accounts);
-        $type   = 'expense-entry';
+        $report          = $this->tasker->getExpenseReport($start, $end, $accounts);
+        $type            = 'expense-entry';
+        $incomeTopLength = count($report['accounts']);
+
         try {
-            $result = view('reports.partials.income-expenses', compact('report', 'type'))->render();
+            $result = view('reports.partials.income-expenses', ['report' => $report, 'type' => $type, 'incomeTopLength' => $incomeTopLength])->render();
         } catch (Throwable $e) {
-            Log::debug(sprintf('Could not render reports.partials.income-expense: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            Log::error(sprintf('Could not render reports.partials.income-expense: %s', $e->getMessage()));
+            Log::error($e->getTraceAsString());
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -97,16 +95,12 @@ class OperationsController extends Controller
     /**
      * View of income.
      *
-     * @param  Collection  $accounts
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return string
+     * @throws FireflyException
      */
     public function income(Collection $accounts, Carbon $start, Carbon $end): string
     {
         // chart properties for cache:
-        $cache = new CacheProperties();
+        $cache           = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty('income-report');
@@ -114,13 +108,17 @@ class OperationsController extends Controller
         if ($cache->has()) {
             return $cache->get();
         }
-        $report = $this->tasker->getIncomeReport($start, $end, $accounts);
-        $type   = 'income-entry';
+        $report          = $this->tasker->getIncomeReport($start, $end, $accounts);
+        $type            = 'income-entry';
+        $incomeTopLength = count($report['accounts']);
+
         try {
-            $result = view('reports.partials.income-expenses', compact('report', 'type'))->render();
+            $result = view('reports.partials.income-expenses', ['report' => $report, 'type' => $type, 'incomeTopLength' => $incomeTopLength])->render();
         } catch (Throwable $e) {
-            Log::debug(sprintf('Could not render reports.partials.income-expenses: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            Log::error(sprintf('Could not render reports.partials.income-expenses: %s', $e->getMessage()));
+            Log::error($e->getTraceAsString());
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -132,16 +130,14 @@ class OperationsController extends Controller
     /**
      * Overview of income and expense.
      *
-     * @param  Collection  $accounts
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
      * @return mixed|string
+     *
+     * @throws FireflyException
      */
     public function operations(Collection $accounts, Carbon $start, Carbon $end)
     {
         // chart properties for cache:
-        $cache = new CacheProperties();
+        $cache    = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty('inc-exp-report');
@@ -158,7 +154,7 @@ class OperationsController extends Controller
         /** @var int $currencyId */
         foreach ($keys as $currencyId) {
             $currencyInfo             = $incomes['sums'][$currencyId] ?? $expenses['sums'][$currencyId];
-            $sums[$currencyId]        = $sums[$currencyId] ?? [
+            $sums[$currencyId] ??= [
                 'currency_id'             => $currencyId,
                 'currency_name'           => $currencyInfo['currency_name'],
                 'currency_code'           => $currencyInfo['currency_code'],
@@ -172,10 +168,12 @@ class OperationsController extends Controller
         }
 
         try {
-            $result = view('reports.partials.operations', compact('sums'))->render();
+            $result = view('reports.partials.operations', ['sums' => $sums])->render();
         } catch (Throwable $e) {
-            Log::debug(sprintf('Could not render reports.partials.operations: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            Log::error(sprintf('Could not render reports.partials.operations: %s', $e->getMessage()));
+            Log::error($e->getTraceAsString());
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
         $cache->store($result);

@@ -28,9 +28,5 @@ use Exception;
 
 /**
  * Class NotImplementedException.
- *
- * @codeCoverageIgnore
  */
-class NotImplementedException extends Exception
-{
-}
+final class NotImplementedException extends Exception {}

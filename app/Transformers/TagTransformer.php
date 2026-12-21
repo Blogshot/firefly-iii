@@ -1,4 +1,5 @@
 <?php
+
 /**
  * TagTransformer.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -29,21 +30,18 @@ use FireflyIII\Models\Tag;
 /**
  * Class TagTransformer
  */
-class TagTransformer extends AbstractTransformer
+final class TagTransformer extends AbstractTransformer
 {
     /**
      * Transform a tag.
      *
      * TODO add spent, earned, transferred, etc.
-     *
-     * @param  Tag  $tag
-     *
-     * @return array
      */
     public function transform(Tag $tag): array
     {
-        $date = $tag->date?->toAtomString();
-        /** @var Location $location */
+        $date      = $tag->date?->format('Y-m-d');
+
+        /** @var null|Location $location */
         $location  = $tag->locations()->first();
         $latitude  = null;
         $longitude = null;
@@ -51,11 +49,11 @@ class TagTransformer extends AbstractTransformer
         if (null !== $location) {
             $latitude  = $location->latitude;
             $longitude = $location->longitude;
-            $zoomLevel = (int)$location->zoom_level;
+            $zoomLevel = (int) $location->zoom_level;
         }
 
         return [
-            'id'          => (int)$tag->id,
+            'id'          => $tag->id,
             'created_at'  => $tag->created_at->toAtomString(),
             'updated_at'  => $tag->updated_at->toAtomString(),
             'tag'         => $tag->tag,
@@ -64,12 +62,7 @@ class TagTransformer extends AbstractTransformer
             'longitude'   => $longitude,
             'latitude'    => $latitude,
             'zoom_level'  => $zoomLevel,
-            'links'       => [
-                [
-                    'rel' => 'self',
-                    'uri' => '/tags/'.$tag->id,
-                ],
-            ],
+            'links'       => [['rel' => 'self', 'uri' => '/tags/'.$tag->id]],
         ];
     }
 }

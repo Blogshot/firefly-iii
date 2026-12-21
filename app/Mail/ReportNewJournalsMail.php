@@ -23,6 +23,7 @@ declare(strict_types=1);
 
 namespace FireflyIII\Mail;
 
+use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\TransactionGroup;
 use FireflyIII\Transformers\TransactionGroupTransformer;
 use Illuminate\Bus\Queueable;
@@ -34,41 +35,38 @@ use Illuminate\Support\Collection;
  * Class ReportNewJournalsMail.
  *
  * Sends a list of newly created journals to the user.
- *
- * @codeCoverageIgnore
  */
-class ReportNewJournalsMail extends Mailable
+final class ReportNewJournalsMail extends Mailable
 {
     use Queueable;
     use SerializesModels;
 
-    public Collection $groups;
-    public array      $transformed;
+    public array $transformed;
 
     /**
      * ConfirmEmailChangeMail constructor.
-     *
-     * @param  Collection  $groups
      */
-    public function __construct(Collection $groups)
-    {
-        $this->groups = $groups;
-    }
+    public function __construct(
+        public Collection $groups,
+    ) {}
 
     /**
      * Build the message.
      *
      * @return $this
+     *
+     * @throws FireflyException
      */
     public function build(): self
     {
         $this->transform();
 
-        return $this
-            ->markdown('emails.report-new-journals')
-            ->subject((string)trans_choice('email.new_journals_subject', $this->groups->count()));
+        return $this->markdown('emails.report-new-journals')->subject(trans_choice('email.new_journals_subject', $this->groups->count()));
     }
 
+    /**
+     * @throws FireflyException
+     */
     private function transform(): void
     {
         /** @var TransactionGroupTransformer $transformer */

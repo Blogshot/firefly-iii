@@ -23,39 +23,34 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers\Admin;
 
-use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Middleware\IsDemoUser;
 use FireflyIII\Http\Requests\ConfigurationRequest;
+use FireflyIII\Support\Facades\AppConfiguration;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Log;
-use Psr\Container\ContainerExceptionInterface;
-use Psr\Container\NotFoundExceptionInterface;
 
 /**
  * Class ConfigurationController.
  */
-class ConfigurationController extends Controller
+final class ConfigurationController extends Controller
 {
     /**
      * ConfigurationController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            static function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.administration'));
-                app('view')->share('mainTitleIcon', 'fa-hand-spock-o');
+        $this->middleware(static function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.system_settings'));
+            app('view')->share('mainTitleIcon', 'bi-cpu');
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
         $this->middleware(IsDemoUser::class)->except(['index']);
     }
 
@@ -63,35 +58,48 @@ class ConfigurationController extends Controller
      * Show configuration index.
      *
      * @return Factory|View
-     * @throws FireflyException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
      */
-    public function index()
+    public function index(): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle     = (string)trans('firefly.instance_configuration');
-        $subTitleIcon = 'fa-wrench';
+        $subTitle               = (string) trans('firefly.instance_configuration');
+        $subTitleIcon           = 'bi-wrench';
 
         Log::channel('audit')->info('User visits admin config index.');
 
         // all available configuration and their default value in case
         // they don't exist yet.
-        $singleUserMode = app('fireflyconfig')->get('single_user_mode', config('firefly.configuration.single_user_mode'))->data;
-        $isDemoSite     = app('fireflyconfig')->get('is_demo_site', config('firefly.configuration.is_demo_site'))->data;
-        $siteOwner      = config('firefly.site_owner');
+        $singleUserMode         = AppConfiguration::get('single_user_mode', config('firefly.configuration.single_user_mode'))->data;
+        $isDemoSite             = AppConfiguration::get('is_demo_site', config('firefly.configuration.is_demo_site'))->data;
+        $siteOwner              = config('firefly.site_owner');
 
-        return view(
-            'admin.configuration.index',
-            compact('subTitle', 'subTitleIcon', 'singleUserMode', 'isDemoSite', 'siteOwner')
-        );
+        $enableExchangeRates    = AppConfiguration::get('enable_exchange_rates', config('cer.enabled'))->data;
+        $useRunningBalance      = AppConfiguration::get('use_running_balance', config('firefly.feature_flags.running_balance_column'))->data;
+        $enableExternalMap      = AppConfiguration::get('enable_external_map', config('firefly.enable_external_map'))->data;
+        $enableExternalRates    = AppConfiguration::get('enable_external_rates', config('cer.download_enabled'))->data;
+        $allowWebhooks          = AppConfiguration::get('allow_webhooks', config('firefly.allow_webhooks'))->data;
+        $enableBatchProcessing  = AppConfiguration::get('enable_batch_processing', true)->data;
+        $validUrlProtocols      = AppConfiguration::get('valid_url_protocols', config('firefly.valid_url_protocols'))->data;
+        $enableExpressionEngine = AppConfiguration::get('enable_expression_engine', false)->data;
+
+        return view('settings.configuration.index', [
+            'subTitle'               => $subTitle,
+            'subTitleIcon'           => $subTitleIcon,
+            'singleUserMode'         => $singleUserMode,
+            'isDemoSite'             => $isDemoSite,
+            'enableExpressionEngine' => $enableExpressionEngine,
+            'siteOwner'              => $siteOwner,
+            'enableExchangeRates'    => $enableExchangeRates,
+            'useRunningBalance'      => $useRunningBalance,
+            'enableExternalMap'      => $enableExternalMap,
+            'enableExternalRates'    => $enableExternalRates,
+            'allowWebhooks'          => $allowWebhooks,
+            'enableBatchProcessing'  => $enableBatchProcessing,
+            'validUrlProtocols'      => $validUrlProtocols,
+        ]);
     }
 
     /**
      * Store new configuration values.
-     *
-     * @param  ConfigurationRequest  $request
-     *
-     * @return RedirectResponse
      */
     public function postIndex(ConfigurationRequest $request): RedirectResponse
     {
@@ -101,13 +109,24 @@ class ConfigurationController extends Controller
         Log::channel('audit')->info('User updates global configuration.', $data);
 
         // store config values
-        app('fireflyconfig')->set('single_user_mode', $data['single_user_mode']);
-        app('fireflyconfig')->set('is_demo_site', $data['is_demo_site']);
+        AppConfiguration::set('single_user_mode', $data['single_user_mode']);
+
+        AppConfiguration::set('enable_exchange_rates', $data['enable_exchange_rates']);
+        AppConfiguration::set('use_running_balance', $data['use_running_balance']);
+
+        AppConfiguration::set('enable_external_map', $data['enable_external_map']);
+        AppConfiguration::set('enable_external_rates', $data['enable_external_rates']);
+        AppConfiguration::set('allow_webhooks', $data['allow_webhooks']);
+        AppConfiguration::set('enable_batch_processing', $data['enable_batch_processing']);
+
+        AppConfiguration::set('valid_url_protocols', $data['valid_url_protocols']);
+        AppConfiguration::set('is_demo_site', $data['is_demo_site']);
+        AppConfiguration::set('enable_expression_engine', $data['enable_expression_engine']);
 
         // flash message
-        session()->flash('success', (string)trans('firefly.configuration_updated'));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.configuration_updated'));
+        Preferences::mark();
 
-        return redirect()->route('admin.configuration.index');
+        return redirect()->route('settings.configuration.index');
     }
 }

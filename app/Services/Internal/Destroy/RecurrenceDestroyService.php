@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RecurrenceDestroyService.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -27,35 +28,18 @@ use FireflyIII\Models\Recurrence;
 use FireflyIII\Models\RecurrenceTransaction;
 
 /**
- * @codeCoverageIgnore
  * Class RecurrenceDestroyService
  */
-class RecurrenceDestroyService
+final class RecurrenceDestroyService
 {
     /**
-     * Delete recurrence by ID
-     *
-     * @param  int  $recurrenceId
-     */
-    public function destroyById(int $recurrenceId): void
-    {
-        $recurrence = Recurrence::find($recurrenceId);
-        if (null === $recurrence) {
-            return;
-        }
-        $this->destroy($recurrence);
-    }
-
-    /**
      * Delete recurrence.
-     *
-     * @param  Recurrence  $recurrence
-     *
      */
     public function destroy(Recurrence $recurrence): void
     {
         // delete all meta data
         $recurrence->recurrenceMeta()->delete();
+
         // delete all transactions.
         /** @var RecurrenceTransaction $transaction */
         foreach ($recurrence->recurrenceTransactions as $transaction) {
@@ -67,5 +51,17 @@ class RecurrenceDestroyService
 
         // delete recurrence
         $recurrence->delete();
+    }
+
+    /**
+     * Delete recurrence by ID
+     */
+    public function destroyById(int $recurrenceId): void
+    {
+        $recurrence = Recurrence::find($recurrenceId);
+        if (null === $recurrence) {
+            return;
+        }
+        $this->destroy($recurrence);
     }
 }

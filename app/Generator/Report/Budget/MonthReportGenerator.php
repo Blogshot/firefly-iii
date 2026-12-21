@@ -24,57 +24,45 @@ declare(strict_types=1);
 namespace FireflyIII\Generator\Report\Budget;
 
 use Carbon\Carbon;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Generator\Report\ReportGeneratorInterface;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
-use FireflyIII\Models\TransactionType;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Throwable;
 
 /**
  * Class MonthReportGenerator.
  * TODO include info about tags.
- *
- * @codeCoverageIgnore
  */
 class MonthReportGenerator implements ReportGeneratorInterface
 {
     private Collection $accounts;
     private Collection $budgets;
-    private Carbon     $end;
-    private array      $expenses;
-    private Carbon     $start;
-
-    /**
-     * MonthReportGenerator constructor.
-     */
-    public function __construct()
-    {
-        $this->expenses = [];
-    }
+    private Carbon $end;
+    private array $expenses = [];
+    private Carbon $start;
 
     /**
      * Generates the report.
      *
-     * @return string
+     * @throws FireflyException
      */
+    #[Override]
     public function generate(): string
     {
         $accountIds = implode(',', $this->accounts->pluck('id')->toArray());
         $budgetIds  = implode(',', $this->budgets->pluck('id')->toArray());
+
         try {
-            $result = view(
-                'reports.budget.month',
-                compact('accountIds', 'budgetIds')
-            )
-                ->with('start', $this->start)->with('end', $this->end)
-                ->with('budgets', $this->budgets)
-                ->with('accounts', $this->accounts)
-                ->render();
+            $result = view('reports.budget.month', ['accountIds' => $accountIds, 'budgetIds' => $budgetIds])->with('start', $this->start)->with('end', $this->end)->with('budgets', $this->budgets)->with('accounts', $this->accounts)->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.account.report: %s', $e->getMessage()));
+            Log::error($e->getTraceAsString());
             $result = sprintf('Could not render report view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 
@@ -82,12 +70,31 @@ class MonthReportGenerator implements ReportGeneratorInterface
     }
 
     /**
-     * Unused category setter.
-     *
-     * @param  Collection  $categories
-     *
-     * @return ReportGeneratorInterface
+     * Set the involved accounts.
      */
+    #[Override]
+    public function setAccounts(Collection $accounts): ReportGeneratorInterface
+    {
+        $this->accounts = $accounts;
+
+        return $this;
+    }
+
+    /**
+     * Set the involved budgets.
+     */
+    #[Override]
+    public function setBudgets(Collection $budgets): ReportGeneratorInterface
+    {
+        $this->budgets = $budgets;
+
+        return $this;
+    }
+
+    /**
+     * Unused category setter.
+     */
+    #[Override]
     public function setCategories(Collection $categories): ReportGeneratorInterface
     {
         return $this;
@@ -95,11 +102,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the end date of the report.
-     *
-     * @param  Carbon  $date
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setEndDate(Carbon $date): ReportGeneratorInterface
     {
         $this->end = $date;
@@ -109,11 +113,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Unused expense setter.
-     *
-     * @param  Collection  $expense
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setExpense(Collection $expense): ReportGeneratorInterface
     {
         return $this;
@@ -121,11 +122,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the start date of the report.
-     *
-     * @param  Carbon  $date
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setStartDate(Carbon $date): ReportGeneratorInterface
     {
         $this->start = $date;
@@ -135,11 +133,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Unused tags setter.
-     *
-     * @param  Collection  $tags
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setTags(Collection $tags): ReportGeneratorInterface
     {
         return $this;
@@ -147,8 +142,6 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Get the expenses.
-     *
-     * @return array
      */
     protected function getExpenses(): array
     {
@@ -159,44 +152,12 @@ class MonthReportGenerator implements ReportGeneratorInterface
         }
 
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setAccounts($this->accounts)->setRange($this->start, $this->end)
-                  ->setTypes([TransactionType::WITHDRAWAL])
-                  ->withAccountInformation()
-                  ->withBudgetInformation()
-                  ->setBudgets($this->budgets);
+        $collector      = app(GroupCollectorInterface::class);
+        $collector->setAccounts($this->accounts)->setRange($this->start, $this->end)->setTypes([TransactionTypeEnum::WITHDRAWAL->value])->withAccountInformation()->withBudgetInformation()->setBudgets($this->budgets);
 
         $journals       = $collector->getExtractedJournals();
         $this->expenses = $journals;
 
         return $journals;
-    }
-
-    /**
-     * Set the involved budgets.
-     *
-     * @param  Collection  $budgets
-     *
-     * @return ReportGeneratorInterface
-     */
-    public function setBudgets(Collection $budgets): ReportGeneratorInterface
-    {
-        $this->budgets = $budgets;
-
-        return $this;
-    }
-
-    /**
-     * Set the involved accounts.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return ReportGeneratorInterface
-     */
-    public function setAccounts(Collection $accounts): ReportGeneratorInterface
-    {
-        $this->accounts = $accounts;
-
-        return $this;
     }
 }

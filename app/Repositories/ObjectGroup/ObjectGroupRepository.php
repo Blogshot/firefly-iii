@@ -24,26 +24,28 @@ declare(strict_types=1);
 
 namespace FireflyIII\Repositories\ObjectGroup;
 
-use DB;
+use FireflyIII\Models\Account;
 use FireflyIII\Models\ObjectGroup;
 use FireflyIII\Models\PiggyBank;
-use FireflyIII\User;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class ObjectGroupRepository
  */
-class ObjectGroupRepository implements ObjectGroupRepositoryInterface
+final class ObjectGroupRepository implements ObjectGroupRepositoryInterface, UserGroupInterface
 {
-    private User $user;
+    use UserGroupTrait;
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function deleteAll(): void
     {
         $all = $this->get();
+
         /** @var ObjectGroup $group */
         foreach ($all as $group) {
             $group->piggyBanks()->sync([]);
@@ -52,23 +54,11 @@ class ObjectGroupRepository implements ObjectGroupRepositoryInterface
         }
     }
 
-    /**
-     * @inheritDoc
-     */
-    public function get(): Collection
-    {
-        return $this->user->objectGroups()
-                          ->with(['piggyBanks', 'bills'])
-                          ->orderBy('order', 'ASC')
-                          ->orderBy('title', 'ASC')->get();
-    }
-
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function deleteEmpty(): void
     {
         $all = $this->get();
+
         /** @var ObjectGroup $group */
         foreach ($all as $group) {
             $count = DB::table('object_groupables')->where('object_groupables.object_group_id', $group->id)->count();
@@ -78,12 +68,11 @@ class ObjectGroupRepository implements ObjectGroupRepositoryInterface
         }
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function destroy(ObjectGroup $objectGroup): void
     {
         $list = $objectGroup->piggyBanks;
+
         /** @var PiggyBank $piggy */
         foreach ($list as $piggy) {
             $piggy->objectGroups()->sync([]);
@@ -92,49 +81,94 @@ class ObjectGroupRepository implements ObjectGroupRepositoryInterface
         $objectGroup->delete();
     }
 
-    /**
-     * @inheritDoc
-     */
+    public function find(int $id): ?ObjectGroup
+    {
+        $id = clamp($id, 0, 2_147_483_647);
+
+        /** @var null|ObjectGroup */
+        return $this->userGroup->objectGroups()->find($id);
+    }
+
+    #[Override]
+    public function get(): Collection
+    {
+        return $this->user->objectGroups()
+            ->with(['piggyBanks', 'bills', 'accounts', 'categories'])
+            ->orderBy('order', 'ASC')
+            ->orderBy('title', 'ASC')
+            ->get()
+        ;
+    }
+
+    #[Override]
     public function getBills(ObjectGroup $objectGroup): Collection
     {
         return $objectGroup->bills;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function getPiggyBanks(ObjectGroup $objectGroup): Collection
     {
         return $objectGroup->piggyBanks;
     }
 
-    /**
-     * @inheritDoc
-     */
+    public function groupGet(?string $containsObject = null): Collection
+    {
+        $set = $this->userGroup->objectGroups()
+            ->distinct()
+            ->with(['piggyBanks', 'bills', 'accounts', 'categories'])
+            ->orderBy('order', 'ASC')
+            ->orderBy('title', 'ASC')
+        ;
+        if (null !== $containsObject) {
+            $set->leftJoin('object_groupables', 'object_groups.id', '=', 'object_groupables.object_group_id');
+
+            switch ($containsObject) {
+                case 'Account':
+                    $set->where('object_groupables.object_groupable_type', Account::class);
+
+                    break;
+            }
+        }
+
+        return $set->get(['object_groups.*']);
+    }
+
+    #[Override]
+    public function groupSearch(string $query, int $limit): Collection
+    {
+        $dbQuery = $this->userGroup->objectGroups()->orderBy('order', 'ASC')->orderBy('title', 'ASC');
+        if ('' !== $query) {
+            // split query on spaces just in case:
+            $parts = explode(' ', $query);
+            foreach ($parts as $part) {
+                $search = sprintf('%%%s%%', $part);
+                $dbQuery->whereLike('title', $search);
+            }
+        }
+
+        return $dbQuery->take($limit)->get(['object_groups.*']);
+    }
+
+    #[Override]
     public function resetOrder(): void
     {
         Log::debug('Now in resetOrder');
         $list  = $this->get();
         $index = 1;
+
         /** @var ObjectGroup $objectGroup */
         foreach ($list as $objectGroup) {
-            if ($index !== (int)$objectGroup->order) {
-                Log::debug(
-                    sprintf('objectGroup #%d ("%s"): order should %d be but is %d.', $objectGroup->id, $objectGroup->title, $index, $objectGroup->order)
-                );
+            if ($index !== $objectGroup->order) {
+                Log::debug(sprintf('objectGroup #%d ("%s"): order should %d be but is %d.', $objectGroup->id, $objectGroup->title, $index, $objectGroup->order));
                 $objectGroup->order = $index;
                 $objectGroup->save();
             }
-            $index++;
+            ++$index;
         }
     }
 
-    /**
-     * @param  string  $query
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
+    #[Override]
     public function search(string $query, int $limit): Collection
     {
         $dbQuery = $this->user->objectGroups()->orderBy('order', 'ASC')->orderBy('title', 'ASC');
@@ -143,24 +177,47 @@ class ObjectGroupRepository implements ObjectGroupRepositoryInterface
             $parts = explode(' ', $query);
             foreach ($parts as $part) {
                 $search = sprintf('%%%s%%', $part);
-                $dbQuery->where('title', 'LIKE', $search);
+                $dbQuery->whereLike('title', $search);
             }
         }
 
         return $dbQuery->take($limit)->get(['object_groups.*']);
     }
 
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
+    #[Override]
+    public function setOrder(ObjectGroup $objectGroup, int $newOrder): ObjectGroup
     {
-        $this->user = $user;
+        $oldOrder = $objectGroup->order;
+
+        if ($newOrder > $oldOrder) {
+            $this->user->objectGroups()
+                ->where('object_groups.order', '<=', $newOrder)
+                ->where('object_groups.order', '>', $oldOrder)
+                ->where('object_groups.id', '!=', $objectGroup->id)
+                ->decrement('object_groups.order')
+            ;
+
+            $objectGroup->order = $newOrder;
+            $objectGroup->save();
+        }
+        if ($newOrder < $oldOrder) {
+            $this->user->objectGroups()
+                ->where('object_groups.order', '>=', $newOrder)
+                ->where('object_groups.order', '<', $oldOrder)
+                ->where('object_groups.id', '!=', $objectGroup->id)
+                ->increment('object_groups.order')
+            ;
+
+            $objectGroup->order = $newOrder;
+            $objectGroup->save();
+        }
+
+        Log::debug(sprintf('Objectgroup #%d order is now %d', $objectGroup->id, $newOrder));
+
+        return $objectGroup;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function update(ObjectGroup $objectGroup, array $data): ObjectGroup
     {
         if (array_key_exists('title', $data)) {
@@ -168,39 +225,10 @@ class ObjectGroupRepository implements ObjectGroupRepositoryInterface
         }
 
         if (array_key_exists('order', $data)) {
-            $this->setOrder($objectGroup, (int)$data['order']);
+            $this->setOrder($objectGroup, (int) $data['order']);
         }
 
         $objectGroup->save();
-
-        return $objectGroup;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function setOrder(ObjectGroup $objectGroup, int $newOrder): ObjectGroup
-    {
-        $oldOrder = (int)$objectGroup->order;
-
-        if ($newOrder > $oldOrder) {
-            $this->user->objectGroups()->where('object_groups.order', '<=', $newOrder)->where('object_groups.order', '>', $oldOrder)
-                       ->where('object_groups.id', '!=', $objectGroup->id)
-                       ->decrement('object_groups.order');
-
-            $objectGroup->order = $newOrder;
-            $objectGroup->save();
-        }
-        if ($newOrder < $oldOrder) {
-            $this->user->objectGroups()->where('object_groups.order', '>=', $newOrder)->where('object_groups.order', '<', $oldOrder)
-                       ->where('object_groups.id', '!=', $objectGroup->id)
-                       ->increment('object_groups.order');
-
-            $objectGroup->order = $newOrder;
-            $objectGroup->save();
-        }
-
-        Log::debug(sprintf('Objectgroup #%d order is now %d', $objectGroup->id, $newOrder));
 
         return $objectGroup;
     }

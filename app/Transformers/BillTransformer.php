@@ -1,4 +1,5 @@
 <?php
+
 /**
  * BillTransformer.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,284 +24,80 @@ declare(strict_types=1);
 
 namespace FireflyIII\Transformers;
 
-use Carbon\Carbon;
-use Carbon\CarbonInterface;
 use FireflyIII\Models\Bill;
-use FireflyIII\Models\ObjectGroup;
-use FireflyIII\Models\TransactionJournal;
-use FireflyIII\Repositories\Bill\BillRepositoryInterface;
-use Illuminate\Support\Collection;
+use FireflyIII\Models\TransactionCurrency;
+use FireflyIII\Support\Facades\Amount;
 
 /**
  * Class BillTransformer
  */
-class BillTransformer extends AbstractTransformer
+final class BillTransformer extends AbstractTransformer
 {
-    /** @var BillRepositoryInterface */
-    private $repository;
+    private readonly TransactionCurrency $primary;
 
     /**
      * BillTransformer constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
-        $this->repository = app(BillRepositoryInterface::class);
+        $this->primary = Amount::getPrimaryCurrency();
     }
 
     /**
      * Transform the bill.
-     *
-     * @param  Bill  $bill
-     *
-     * @return array
      */
     public function transform(Bill $bill): array
     {
-        $paidData = $this->paidData($bill);
-        $payDates = $this->payDates($bill);
-
         $currency = $bill->transactionCurrency;
-        $notes    = $this->repository->getNoteText($bill);
-        $notes    = '' === $notes ? null : $notes;
-        $this->repository->setUser($bill->user);
-
-        $objectGroupId    = null;
-        $objectGroupOrder = null;
-        $objectGroupTitle = null;
-        /** @var ObjectGroup $objectGroup */
-        $objectGroup = $bill->objectGroups->first();
-        if (null !== $objectGroup) {
-            $objectGroupId    = (int)$objectGroup->id;
-            $objectGroupOrder = (int)$objectGroup->order;
-            $objectGroupTitle = $objectGroup->title;
-        }
-
-        $paidDataFormatted = [];
-        $payDatesFormatted = [];
-        foreach ($paidData['paid_dates'] as $object) {
-            $object['date']      = Carbon::createFromFormat('!Y-m-d', $object['date'], config('app.timezone'))->toAtomString();
-            $paidDataFormatted[] = $object;
-        }
-
-        foreach ($payDates as $string) {
-            $payDatesFormatted[] = Carbon::createFromFormat('!Y-m-d', $string, config('app.timezone'))->toAtomString();
-        }
-        $nextExpectedMatch = null;
-        if (null !== $paidData['next_expected_match']) {
-            $nextExpectedMatch = Carbon::createFromFormat('!Y-m-d', $paidData['next_expected_match'], config('app.timezone'))->toAtomString();
-        }
-
-        $nextExpectedMatchDiff = trans('firefly.not_expected_period');
-        // converting back and forth is bad code but OK.
-        $temp = new Carbon($nextExpectedMatch);
-        if ($temp->isToday()) {
-            $nextExpectedMatchDiff = trans('firefly.today');
-        }
-
-        $current = $payDatesFormatted[0] ?? null;
-        if (null !== $current && !$temp->isToday()) {
-            $temp2                 = Carbon::createFromFormat('Y-m-d\TH:i:sP', $current);
-            $nextExpectedMatchDiff = $temp2->diffForHumans(today(), CarbonInterface::DIFF_RELATIVE_TO_NOW);
-        }
-        unset($temp, $temp2);
 
         return [
-            'id'                       => (int)$bill->id,
-            'created_at'               => $bill->created_at->toAtomString(),
-            'updated_at'               => $bill->updated_at->toAtomString(),
-            'currency_id'              => (string)$bill->transaction_currency_id,
-            'currency_code'            => $currency->code,
-            'currency_symbol'          => $currency->symbol,
-            'currency_decimal_places'  => (int)$currency->decimal_places,
-            'name'                     => $bill->name,
-            'amount_min'               => app('steam')->bcround($bill->amount_min, $currency->decimal_places),
-            'amount_max'               => app('steam')->bcround($bill->amount_max, $currency->decimal_places),
-            'date'                     => $bill->date->toAtomString(),
-            'end_date'                 => $bill->end_date?->toAtomString(),
-            'extension_date'           => $bill->extension_date?->toAtomString(),
-            'repeat_freq'              => $bill->repeat_freq,
-            'skip'                     => (int)$bill->skip,
-            'active'                   => $bill->active,
-            'order'                    => (int)$bill->order,
-            'notes'                    => $notes,
-            'object_group_id'          => $objectGroupId ? (string)$objectGroupId : null,
-            'object_group_order'       => $objectGroupOrder,
-            'object_group_title'       => $objectGroupTitle,
+            'id'                              => $bill->id,
+            'created_at'                      => $bill->created_at->toAtomString(),
+            'updated_at'                      => $bill->updated_at->toAtomString(),
+            'name'                            => $bill->name,
 
-            // these fields need work:
-            'next_expected_match'      => $nextExpectedMatch,
-            'next_expected_match_diff' => $nextExpectedMatchDiff,
-            'pay_dates'                => $payDatesFormatted,
-            'paid_dates'               => $paidDataFormatted,
-            'links'                    => [
-                [
-                    'rel' => 'self',
-                    'uri' => '/bills/'.$bill->id,
-                ],
-            ],
+            // currencies according to 6.3.0
+            'object_has_currency_setting'     => true,
+            'currency_id'                     => (string) $bill->transaction_currency_id,
+            'currency_name'                   => $currency->name,
+            'currency_code'                   => $currency->code,
+            'currency_symbol'                 => $currency->symbol,
+            'currency_decimal_places'         => $currency->decimal_places,
+
+            'primary_currency_id'             => (string) $this->primary->id,
+            'primary_currency_name'           => $this->primary->name,
+            'primary_currency_code'           => $this->primary->code,
+            'primary_currency_symbol'         => $this->primary->symbol,
+            'primary_currency_decimal_places' => $this->primary->decimal_places,
+
+            // amounts according to 6.3.0
+            'amount_min'                      => $bill->amounts['amount_min'],
+            'pc_amount_min'                   => $bill->amounts['pc_amount_min'],
+
+            'amount_max'                      => $bill->amounts['amount_max'],
+            'pc_amount_max'                   => $bill->amounts['pc_amount_max'],
+
+            'amount_avg'                      => $bill->amounts['average'],
+            'pc_amount_avg'                   => $bill->amounts['pc_average'],
+
+            'date'                            => $bill->date->toAtomString(),
+            'end_date'                        => $bill->end_date?->toAtomString(),
+            'extension_date'                  => $bill->extension_date?->toAtomString(),
+            'repeat_freq'                     => $bill->repeat_freq,
+            'skip'                            => $bill->skip,
+            'active'                          => $bill->active,
+            'order'                           => $bill->order,
+            'notes'                           => $bill->meta['notes'],
+            'object_group_id'                 => $bill->meta['object_group_id'],
+            'object_group_order'              => $bill->meta['object_group_order'],
+            'object_group_title'              => $bill->meta['object_group_title'],
+
+            'paid_dates'                      => $bill->meta['paid_dates'],
+            'pay_dates'                       => $bill->meta['pay_dates'],
+            'next_expected_match'             => $bill->meta['nem']?->toAtomString(),
+            'next_expected_match_diff'        => $bill->meta['nem_diff'],
+
+            'links'                           => [['rel' => 'self', 'uri' => '/bills/'.$bill->id]],
         ];
-    }
-
-    /**
-     * Get the data the bill was paid and predict the next expected match.
-     *
-     * @param  Bill  $bill
-     *
-     * @return array
-     */
-    protected function paidData(Bill $bill): array
-    {
-        //Log::debug(sprintf('Now in paidData for bill #%d', $bill->id));
-        if (null === $this->parameters->get('start') || null === $this->parameters->get('end')) {
-            //  Log::debug('parameters are NULL, return empty array');
-
-            return [
-                'paid_dates'          => [],
-                'next_expected_match' => null,
-            ];
-        }
-        //Log::debug(sprintf('Parameters are start:%s end:%s', $this->parameters->get('start')->format('Y-m-d'), $this->parameters->get('end')->format('Y-m-d')));
-
-        /*
-         *  Get from database when bill was paid.
-         */
-        $set = $this->repository->getPaidDatesInRange($bill, $this->parameters->get('start'), $this->parameters->get('end'));
-        //Log::debug(sprintf('Count %d entries in getPaidDatesInRange()', $set->count()));
-
-        /*
-         * Grab from array the most recent payment. If none exist, fall back to the start date and pretend *that* was the last paid date.
-         */
-        //Log::debug(sprintf('Grab last paid date from function, return %s if it comes up with nothing.', $this->parameters->get('start')->format('Y-m-d')));
-        $lastPaidDate = $this->lastPaidDate($set, $this->parameters->get('start'));
-        //Log::debug(sprintf('Result of lastPaidDate is %s', $lastPaidDate->format('Y-m-d')));
-
-        /*
-         * The next expected match (nextMatch) is, initially, the bill's date.
-         */
-        $nextMatch = clone $bill->date;
-        //Log::debug(sprintf('Next match is %s (bill->date)', $nextMatch->format('Y-m-d')));
-        while ($nextMatch < $lastPaidDate) {
-            /*
-             * As long as this date is smaller than the last time the bill was paid, keep jumping ahead.
-             * For example: 1 jan, 1 feb, etc.
-             */
-            //Log::debug(sprintf('next match %s < last paid date %s, so add one period.', $nextMatch->format('Y-m-d'), $lastPaidDate->format('Y-m-d')));
-            $nextMatch = app('navigation')->addPeriod($nextMatch, $bill->repeat_freq, $bill->skip);
-            //Log::debug(sprintf('Next match is now %s.', $nextMatch->format('Y-m-d')));
-        }
-        if ($nextMatch->isSameDay($lastPaidDate)) {
-            /*
-             * Add another period because its the same day as the last paid date.
-             */
-            //Log::debug('Because the last paid date was on the same day as our next expected match, add another day.');
-            $nextMatch = app('navigation')->addPeriod($nextMatch, $bill->repeat_freq, $bill->skip);
-        }
-        /*
-         * At this point the "next match" is exactly after the last time the bill was paid.
-         */
-        $result = [];
-        foreach ($set as $entry) {
-            $result[] = [
-                'transaction_group_id'   => (int)$entry->transaction_group_id,
-                'transaction_journal_id' => (int)$entry->id,
-                'date'                   => $entry->date->format('Y-m-d'),
-            ];
-        }
-
-        //Log::debug('Result', $result);
-
-        return [
-            'paid_dates'          => $result,
-            'next_expected_match' => $nextMatch->format('Y-m-d'),
-        ];
-    }
-
-    /**
-     * Returns the latest date in the set, or start when set is empty.
-     *
-     * @param  Collection  $dates
-     * @param  Carbon  $default
-     *
-     * @return Carbon
-     */
-    protected function lastPaidDate(Collection $dates, Carbon $default): Carbon
-    {
-        if (0 === $dates->count()) {
-            return $default;
-        }
-        $latest = $dates->first()->date;
-        /** @var TransactionJournal $journal */
-        foreach ($dates as $journal) {
-            if ($journal->date->gte($latest)) {
-                $latest = $journal->date;
-            }
-        }
-
-        return $latest;
-    }
-
-    /**
-     * @param  Bill  $bill
-     *
-     * @return array
-     */
-    protected function payDates(Bill $bill): array
-    {
-        //Log::debug(sprintf('Now in payDates() for bill #%d', $bill->id));
-        if (null === $this->parameters->get('start') || null === $this->parameters->get('end')) {
-            //Log::debug('No start or end date, give empty array.');
-
-            return [];
-        }
-        $set          = new Collection();
-        $currentStart = clone $this->parameters->get('start');
-        $loop         = 0;
-        while ($currentStart <= $this->parameters->get('end')) {
-            $nextExpectedMatch = $this->nextDateMatch($bill, $currentStart);
-            // If nextExpectedMatch is after end, we continue:
-            if ($nextExpectedMatch > $this->parameters->get('end')) {
-                break;
-            }
-            // add to set
-            $set->push(clone $nextExpectedMatch);
-            $nextExpectedMatch->addDay();
-            $currentStart = clone $nextExpectedMatch;
-            $loop++;
-            if ($loop > 4) {
-                break;
-            }
-        }
-        $simple = $set->map(
-            static function (Carbon $date) {
-                return $date->format('Y-m-d');
-            }
-        );
-
-        return $simple->toArray();
-    }
-
-    /**
-     * Given a bill and a date, this method will tell you at which moment this bill expects its next
-     * transaction. Whether or not it is there already, is not relevant.
-     *
-     * @param  Bill  $bill
-     * @param  Carbon  $date
-     *
-     * @return Carbon
-     */
-    protected function nextDateMatch(Bill $bill, Carbon $date): Carbon
-    {
-        //Log::debug(sprintf('Now in nextDateMatch(%d, %s)', $bill->id, $date->format('Y-m-d')));
-        $start = clone $bill->date;
-        //Log::debug(sprintf('Bill start date is %s', $start->format('Y-m-d')));
-        while ($start < $date) {
-            $start = app('navigation')->addPeriod($start, $bill->repeat_freq, $bill->skip);
-        }
-
-        //Log::debug(sprintf('End of loop, bill start date is now %s', $start->format('Y-m-d')));
-
-        return $start;
     }
 }

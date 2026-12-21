@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AttachmentUpdateRequest.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -30,18 +31,16 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * Class UpdateRequest
- *
- * @codeCoverageIgnore
  */
-class UpdateRequest extends FormRequest
+final class UpdateRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
@@ -58,25 +57,18 @@ class UpdateRequest extends FormRequest
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
         $models = config('firefly.valid_attachment_models');
-        $models = array_map(
-            static function (string $className) {
-                return str_replace('FireflyIII\\Models\\', '', $className);
-            },
-            $models
-        );
+        $models = array_map(static fn (string $className): string => str_replace('FireflyIII\Models\\', '', $className), $models);
         $models = implode(',', $models);
         $model  = $this->convertString('attachable_type');
 
         return [
-            'filename'        => 'between:1,255',
-            'title'           => 'between:1,255',
-            'notes'           => 'between:1,65000',
+            'filename'        => ['min:1', 'max:255'],
+            'title'           => ['min:1', 'max:255'],
+            'notes'           => ['min:1', 'max:32768'],
             'attachable_type' => sprintf('in:%s', $models),
             'attachable_id'   => ['numeric', new IsValidAttachmentModel($model)],
         ];

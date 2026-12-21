@@ -23,46 +23,34 @@ declare(strict_types=1);
 
 namespace FireflyIII\Rules;
 
+use Closure;
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Models\Account;
-use FireflyIII\Models\AccountType;
-use Illuminate\Contracts\Validation\Rule;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Override;
 
 /**
- *
  * Class IsAssetAccountId
  */
-class IsAssetAccountId implements Rule
+final class IsAssetAccountId implements ValidationRule
 {
     /**
-     * Get the validation error message. This is not translated because only the API uses it.
-     *
-     * @return string
-     * @codeCoverageIgnore
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function message(): string
+    #[Override]
+    public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        return 'This is not an asset account.';
-    }
+        $accountId = (int) $value;
 
-    /**
-     * Determine if the validation rule passes.
-     *
-     * @param  string  $attribute
-     * @param  mixed  $value
-     *
-     * @return bool
-     */
-    public function passes($attribute, $value): bool
-    {
-        $accountId = (int)$value;
-        $account   = Account::with('accountType')->find($accountId);
+        /** @var null|Account $account */
+        $account   = Account::query()->with('accountType')->find($accountId);
         if (null === $account) {
-            return false;
-        }
-        if ($account->accountType->type !== AccountType::ASSET && $account->accountType->type !== AccountType::DEFAULT) {
-            return false;
-        }
+            $fail('validation.no_asset_account')->translate();
 
-        return true;
+            return;
+        }
+        if (AccountTypeEnum::ASSET->value !== $account->accountType->type && AccountTypeEnum::DEFAULT->value !== $account->accountType->type) {
+            $fail('validation.no_asset_account')->translate();
+        }
     }
 }

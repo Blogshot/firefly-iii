@@ -23,145 +23,162 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Handlers\Observer\DeletedAttachmentObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\Attachment
+ * @property int                   $id
+ * @property null|Carbon           $created_at
+ * @property null|Carbon           $updated_at
+ * @property null|Carbon           $deleted_at
+ * @property int                   $user_id
+ * @property int                   $user_group_id
+ * @property int                   $attachable_id
+ * @property string                $attachable_type
+ * @property string                $md5
+ * @property string                $filename
+ * @property null|string           $title
+ * @property null|string           $description
+ * @property string                $mime
+ * @property int                   $size
+ * @property bool                  $uploaded
+ * @property Builder|Model         $attachable
+ * @property Collection<int, Note> $notes
+ * @property null|int              $notes_count
+ * @property User                  $user
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $user_id
- * @property int $attachable_id
- * @property string $attachable_type
- * @property bool $file_exists
- * @property string $md5
- * @property string $filename
- * @property string|null $title
- * @property string|null $description
- * @property string $mime
- * @property int $size
- * @property bool $uploaded
- * @property string $notes_text
- * @property-read Model|Eloquent $attachable
- * @property Collection|Note[] $notes
- * @property-read int|null $notes_count
- * @property-read User $user
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment newQuery()
- * @method static Builder|Attachment onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment query()
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereAttachableId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereAttachableType($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereDescription($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereFilename($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereMd5($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereMime($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereSize($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereTitle($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereUploaded($value)
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereUserId($value)
- * @method static Builder|Attachment withTrashed()
- * @method static Builder|Attachment withoutTrashed()
- * @mixin Eloquent
- * @property int|null $user_group_id
- * @method static \Illuminate\Database\Eloquent\Builder|Attachment whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereAttachableId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereAttachableType($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereDescription($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereFilename($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereMd5($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereMime($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereSize($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereTitle($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereUploaded($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|Attachment withoutTrashed()
  */
-class Attachment extends Model
+#[ObservedBy([DeletedAttachmentObserver::class])]
+final class Attachment extends Model
 {
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-            'uploaded'   => 'boolean',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['attachable_id', 'attachable_type', 'user_id', 'md5', 'filename', 'mime', 'title', 'description', 'size', 'uploaded'];
+    #[Override]
+    protected $fillable = [
+        'attachable_id',
+        'attachable_type',
+        'user_id',
+        'user_group_id',
+        'md5',
+        'filename',
+        'mime',
+        'title',
+        'description',
+        'size',
+        'uploaded',
+    ];
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return Attachment
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): Attachment
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
+        $value = clamp((int) $value, 0, 2_147_483_646);
         if (auth()->check()) {
-            $attachmentId = (int)$value;
+            $attachmentId = (int) $value;
+
             /** @var User $user */
-            $user = auth()->user();
-            /** @var Attachment $attachment */
-            $attachment = $user->attachments()->find($attachmentId);
+            $user         = auth()->user();
+
+            /** @var null|Attachment $attachment */
+            $attachment   = $user->attachments()->find($attachmentId);
             if (null !== $attachment) {
                 return $attachment;
             }
-        }
-        throw new NotFoundHttpException();
-    }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
+            throw new NotFoundHttpException();
+        }
+
+        throw new AuthenticationException();
     }
 
     /**
      * Get all of the owning attachable models.
-     *
-     * @codeCoverageIgnore
-     *
-     * @return MorphTo
      */
     public function attachable(): MorphTo
     {
         return $this->morphTo();
     }
 
-    /**
-     * Returns the expected filename for this attachment.
-     *
-     * @codeCoverageIgnore
-     * @return string
-     */
-    public function fileName(): string
+    public function attachableId(): Attribute
     {
-        return sprintf('at-%s.data', (string)$this->id);
+        return Attribute::make(get: static fn ($value): int => (int) $value);
     }
 
     /**
-     * @codeCoverageIgnore
-     * Get all of the notes.
+     * Returns the expected filename for this attachment.
+     */
+    public function fileName(): string
+    {
+        return sprintf('at-%s.data', (string) $this->id);
+    }
+
+    /**
+     * Get all the notes.
      */
     public function notes(): MorphMany
     {
         return $this->morphMany(Note::class, 'noteable');
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
+            'created_at'    => 'datetime',
+            'updated_at'    => 'datetime',
+            'deleted_at'    => 'datetime',
+            'uploaded'      => 'boolean',
+            'user_id'       => 'integer',
+            'user_group_id' => 'integer',
+        ];
     }
 }

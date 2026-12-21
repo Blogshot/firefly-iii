@@ -24,9 +24,11 @@ declare(strict_types=1);
 
 namespace FireflyIII;
 
-use Eloquent;
+use Deprecated;
 use Exception;
-use FireflyIII\Events\RequestedNewPassword;
+use FireflyIII\Enums\UserRoleEnum;
+use FireflyIII\Events\Security\User\UserRequestedNewPassword;
+use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\Account;
 use FireflyIII\Models\Attachment;
 use FireflyIII\Models\AvailableBudget;
@@ -44,15 +46,17 @@ use FireflyIII\Models\Rule;
 use FireflyIII\Models\RuleGroup;
 use FireflyIII\Models\Tag;
 use FireflyIII\Models\Transaction;
+use FireflyIII\Models\TransactionCurrency;
 use FireflyIII\Models\TransactionGroup;
 use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Models\UserGroup;
+use FireflyIII\Models\UserRole;
 use FireflyIII\Models\Webhook;
-use FireflyIII\Notifications\Admin\TestNotification;
-use FireflyIII\Notifications\Admin\UserInvitation;
 use FireflyIII\Notifications\Admin\UserRegistration;
 use FireflyIII\Notifications\Admin\VersionCheckResult;
-use Illuminate\Database\Eloquent\Builder;
+use FireflyIII\Support\Facades\AppConfiguration;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -64,174 +68,142 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
+use Laravel\Passport\Contracts\OAuthenticatable;
 use Laravel\Passport\HasApiTokens;
 use Laravel\Passport\Token;
-use Request;
+use NotificationChannels\Pushover\PushoverReceiver;
+use Override;
+use SensitiveParameter;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * Class User.
+ * @property null|UserGroup                                                      $userGroup
+ * @property bool                                                                $blocked
+ * @property int                                                                 $id
+ * @property null|string                                                         $objectguid
+ * @property null|Carbon                                                         $created_at
+ * @property null|Carbon                                                         $updated_at
+ * @property string                                                              $email
+ * @property string                                                              $password
+ * @property null|string                                                         $remember_token
+ * @property null|string                                                         $reset
+ * @property null|string                                                         $blocked_code
+ * @property null|string                                                         $mfa_secret
+ * @property null|string                                                         $domain
+ * @property null|int                                                            $user_group_id
+ * @property \Illuminate\Database\Eloquent\Collection<int, Account>              $accounts
+ * @property null|int                                                            $accounts_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Attachment>           $attachments
+ * @property null|int                                                            $attachments_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, AvailableBudget>      $availableBudgets
+ * @property null|int                                                            $available_budgets_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Bill>                 $bills
+ * @property null|int                                                            $bills_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Budget>               $budgets
+ * @property null|int                                                            $budgets_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Category>             $categories
+ * @property null|int                                                            $categories_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Client>               $clients
+ * @property null|int                                                            $clients_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, TransactionCurrency>  $currencies
+ * @property null|int                                                            $currencies_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, CurrencyExchangeRate> $currencyExchangeRates
+ * @property null|int                                                            $currency_exchange_rates_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, GroupMembership>      $groupMemberships
+ * @property null|int                                                            $group_memberships_count
+ * @property DatabaseNotificationCollection<int, DatabaseNotification>           $notifications
+ * @property null|int                                                            $notifications_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Client>               $oauthApps
+ * @property null|int                                                            $oauth_apps_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, ObjectGroup>          $objectGroups
+ * @property null|int                                                            $object_groups_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, PiggyBank>            $piggyBanks
+ * @property null|int                                                            $piggy_banks_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Preference>           $preferences
+ * @property null|int                                                            $preferences_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Recurrence>           $recurrences
+ * @property null|int                                                            $recurrences_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Role>                 $roles
+ * @property null|int                                                            $roles_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, RuleGroup>            $ruleGroups
+ * @property null|int                                                            $rule_groups_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Rule>                 $rules
+ * @property null|int                                                            $rules_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Tag>                  $tags
+ * @property null|int                                                            $tags_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Token>                $tokens
+ * @property null|int                                                            $tokens_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, TransactionGroup>     $transactionGroups
+ * @property null|int                                                            $transaction_groups_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, TransactionJournal>   $transactionJournals
+ * @property null|int                                                            $transaction_journals_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Transaction>          $transactions
+ * @property null|int                                                            $transactions_count
+ * @property \Illuminate\Database\Eloquent\Collection<int, Webhook>              $webhooks
+ * @property null|int                                                            $webhooks_count
  *
- * @property int $id
- * @property string $email
- * @property bool $isAdmin
- * @property bool $has2FA
- * @property array $prefs
- * @property string $password
- * @property string $mfa_secret
- * @property Collection $roles
- * @property string $blocked_code
- * @property bool $blocked
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property string|null $remember_token
- * @property string|null $reset
- * @property-read \Illuminate\Database\Eloquent\Collection|Account[] $accounts
- * @property-read \Illuminate\Database\Eloquent\Collection|Attachment[] $attachments
- * @property-read \Illuminate\Database\Eloquent\Collection|AvailableBudget[] $availableBudgets
- * @property-read \Illuminate\Database\Eloquent\Collection|Bill[] $bills
- * @property-read \Illuminate\Database\Eloquent\Collection|Budget[] $budgets
- * @property-read \Illuminate\Database\Eloquent\Collection|Category[] $categories
- * @property-read \Illuminate\Database\Eloquent\Collection|Client[] $clients
- * @property-read \Illuminate\Database\Eloquent\Collection|CurrencyExchangeRate[] $currencyExchangeRates
- * @property-read DatabaseNotificationCollection|DatabaseNotification[] $notifications
- * @property-read \Illuminate\Database\Eloquent\Collection|PiggyBank[] $piggyBanks
- * @property-read \Illuminate\Database\Eloquent\Collection|Preference[] $preferences
- * @property-read \Illuminate\Database\Eloquent\Collection|Recurrence[] $recurrences
- * @property-read \Illuminate\Database\Eloquent\Collection|RuleGroup[] $ruleGroups
- * @property-read \Illuminate\Database\Eloquent\Collection|Rule[] $rules
- * @property-read \Illuminate\Database\Eloquent\Collection|Tag[] $tags
- * @property-read \Illuminate\Database\Eloquent\Collection|Token[] $tokens
- * @property-read \Illuminate\Database\Eloquent\Collection|TransactionGroup[] $transactionGroups
- * @property-read \Illuminate\Database\Eloquent\Collection|TransactionJournal[] $transactionJournals
- * @property-read \Illuminate\Database\Eloquent\Collection|Transaction[] $transactions
- * @method static Builder|User newModelQuery()
- * @method static Builder|User newQuery()
- * @method static Builder|User query()
- * @method static Builder|User whereBlocked($value)
- * @method static Builder|User whereBlockedCode($value)
- * @method static Builder|User whereCreatedAt($value)
- * @method static Builder|User whereEmail($value)
- * @method static Builder|User whereId($value)
- * @method static Builder|User wherePassword($value)
- * @method static Builder|User whereRememberToken($value)
- * @method static Builder|User whereReset($value)
- * @method static Builder|User whereUpdatedAt($value)
- * @mixin Eloquent
- * @property string|null $objectguid
- * @property-read int|null $accounts_count
- * @property-read int|null $attachments_count
- * @property-read int|null $available_budgets_count
- * @property-read int|null $bills_count
- * @property-read int|null $budgets_count
- * @property-read int|null $categories_count
- * @property-read int|null $clients_count
- * @property-read int|null $currency_exchange_rates_count
- * @property-read int|null $notifications_count
- * @property-read int|null $piggy_banks_count
- * @property-read int|null $preferences_count
- * @property-read int|null $recurrences_count
- * @property-read int|null $roles_count
- * @property-read int|null $rule_groups_count
- * @property-read int|null $rules_count
- * @property-read int|null $tags_count
- * @property-read int|null $tokens_count
- * @property-read int|null $transaction_groups_count
- * @property-read int|null $transaction_journals_count
- * @property-read int|null $transactions_count
- * @method static Builder|User whereMfaSecret($value)
- * @method static Builder|User whereObjectguid($value)
- * @property string|null $provider
- * @method static Builder|User whereProvider($value)
- * @property-read \Illuminate\Database\Eloquent\Collection|ObjectGroup[] $objectGroups
- * @property-read int|null $object_groups_count
- * @property-read \Illuminate\Database\Eloquent\Collection|Webhook[] $webhooks
- * @property-read int|null $webhooks_count
- * @property string|null $two_factor_secret
- * @property string|null $two_factor_recovery_codes
- * @property string|null $guid
- * @property string|null $domain
- * @method static Builder|User whereDomain($value)
- * @method static Builder|User whereGuid($value)
- * @method static Builder|User whereTwoFactorRecoveryCodes($value)
- * @method static Builder|User whereTwoFactorSecret($value)
- * @property int|null $user_group_id
- * @property-read \Illuminate\Database\Eloquent\Collection|GroupMembership[] $groupMemberships
- * @property-read int|null $group_memberships_count
- * @property-read UserGroup|null $userGroup
- * @method static Builder|User whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereBlocked($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereBlockedCode($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereDomain($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereEmail($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereMfaSecret($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereObjectguid($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User wherePassword($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereRememberToken($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereReset($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|User whereUserGroupId($value)
  */
-class User extends Authenticatable
+final class User extends Authenticatable implements OAuthenticatable
 {
-    use Notifiable;
     use HasApiTokens;
+    use Notifiable;
+    use ReturnsIntegerIdTrait;
+
+    #[Override]
+    protected $fillable = ['email', 'password', 'blocked', 'blocked_code', 'user_group_id'];
+    #[Override]
+    protected $hidden   = ['password', 'remember_token', 'mfa_secret', 'reset'];
+    #[Override]
+    protected $table    = 'users';
 
     /**
-     * The attributes that should be cast to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'blocked'    => 'boolean',
-        ];
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var array
-     */
-    protected $fillable = ['email', 'password', 'blocked', 'blocked_code'];
-    /**
-     * The attributes excluded from the model's JSON form.
-     *
-     * @var array
-     */
-    protected $hidden = ['password', 'remember_token'];
-    /**
-     * The database table used by the model.
-     *
-     * @var string
-     */
-    protected $table = 'users';
-
-    /**
-     * @param  string  $value
-     *
-     * @return User
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): User
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $userId = (int)$value;
+            $userId = (int) $value;
             $user   = self::find($userId);
             if (null !== $user) {
                 return $user;
             }
+
+            throw new NotFoundHttpException();
         }
+
         throw new NotFoundHttpException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * Link to accounts.
-     *
-     * @return HasMany
-     */
     public function accounts(): HasMany
     {
         return $this->hasMany(Account::class);
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to attachments
-     *
-     * @return HasMany
      */
     public function attachments(): HasMany
     {
@@ -239,10 +211,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to available budgets
-     *
-     * @return HasMany
      */
     public function availableBudgets(): HasMany
     {
@@ -250,10 +219,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to bills.
-     *
-     * @return HasMany
      */
     public function bills(): HasMany
     {
@@ -261,10 +227,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to budgets.
-     *
-     * @return HasMany
      */
     public function budgets(): HasMany
     {
@@ -272,10 +235,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to categories
-     *
-     * @return HasMany
      */
     public function categories(): HasMany
     {
@@ -283,10 +243,15 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
+     * Link to currencies
+     */
+    public function currencies(): BelongsToMany
+    {
+        return $this->belongsToMany(TransactionCurrency::class)->withTimestamps()->withPivot('user_default');
+    }
+
+    /**
      * Link to currency exchange rates
-     *
-     * @return HasMany
      */
     public function currencyExchangeRates(): HasMany
     {
@@ -294,10 +259,8 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Generates access token.
      *
-     * @return string
      * @throws Exception
      */
     public function generateAccessToken(): string
@@ -308,11 +271,26 @@ class User extends Authenticatable
     }
 
     /**
-     * Get the models LDAP domain.
-     * @return string
-     * @deprecated
+     * A safe method that returns the user's current administration ID (group ID).
      *
+     * @throws FireflyException
      */
+    public function getAdministrationId(): int
+    {
+        $groupId = (int) $this->user_group_id;
+        if (0 === $groupId) {
+            throw new FireflyException('User has no administration ID.');
+        }
+
+        return $groupId;
+    }
+
+    /**
+     * Get the models LDAP domain.
+     *
+     * @return string
+     */
+    #[Deprecated]
     public function getLdapDomain()
     {
         return $this->{$this->getLdapDomainColumn()};
@@ -320,21 +298,19 @@ class User extends Authenticatable
 
     /**
      * Get the database column name of the domain.
-     * @return string
-     * @deprecated
-     *
      */
-    public function getLdapDomainColumn()
+    #[Deprecated]
+    public function getLdapDomainColumn(): string
     {
         return 'domain';
     }
 
     /**
      * Get the models LDAP GUID.
-     * @return string
-     * @deprecated
      *
+     * @return string
      */
+    #[Deprecated]
     public function getLdapGuid()
     {
         return $this->{$this->getLdapGuidColumn()};
@@ -342,30 +318,49 @@ class User extends Authenticatable
 
     /**
      * Get the models LDAP GUID database column name.
-     * @return string
-     * @deprecated
-     *
      */
-    public function getLdapGuidColumn()
+    #[Deprecated]
+    public function getLdapGuidColumn(): string
     {
         return 'objectguid';
     }
 
-    /**
-     * @codeCoverageIgnore
-     *
-     * @return HasMany
-     */
     public function groupMemberships(): HasMany
     {
         return $this->hasMany(GroupMembership::class)->with(['userGroup', 'userRole']);
     }
 
     /**
-     * @codeCoverageIgnore
-     * Link to object groups.
+     * This method refers to the "global" role a user can have, outside of any group they may be part of.
+     */
+    public function hasRole(string $role): bool
+    {
+        return 1 === $this->roles()->where('name', $role)->count();
+    }
+
+    /**
+     * Does the user have role X in group Y, or is the user the group owner of has full rights to the group?
      *
-     * @return HasMany
+     * If $allowOverride is set to true, then the roles FULL or OWNER will also be checked,
+     * which means that in most cases the user DOES have access, regardless of the original role submitted in $role.
+     */
+    public function hasRoleInGroupOrOwner(UserGroup $userGroup, UserRoleEnum $role): bool
+    {
+        $roles = [$role->value, UserRoleEnum::OWNER->value, UserRoleEnum::FULL->value];
+
+        return $this->hasAnyRoleInGroup($userGroup, $roles);
+    }
+
+    /**
+     * Does the user have role X in group Y?
+     */
+    public function hasSpecificRoleInGroup(UserGroup $userGroup, UserRoleEnum $role): bool
+    {
+        return $this->hasAnyRoleInGroup($userGroup, [$role]);
+    }
+
+    /**
+     * Link to object groups.
      */
     public function objectGroups(): HasMany
     {
@@ -373,10 +368,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to piggy banks.
-     *
-     * @return HasManyThrough
      */
     public function piggyBanks(): HasManyThrough
     {
@@ -384,10 +376,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to preferences.
-     *
-     * @return HasMany
      */
     public function preferences(): HasMany
     {
@@ -395,10 +384,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to recurring transactions.
-     *
-     * @return HasMany
      */
     public function recurrences(): HasMany
     {
@@ -406,20 +392,30 @@ class User extends Authenticatable
     }
 
     /**
+     * Link to roles.
+     */
+    public function roles(): BelongsToMany
+    {
+        return $this->belongsToMany(Role::class);
+    }
+
+    /**
      * Get the notification routing information for the given driver.
      *
-     * @param  string  $driver
-     * @param  Notification|null  $notification
+     * @param string            $driver
+     * @param null|Notification $notification
+     *
      * @return mixed
      */
     public function routeNotificationFor($driver, $notification = null)
     {
-        if (method_exists($this, $method = 'routeNotificationFor'.Str::studly($driver))) {
+        $method = 'routeNotificationFor'.Str::studly($driver);
+        if (method_exists($this, $method)) {
             return $this->{$method}($notification);
         }
-        $email = $this->email;
+        $email  = $this->email;
         // see if user has alternative email address:
-        $pref = app('preferences')->getForUser($this, 'remote_guard_alt_email');
+        $pref   = Preferences::getForUser($this, 'remote_guard_alt_email');
         if (null !== $pref) {
             $email = $pref->data;
         }
@@ -429,73 +425,62 @@ class User extends Authenticatable
         }
 
         return match ($driver) {
-            'database' => $this->notifications(),
-            'mail' => $email,
+            'mail'  => $email,
             default => null,
         };
     }
 
-    /**
-     * @param  string  $role
-     *
-     * @return bool
-     */
-    public function hasRole(string $role): bool
+    public function routeNotificationForPushover(): PushoverReceiver
     {
-        return $this->roles()->where('name', $role)->count() === 1;
-    }
+        $appToken  = (string) Preferences::getEncrypted('pushover_app_token', '')->data;
+        $userToken = (string) Preferences::getEncrypted('pushover_user_token', '')->data;
 
-    /**
-     * @codeCoverageIgnore
-     * Link to roles.
-     *
-     * @return BelongsToMany
-     */
-    public function roles(): BelongsToMany
-    {
-        return $this->belongsToMany(Role::class);
+        return PushoverReceiver::withUserKey($userToken)->withApplicationToken($appToken);
     }
 
     /**
      * Route notifications for the Slack channel.
-     *
-     * @param  Notification  $notification
-     * @return string
      */
     public function routeNotificationForSlack(Notification $notification): string
     {
         // this check does not validate if the user is owner, Should be done by notification itself.
-        if ($notification instanceof TestNotification) {
-            return app('fireflyconfig')->get('slack_webhook_url', '')->data;
+        $res  = AppConfiguration::getEncrypted('slack_webhook_url', '')->data;
+        if (is_array($res)) {
+            $res = '';
         }
+        $res  = (string) $res;
+
+        if (property_exists($notification, 'type') && 'owner' === $notification->type) {
+            return $res;
+        }
+
+        // not the best way to do this, but alas.
         if ($notification instanceof UserRegistration) {
-            return app('fireflyconfig')->get('slack_webhook_url', '')->data;
+            return $res;
         }
         if ($notification instanceof VersionCheckResult) {
-            return app('fireflyconfig')->get('slack_webhook_url', '')->data;
+            return $res;
         }
-        if ($notification instanceof UserInvitation) {
-            return app('fireflyconfig')->get('slack_webhook_url', '')->data;
+        $pref = Preferences::getEncryptedForUser($this, 'slack_webhook_url', '')->data;
+        if (is_array($pref)) {
+            return '';
         }
-        return app('preferences')->getForUser($this, 'slack_webhook_url', '')->data;
+
+        return (string) $pref;
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to rule groups.
-     *
-     * @return HasMany
      */
     public function ruleGroups(): HasMany
     {
         return $this->hasMany(RuleGroup::class);
     }
 
+    // start LDAP related code
+
     /**
-     * @codeCoverageIgnore
      * Link to rules.
-     *
-     * @return HasMany
      */
     public function rules(): HasMany
     {
@@ -503,50 +488,42 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Send the password reset notification.
      *
-     * @param  string  $token
+     * @param string $token
      */
-    public function sendPasswordResetNotification($token): void
+    #[Override]
+    public function sendPasswordResetNotification(#[SensitiveParameter] $token): void
     {
         $ipAddress = Request::ip();
 
-        event(new RequestedNewPassword($this, $token, $ipAddress));
+        event(new UserRequestedNewPassword($this, $token, $ipAddress));
     }
-
-    // start LDAP related code
 
     /**
      * Set the models LDAP domain.
-     * @param  string  $domain
      *
-     * @return void
-     * @deprecated
-     *
+     * @param string $domain
      */
-    public function setLdapDomain($domain)
+    #[Deprecated]
+    public function setLdapDomain($domain): void
     {
         $this->{$this->getLdapDomainColumn()} = $domain;
     }
 
     /**
      * Set the models LDAP GUID.
-     * @param  string  $guid
      *
-     * @return void
-     * @deprecated
+     * @param string $guid
      */
-    public function setLdapGuid($guid)
+    #[Deprecated]
+    public function setLdapGuid($guid): void
     {
         $this->{$this->getLdapGuidColumn()} = $guid;
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to tags.
-     *
-     * @return HasMany
      */
     public function tags(): HasMany
     {
@@ -554,10 +531,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to transaction groups.
-     *
-     * @return HasMany
      */
     public function transactionGroups(): HasMany
     {
@@ -565,10 +539,7 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to transaction journals.
-     *
-     * @return HasMany
      */
     public function transactionJournals(): HasMany
     {
@@ -576,34 +547,65 @@ class User extends Authenticatable
     }
 
     /**
-     * @codeCoverageIgnore
      * Link to transactions.
-     *
-     * @return HasManyThrough
      */
     public function transactions(): HasManyThrough
     {
         return $this->hasManyThrough(Transaction::class, TransactionJournal::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function userGroup(): BelongsTo
     {
-        return $this->belongsTo(UserGroup::class, );
+        return $this->belongsTo(UserGroup::class);
     }
 
     /**
-     * @codeCoverageIgnore
-     *
      * Link to webhooks
-     *
-     * @return HasMany
      */
     public function webhooks(): HasMany
     {
         return $this->hasMany(Webhook::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime', 'blocked' => 'boolean'];
+    }
+
+    /**
+     * Does the user have role X, Y or Z in group A?
+     */
+    private function hasAnyRoleInGroup(UserGroup $userGroup, array $roles): bool
+    {
+        Log::debug(sprintf('in hasAnyRoleInGroup(%s)', implode(', ', $roles)));
+
+        /** @var Collection $dbRoles */
+        $dbRoles          = UserRole::query()->whereIn('title', $roles)->get();
+        if (0 === $dbRoles->count()) {
+            Log::error(sprintf('Could not find role(s): %s. Probably migration mishap.', implode(', ', $roles)));
+
+            return false;
+        }
+        $dbRolesIds       = $dbRoles->pluck('id')->toArray();
+        $dbRolesTitles    = $dbRoles->pluck('title')->toArray();
+
+        $groupMemberships = $this->groupMemberships()->whereIn('user_role_id', $dbRolesIds)->where('user_group_id', $userGroup->id)->get();
+        if (0 === $groupMemberships->count()) {
+            Log::error(sprintf('User #%d "%s" does not have roles %s in user group #%d "%s"', $this->id, $this->email, implode(', ', $roles), $userGroup->id, $userGroup->title));
+
+            return false;
+        }
+        foreach ($groupMemberships as $membership) {
+            Log::debug(sprintf('User #%d "%s" has role "%s" in user group #%d "%s"', $this->id, $this->email, $membership->userRole->title, $userGroup->id, $userGroup->title));
+            if (in_array($membership->userRole->title, $dbRolesTitles, strict: true)) {
+                Log::debug(sprintf('Return true, found role "%s"', $membership->userRole->title));
+
+                return true;
+            }
+        }
+        Log::error(sprintf('User #%d "%s" does not have roles %s in user group #%d "%s"', $this->id, $this->email, implode(', ', $roles), $userGroup->id, $userGroup->title));
+
+        return false;
     }
 }

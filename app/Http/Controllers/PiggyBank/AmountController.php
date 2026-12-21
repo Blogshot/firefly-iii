@@ -26,127 +26,157 @@ namespace FireflyIII\Http\Controllers\PiggyBank;
 
 use Carbon\Carbon;
 use FireflyIII\Http\Controllers\Controller;
+use FireflyIII\Models\Account;
 use FireflyIII\Models\PiggyBank;
-use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\PiggyBank\PiggyBankRepositoryInterface;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Log;
 
 /**
  * Class AmountController
  */
-class AmountController extends Controller
+final class AmountController extends Controller
 {
-    private AccountRepositoryInterface   $accountRepos;
     private PiggyBankRepositoryInterface $piggyRepos;
 
     /**
      * PiggyBankController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.piggyBanks'));
-                app('view')->share('mainTitleIcon', 'fa-bullseye');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.piggyBanks'));
+            app('view')->share('mainTitleIcon', 'bi-piggy-bank');
 
-                $this->piggyRepos   = app(PiggyBankRepositoryInterface::class);
-                $this->accountRepos = app(AccountRepositoryInterface::class);
+            $this->piggyRepos = app(PiggyBankRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Add money to piggy bank.
      *
-     * @param  PiggyBank  $piggyBank
-     *
      * @return Factory|View
      */
-    public function add(PiggyBank $piggyBank)
+    public function add(PiggyBank $piggyBank): Factory|\Illuminate\Contracts\View\View
     {
-        $leftOnAccount = $this->piggyRepos->leftOnAccount($piggyBank, today(config('app.timezone')));
-        $savedSoFar    = $this->piggyRepos->getCurrentAmount($piggyBank);
-        $maxAmount     = $leftOnAccount;
-        if (0 !== bccomp($piggyBank->targetamount, '0')) {
-            $leftToSave = bcsub($piggyBank->targetamount, $savedSoFar);
-            $maxAmount  = min($leftOnAccount, $leftToSave);
-        }
-        $currency = $this->accountRepos->getAccountCurrency($piggyBank->account) ?? app('amount')->getDefaultCurrency();
+        /** @var Carbon $date */
+        $date       = now(config('app.timezone'));
+        $accounts   = [];
+        $total      = '0';
+        $totalSaved = $this->piggyRepos->getCurrentAmount($piggyBank);
+        foreach ($piggyBank->accounts as $account) {
+            $leftOnAccount = $this->piggyRepos->leftOnAccount($piggyBank, $account, $date);
+            $leftToSave    = bcsub($piggyBank->target_amount, $totalSaved);
+            $maxAmount     = 0 === bccomp($piggyBank->target_amount, '0') ? $leftOnAccount : min($leftOnAccount, $leftToSave);
 
-        return view('piggy-banks.add', compact('piggyBank', 'maxAmount', 'currency'));
+            Log::debug(sprintf('Account "%s", left on account "%s", saved so far "%s", left to save "%s", max amount "%s".', $account->name, $leftOnAccount, $totalSaved, $leftToSave, $maxAmount));
+
+            $accounts[]    = [
+                'account'         => $account,
+                'left_on_account' => $leftOnAccount,
+                'total_saved'     => $totalSaved,
+                'left_to_save'    => $leftToSave,
+                'max_amount'      => $maxAmount,
+            ];
+            $total         = bcadd($total, -1 === bccomp($leftOnAccount, '0') ? '0' : $leftOnAccount);
+        }
+        $total      = (float) $total; // intentional float.
+
+        return view('piggy-banks.add', ['piggyBank' => $piggyBank, 'accounts' => $accounts, 'total' => $total]);
     }
 
     /**
      * Add money to piggy bank (for mobile devices).
      *
-     * @param  PiggyBank  $piggyBank
-     *
      * @return Factory|View
      */
-    public function addMobile(PiggyBank $piggyBank)
+    public function addMobile(PiggyBank $piggyBank): Factory|\Illuminate\Contracts\View\View
     {
         /** @var Carbon $date */
-        $date          = session('end', today(config('app.timezone')));
-        $leftOnAccount = $this->piggyRepos->leftOnAccount($piggyBank, $date);
-        $savedSoFar    = $this->piggyRepos->getCurrentAmount($piggyBank);
-        $maxAmount     = $leftOnAccount;
-
-        if (0 !== bccomp($piggyBank->targetamount, '0')) {
-            $leftToSave = bcsub($piggyBank->targetamount, $savedSoFar);
-            $maxAmount  = min($leftOnAccount, $leftToSave);
+        $date       = now(config('app.timezone'));
+        $accounts   = [];
+        $total      = '0';
+        $totalSaved = $this->piggyRepos->getCurrentAmount($piggyBank);
+        foreach ($piggyBank->accounts as $account) {
+            $leftOnAccount = $this->piggyRepos->leftOnAccount($piggyBank, $account, $date);
+            $leftToSave    = bcsub($piggyBank->target_amount, $totalSaved);
+            $maxAmount     = 0 === bccomp($piggyBank->target_amount, '0') ? $leftOnAccount : min($leftOnAccount, $leftToSave);
+            $accounts[]    = [
+                'account'         => $account,
+                'left_on_account' => $leftOnAccount,
+                'total_saved'     => $totalSaved,
+                'left_to_save'    => $leftToSave,
+                'max_amount'      => $maxAmount,
+            ];
+            $total         = bcadd($total, $leftOnAccount);
         }
-        $currency = $this->accountRepos->getAccountCurrency($piggyBank->account) ?? app('amount')->getDefaultCurrency();
 
-        return view('piggy-banks.add-mobile', compact('piggyBank', 'maxAmount', 'currency'));
+        return view('piggy-banks.add-mobile', ['piggyBank' => $piggyBank, 'total' => $total, 'accounts' => $accounts]);
     }
 
     /**
      * Add money to piggy bank.
-     *
-     * @param  Request  $request
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return RedirectResponse
      */
     public function postAdd(Request $request, PiggyBank $piggyBank): RedirectResponse
     {
-        $amount   = $request->get('amount') ?? '0';
-        $currency = $this->accountRepos->getAccountCurrency($piggyBank->account) ?? app('amount')->getDefaultCurrency();
-        // if amount is negative, make positive and continue:
-        if (-1 === bccomp($amount, '0')) {
-            $amount = bcmul($amount, '-1');
+        $data    = $request->only(['amount']);
+        $amounts = $data['amount'] ?? [];
+        $total   = '0';
+        Log::debug('Start with loop.');
+
+        /** @var Account $account */
+        foreach ($piggyBank->accounts as $account) {
+            $amount        = (string) ($amounts[$account->id] ?? '0');
+            if ('' === $amount || !is_numeric($amount) || 0 === bccomp($amount, '0')) {
+                continue;
+            }
+            if (-1 === bccomp($amount, '0')) {
+                $amount = bcmul($amount, '-1');
+            }
+
+            // small check to see if the $amount is not more than the total "left to save" value
+            $currentAmount = $this->piggyRepos->getCurrentAmount($piggyBank);
+            $leftToSave    = 0 === bccomp($piggyBank->target_amount, '0') ? '0' : bcsub($piggyBank->target_amount, $currentAmount);
+            if (bccomp($amount, $leftToSave) > 0 && 0 !== bccomp($leftToSave, '0')) {
+                Log::debug(sprintf('Amount "%s" is more than left to save "%s". Using left to save.', $amount, $leftToSave));
+                $amount = $leftToSave;
+            }
+
+            $canAddAmount  = $this->piggyRepos->canAddAmount($piggyBank, $account, $amount);
+            if ($canAddAmount) {
+                $this->piggyRepos->addAmount($piggyBank, $account, $amount);
+                $total = bcadd($total, $amount);
+            }
+            $piggyBank->refresh();
         }
-        if ($this->piggyRepos->canAddAmount($piggyBank, $amount)) {
-            $this->piggyRepos->addAmount($piggyBank, $amount);
+        if (0 !== bccomp($total, '0')) {
             session()->flash(
                 'success',
-                (string)trans(
-                    'firefly.added_amount_to_piggy',
-                    ['amount' => app('amount')->formatAnything($currency, $amount, false), 'name' => $piggyBank->name]
-                )
+                (string) trans('firefly.added_amount_to_piggy', [
+                    'amount' => Amount::formatAnything($piggyBank->transactionCurrency, $total, false),
+                    'name'   => $piggyBank->name,
+                ]),
             );
-            app('preferences')->mark();
+            Preferences::mark();
 
             return redirect(route('piggy-banks.index'));
         }
-
-        Log::error('Cannot add '.$amount.' because canAddAmount returned false.');
+        Log::error(sprintf('Cannot add %s because canAddAmount returned false.', $total));
         session()->flash(
             'error',
-            (string)trans(
-                'firefly.cannot_add_amount_piggy',
-                ['amount' => app('amount')->formatAnything($currency, $amount, false), 'name' => e($piggyBank->name)]
-            )
+            (string) trans('firefly.cannot_add_amount_piggy', [
+                'amount' => Amount::formatAnything($piggyBank->transactionCurrency, $total, false),
+                'name'   => e($piggyBank->name),
+            ]),
         );
 
         return redirect(route('piggy-banks.index'));
@@ -154,41 +184,48 @@ class AmountController extends Controller
 
     /**
      * Remove money from piggy bank.
-     *
-     * @param  Request  $request
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return RedirectResponse
      */
     public function postRemove(Request $request, PiggyBank $piggyBank): RedirectResponse
     {
-        $amount   = $request->get('amount') ?? '0';
-        $currency = $this->accountRepos->getAccountCurrency($piggyBank->account) ?? app('amount')->getDefaultCurrency();
-        // if amount is negative, make positive and continue:
-        if (-1 === bccomp($amount, '0')) {
-            $amount = bcmul($amount, '-1');
+        $amounts = $request->input('amount') ?? [];
+        if (!is_array($amounts)) {
+            $amounts = [];
         }
-        if ($this->piggyRepos->canRemoveAmount($piggyBank, $amount)) {
-            $this->piggyRepos->removeAmount($piggyBank, $amount);
+        $total   = '0';
+
+        /** @var Account $account */
+        foreach ($piggyBank->accounts as $account) {
+            $amount = (string) ($amounts[$account->id] ?? '0');
+            if ('' === $amount || 0 === bccomp($amount, '0')) {
+                continue;
+            }
+            if (-1 === bccomp($amount, '0')) {
+                $amount = bcmul($amount, '-1');
+            }
+            if ($this->piggyRepos->canRemoveAmount($piggyBank, $account, $amount)) {
+                $this->piggyRepos->removeAmount($piggyBank, $account, $amount);
+                $total = bcadd($total, $amount);
+            }
+        }
+        if (0 !== bccomp($total, '0')) {
             session()->flash(
                 'success',
-                (string)trans(
-                    'firefly.removed_amount_from_piggy',
-                    ['amount' => app('amount')->formatAnything($currency, $amount, false), 'name' => $piggyBank->name]
-                )
+                (string) trans('firefly.removed_amount_from_piggy', [
+                    'amount' => Amount::formatAnything($piggyBank->transactionCurrency, $total, false),
+                    'name'   => $piggyBank->name,
+                ]),
             );
-            app('preferences')->mark();
+            Preferences::mark();
 
             return redirect(route('piggy-banks.index'));
         }
-        $amount = (string)$request->get('amount');
 
         session()->flash(
             'error',
-            (string)trans(
-                'firefly.cannot_remove_from_piggy',
-                ['amount' => app('amount')->formatAnything($currency, $amount, false), 'name' => e($piggyBank->name)]
-            )
+            (string) trans('firefly.cannot_remove_from_piggy', [
+                'amount' => Amount::formatAnything($piggyBank->transactionCurrency, $total, false),
+                'name'   => e($piggyBank->name),
+            ]),
         );
 
         return redirect(route('piggy-banks.index'));
@@ -197,30 +234,30 @@ class AmountController extends Controller
     /**
      * Remove money from piggy bank form.
      *
-     * @param  PiggyBank  $piggyBank
-     *
      * @return Factory|View
      */
-    public function remove(PiggyBank $piggyBank)
+    public function remove(PiggyBank $piggyBank): Factory|\Illuminate\Contracts\View\View
     {
-        $repetition = $this->piggyRepos->getRepetition($piggyBank);
-        $currency   = $this->accountRepos->getAccountCurrency($piggyBank->account) ?? app('amount')->getDefaultCurrency();
+        $accounts = [];
+        foreach ($piggyBank->accounts as $account) {
+            $accounts[] = ['account' => $account, 'saved_so_far' => $this->piggyRepos->getCurrentAmount($piggyBank, $account)];
+        }
 
-        return view('piggy-banks.remove', compact('piggyBank', 'repetition', 'currency'));
+        return view('piggy-banks.remove', ['piggyBank' => $piggyBank, 'accounts' => $accounts]);
     }
 
     /**
      * Remove money from piggy bank (for mobile devices).
      *
-     * @param  PiggyBank  $piggyBank
-     *
      * @return Factory|View
      */
-    public function removeMobile(PiggyBank $piggyBank)
+    public function removeMobile(PiggyBank $piggyBank): Factory|\Illuminate\Contracts\View\View
     {
-        $repetition = $this->piggyRepos->getRepetition($piggyBank);
-        $currency   = $this->accountRepos->getAccountCurrency($piggyBank->account) ?? app('amount')->getDefaultCurrency();
+        $accounts = [];
+        foreach ($piggyBank->accounts as $account) {
+            $accounts[] = ['account' => $account, 'saved_so_far' => $this->piggyRepos->getCurrentAmount($piggyBank, $account)];
+        }
 
-        return view('piggy-banks.remove-mobile', compact('piggyBank', 'repetition', 'currency'));
+        return view('piggy-banks.remove-mobile', ['piggyBank' => $piggyBank, 'accounts' => $accounts]);
     }
 }

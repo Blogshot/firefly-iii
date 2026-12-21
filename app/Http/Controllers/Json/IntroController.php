@@ -23,31 +23,26 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers\Json;
 
-use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Http\Controllers\Controller;
+use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\Support\Http\Controllers\GetConfigurationData;
 use Illuminate\Http\JsonResponse;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class IntroController.
  */
-class IntroController extends Controller
+final class IntroController extends Controller
 {
     use GetConfigurationData;
 
     /**
      * Returns the introduction wizard for a page.
-     *
-     * @param  string  $route
-     * @param  string|null  $specificPage
-     *
-     * @return JsonResponse
      */
-    public function getIntroSteps(string $route, string $specificPage = null): JsonResponse
+    public function getIntroSteps(string $route, ?string $specificPage = null): JsonResponse
     {
         Log::debug(sprintf('getIntroSteps for route "%s" and page "%s"', $route, $specificPage));
-        $specificPage  = $specificPage ?? '';
+        $specificPage ??= '';
         $steps         = $this->getBasicSteps($route);
         $specificSteps = $this->getSpecificSteps($route, $specificPage);
         if (0 === count($specificSteps)) {
@@ -61,8 +56,8 @@ class IntroController extends Controller
             // remove last step:
             array_pop($steps);
             // merge arrays and add last step again
-            $steps   = array_merge($steps, $specificSteps);
-            $steps[] = $lastStep;
+            $steps    = array_merge($steps, $specificSteps);
+            $steps[]  = $lastStep;
         }
         if (!$this->hasOutroStep($route)) {
             $steps = array_merge($steps, $specificSteps);
@@ -73,10 +68,6 @@ class IntroController extends Controller
 
     /**
      * Returns true if there is a general outro step.
-     *
-     * @param  string  $route
-     *
-     * @return bool
      */
     public function hasOutroStep(string $route): bool
     {
@@ -87,57 +78,45 @@ class IntroController extends Controller
             return false;
         }
 
-        $hasStep = array_key_exists('outro', $elements);
+        $hasStep  = array_key_exists('outro', $elements);
 
         Log::debug('Elements is array', $elements);
         Log::debug('Keys is', array_keys($elements));
-        Log::debug(sprintf('Keys has "outro": %s', var_export($hasStep, true)));
+        Log::debug(sprintf('Keys has "outro": %s', var_export($hasStep, return: true)));
 
         return $hasStep;
     }
 
     /**
      * Enable the boxes for a specific page again.
-     *
-     * @param  string  $route
-     * @param  string|null  $specialPage
-     *
-     * @return JsonResponse
-     * @throws FireflyException
      */
-    public function postEnable(string $route, string $specialPage = null): JsonResponse
+    public function postEnable(string $route, ?string $specialPage = null): JsonResponse
     {
-        $specialPage = $specialPage ?? '';
-        $route       = str_replace('.', '_', $route);
-        $key         = 'shown_demo_'.$route;
+        $specialPage ??= '';
+        $route = str_replace('.', '_', $route);
+        $key   = sprintf('shown_demo_%s', $route);
         if ('' !== $specialPage) {
-            $key .= '_'.$specialPage;
+            $key = sprintf('%s_%s', $key, $specialPage);
         }
         Log::debug(sprintf('Going to mark the following route as NOT done: %s with special "%s" (%s)', $route, $specialPage, $key));
-        app('preferences')->set($key, false);
-        app('preferences')->mark();
+        Preferences::set($key, false);
+        Preferences::mark();
 
-        return response()->json(['message' => (string)trans('firefly.intro_boxes_after_refresh')]);
+        return response()->json(['message' => (string) trans('firefly.intro_boxes_after_refresh')]);
     }
 
     /**
      * Set that you saw them.
-     *
-     * @param  string  $route
-     * @param  string|null  $specialPage
-     *
-     * @return JsonResponse
-     * @throws FireflyException
      */
-    public function postFinished(string $route, string $specialPage = null): JsonResponse
+    public function postFinished(string $route, ?string $specialPage = null): JsonResponse
     {
-        $specialPage = $specialPage ?? '';
-        $key         = 'shown_demo_'.$route;
+        $specialPage ??= '';
+        $key = sprintf('shown_demo_%s', $route);
         if ('' !== $specialPage) {
-            $key .= '_'.$specialPage;
+            $key = sprintf('%s_%s', $key, $specialPage);
         }
         Log::debug(sprintf('Going to mark the following route as done: %s with special "%s" (%s)', $route, $specialPage, $key));
-        app('preferences')->set($key, true);
+        Preferences::set($key, true);
 
         return response()->json(['result' => sprintf('Reported demo watched for route "%s" (%s): %s.', $route, $specialPage, $key)]);
     }

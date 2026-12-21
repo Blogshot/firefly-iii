@@ -1,4 +1,5 @@
 <?php
+
 /**
  * EditController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -25,77 +26,115 @@ namespace FireflyIII\Http\Controllers\Transaction;
 
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\TransactionGroup;
+use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
+use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
+use FireflyIII\Support\Facades\AppConfiguration;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Routing\Redirector;
 use Illuminate\View\View;
+use Psr\Container\ContainerExceptionInterface;
+use Psr\Container\NotFoundExceptionInterface;
+use Safe\Exceptions\UrlException;
 
 /**
  * Class EditController
  */
-class EditController extends Controller
+final class EditController extends Controller
 {
+    private JournalRepositoryInterface $repository;
+
     /**
-     * EditController constructor.
-     *
-     * @codeCoverageIgnore
+     * IndexController constructor.
      */
     public function __construct()
     {
         parent::__construct();
 
-        // some useful repositories:
-        $this->middleware(
-            static function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.transactions'));
-                app('view')->share('mainTitleIcon', 'fa-exchange');
+        // translations:
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.transactions'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                return $next($request);
-            }
-        );
+            $this->repository = app(JournalRepositoryInterface::class);
+
+            return $next($request);
+        });
     }
 
     /**
-     * @param  TransactionGroup  $transactionGroup
+     * @return Factory|RedirectResponse|View
      *
-     * @return Factory|View|RedirectResponse|Redirector
+     * @throws ContainerExceptionInterface
+     * @throws NotFoundExceptionInterface
+     * @throws UrlException
      */
-    public function edit(TransactionGroup $transactionGroup)
+    public function edit(TransactionGroup $transactionGroup): Factory|\Illuminate\Contracts\View\View|Redirector|RedirectResponse
     {
-        app('preferences')->mark();
+        Preferences::mark();
 
         if (!$this->isEditableGroup($transactionGroup)) {
             return $this->redirectGroupToAccount($transactionGroup);
         }
 
         /** @var AccountRepositoryInterface $repository */
-        $repository           = app(AccountRepositoryInterface::class);
-        $allowedOpposingTypes = config('firefly.allowed_opposing_types');
-        $accountToTypes       = config('firefly.account_to_transaction');
-        $expectedSourceTypes  = config('firefly.expected_source_types');
-        $allowedSourceDests   = config('firefly.source_dests');
-        //
+        $repository                 = app(AccountRepositoryInterface::class);
+        $allowedOpposingTypes       = config('firefly.allowed_opposing_types');
+        $accountToTypes             = config('firefly.account_to_transaction');
+        $expectedSourceTypes        = config('firefly.expected_source_types');
+        $allowedSourceDests         = config('firefly.source_dests');
+        $title                      = $transactionGroup->transactionJournals()->count() > 1 ? $transactionGroup->title : $transactionGroup->transactionJournals()->first()->description;
+        $subTitle                   = (string) trans('firefly.edit_transaction_title', ['description' => $title]);
+        $subTitleIcon               = 'bi-plus';
+        $cash                       = $repository->getCashAccount();
 
-        $defaultCurrency = app('amount')->getDefaultCurrency();
-        $cash            = $repository->getCashAccount();
-        $previousUrl     = $this->rememberPreviousUrl('transactions.edit.url');
-        $parts           = parse_url($previousUrl);
-        $search          = sprintf('?%s', $parts['query'] ?? '');
-        $previousUrl     = str_replace($search, '', $previousUrl);
+        // settings necessary for v2
+        $optionalFields             = Preferences::get('transaction_journal_optional_fields', [])->data;
+        if (!is_array($optionalFields)) {
+            $optionalFields = [];
+        }
+        // not really a fan of this, but meh.
+        $optionalDateFields         = [
+            'interest_date' => $optionalFields['interest_date'] ?? false,
+            'book_date'     => $optionalFields['book_date'] ?? false,
+            'process_date'  => $optionalFields['process_date'] ?? false,
+            'due_date'      => $optionalFields['due_date'] ?? false,
+            'payment_date'  => $optionalFields['payment_date'] ?? false,
+            'invoice_date'  => $optionalFields['invoice_date'] ?? false,
+        ];
+        $optionalFields['external_url'] ??= false;
+        $optionalFields['location']     ??= false;
+        $optionalFields['location'] = true === $optionalFields['location'] && true === AppConfiguration::get('enable_external_map', config('firefly.enable_external_map'))->data;
 
-        return view(
-            'transactions.edit',
-            compact(
-                'cash',
-                'allowedSourceDests',
-                'expectedSourceTypes',
-                'transactionGroup',
-                'allowedOpposingTypes',
-                'accountToTypes',
-                'defaultCurrency',
-                'previousUrl'
-            )
-        );
+        // map info voor v2:
+        $longitude                  = config('firefly.default_location.longitude');
+        $latitude                   = config('firefly.default_location.latitude');
+        $zoomLevel                  = config('firefly.default_location.zoom_level');
+
+        return view('transactions.edit', [
+            'cash'                 => $cash,
+            'allowedSourceDests'   => $allowedSourceDests,
+            'expectedSourceTypes'  => $expectedSourceTypes,
+            'optionalDateFields'   => $optionalDateFields,
+            'longitude'            => $longitude,
+            'latitude'             => $latitude,
+            'zoomLevel'            => $zoomLevel,
+            'optionalFields'       => $optionalFields,
+            'subTitle'             => $subTitle,
+            'subTitleIcon'         => $subTitleIcon,
+            'transactionGroup'     => $transactionGroup,
+            'allowedOpposingTypes' => $allowedOpposingTypes,
+            'accountToTypes'       => $accountToTypes,
+        ]);
+    }
+
+    public function unreconcile(TransactionJournal $journal): JsonResponse
+    {
+        $this->repository->unreconcileById($journal->id);
+
+        return response()->json([], 204);
     }
 }

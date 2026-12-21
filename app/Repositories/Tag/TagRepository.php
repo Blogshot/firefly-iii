@@ -24,42 +24,41 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Tag;
 
 use Carbon\Carbon;
-use DB;
 use Exception;
+use FireflyIII\Enums\TransactionTypeEnum;
+use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Factory\TagFactory;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Models\Attachment;
 use FireflyIII\Models\Location;
 use FireflyIII\Models\Note;
 use FireflyIII\Models\Tag;
-use FireflyIII\Models\TransactionType;
-use FireflyIII\User;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use Illuminate\Support\Collection;
-use Log;
-use Storage;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Override;
 
 /**
  * Class TagRepository.
- *
  */
-class TagRepository implements TagRepositoryInterface
+final class TagRepository implements TagRepositoryInterface, UserGroupInterface
 {
-    private User $user;
+    use UserGroupTrait;
 
-    /**
-     * @return int
-     */
+    #[Override]
     public function count(): int
     {
         return $this->user->tags()->count();
     }
 
     /**
-     * @param  Tag  $tag
-     *
-     * @return bool
      * @throws Exception
      */
+    #[Override]
     public function destroy(Tag $tag): bool
     {
         DB::table('tag_transaction_journal')->where('tag_id', $tag->id)->delete();
@@ -72,9 +71,12 @@ class TagRepository implements TagRepositoryInterface
     /**
      * Destroy all tags.
      */
+    #[Override]
     public function destroyAll(): void
     {
+        Log::channel('audit')->info('Delete all tags through destroyAll');
         $tags = $this->get();
+
         /** @var Tag $tag */
         foreach ($tags as $tag) {
             DB::table('tag_transaction_journal')->where('tag_id', $tag->id)->delete();
@@ -82,104 +84,77 @@ class TagRepository implements TagRepositoryInterface
         }
     }
 
-    /**
-     * @return Collection
-     */
-    public function get(): Collection
-    {
-        return $this->user->tags()->orderBy('tag', 'ASC')->get();
-    }
-
-    /**
-     * @param  Tag  $tag
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return array
-     */
+    #[Override]
     public function expenseInPeriod(Tag $tag, Carbon $start, Carbon $end): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
 
         $collector->setUser($this->user);
-        $collector->setRange($start, $end)->setTypes([TransactionType::WITHDRAWAL])->setTag($tag);
+        $collector->setRange($start, $end)->setTypes([TransactionTypeEnum::WITHDRAWAL->value])->setTag($tag);
 
         return $collector->getExtractedJournals();
     }
 
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-    }
-
-    /**
-     * @param  int  $tagId
-     *
-     * @return Tag|null
-     */
+    #[Override]
     public function find(int $tagId): ?Tag
     {
+        /** @var null|Tag */
         return $this->user->tags()->find($tagId);
     }
 
-    /**
-     * @param  string  $tag
-     *
-     * @return Tag|null
-     */
+    #[Override]
     public function findByTag(string $tag): ?Tag
     {
+        /** @var null|Tag */
         return $this->user->tags()->where('tag', $tag)->first();
     }
 
-    /**
-     * @param  Tag  $tag
-     *
-     * @return Carbon|null
-     */
+    #[Override]
     public function firstUseDate(Tag $tag): ?Carbon
     {
-        $journal = $tag->transactionJournals()->orderBy('date', 'ASC')->first();
-        if (null !== $journal) {
-            return $journal->date;
-        }
-
-        return null;
+        return $tag->transactionJournals()->orderBy('date', 'ASC')->first()?->date;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
+    public function get(): Collection
+    {
+        return $this->user->tags()->orderBy('tag', 'ASC')->get(['tags.*']);
+    }
+
+    #[Override]
     public function getAttachments(Tag $tag): Collection
     {
-        $set = $tag->attachments()->get();
-        /** @var Storage $disk */
+        $set  = $tag->attachments()->get();
         $disk = Storage::disk('upload');
 
-        return $set->each(
-            static function (Attachment $attachment) use ($disk) {
-                /** @var Note $note */
-                $note = $attachment->notes()->first();
-                // only used in v1 view of tags
-                $attachment->file_exists = $disk->exists($attachment->fileName());
-                $attachment->notes_text  = null === $note ? '' : $note->text;
-            }
-        );
+        return $set->each(static function (Attachment $attachment) use ($disk): void {
+            /** @var null|Note $note */
+            $note                    = $attachment->notes()->first();
+            // only used in v1 view of tags
+            $attachment->file_exists = $disk->exists($attachment->fileName());
+            $attachment->notes_text  = null === $note ? '' : $note->text;
+        });
     }
 
-    /**
-     * @param  int|null  $year
-     *
-     * @return array
-     */
+    #[Override]
+    public function getJournalIds(Tag $tag): array
+    {
+        return $tag->transactionJournals->pluck('id')->toArray();
+    }
+
+    #[Override]
+    public function getLocation(Tag $tag): ?Location
+    {
+        /** @var null|Location */
+        return $tag->locations()->first();
+    }
+
+    #[Override]
     public function getTagsInYear(?int $year): array
     {
         // get all tags in the year (if present):
-        $tagQuery = $this->user->tags()->with(['locations', 'attachments'])->orderBy('tags.tag');
+        $tagQuery   = $this->user->tags()->with(['locations', 'attachments'])->orderBy('tags.tag');
 
         // add date range (or not):
         if (null === $year) {
@@ -188,11 +163,13 @@ class TagRepository implements TagRepositoryInterface
         }
 
         if (null !== $year) {
+            $year = min(2038, max(1970, $year));
             Log::debug(sprintf('Get tags with year %s.', $year));
-            $tagQuery->where('tags.date', '>=', $year.'-01-01 00:00:00')->where('tags.date', '<=', $year.'-12-31 23:59:59');
+            $tagQuery->where('tags.date', '>=', sprintf('%d-01-01 00:00:00', $year))->where('tags.date', '<=', sprintf('%d-12-31 23:59:59', $year));
         }
         $collection = $tagQuery->get();
         $return     = [];
+
         /** @var Tag $tag */
         foreach ($collection as $tag) {
             // return value for tag cloud:
@@ -208,199 +185,239 @@ class TagRepository implements TagRepositoryInterface
         return $return;
     }
 
-    /**
-     * @param  Tag  $tag
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return array
-     */
+    #[Override]
+    public function groupSearchTags(string $query, int $limit): Collection
+    {
+        $tags = $this->userGroup->tags()->orderBy('tag', 'ASC');
+        if ('' !== $query) {
+            $search = sprintf('%%%s%%', $query);
+            $tags->whereLike('tag', $search);
+        }
+
+        return $tags->take($limit)->get(['tags.*']);
+    }
+
+    #[Override]
     public function incomeInPeriod(Tag $tag, Carbon $start, Carbon $end): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
 
         $collector->setUser($this->user);
-        $collector->setRange($start, $end)->setTypes([TransactionType::DEPOSIT])->setTag($tag);
+        $collector->setRange($start, $end)->setTypes([TransactionTypeEnum::DEPOSIT->value])->setTag($tag);
 
         return $collector->getExtractedJournals();
     }
 
-    /**
-     * @param  Tag  $tag
-     *
-     * @return Carbon|null
-     */
+    #[Override]
     public function lastUseDate(Tag $tag): ?Carbon
     {
-        $journal = $tag->transactionJournals()->orderBy('date', 'DESC')->first();
-        if (null !== $journal) {
-            return $journal->date;
-        }
-
-        return null;
+        return $tag->transactionJournals()->orderBy('date', 'DESC')->first()?->date;
     }
 
     /**
      * Will return the newest tag (if known) or NULL.
-     *
-     * @return Tag|null
      */
+    #[Override]
     public function newestTag(): ?Tag
     {
+        /** @var null|Tag */
         return $this->user->tags()->whereNotNull('date')->orderBy('date', 'DESC')->first();
     }
 
-    /**
-     * @return Tag|null
-     */
+    #[Override]
     public function oldestTag(): ?Tag
     {
+        /** @var null|Tag */
         return $this->user->tags()->whereNotNull('date')->orderBy('date', 'ASC')->first();
+    }
+
+    #[Override]
+    public function periodCollection(Tag $tag, Carbon $start, Carbon $end): array
+    {
+        Log::debug(sprintf('periodCollection(#%d, %s, %s)', $tag->id, $start->format('Y-m-d'), $end->format('Y-m-d')));
+
+        return $tag
+            ->transactionJournals()
+            ->leftJoin('transactions', 'transactions.transaction_journal_id', '=', 'transaction_journals.id')
+            ->leftJoin('transaction_types', 'transaction_types.id', '=', 'transaction_journals.transaction_type_id')
+            ->leftJoin('transaction_currencies', 'transaction_currencies.id', '=', 'transactions.transaction_currency_id')
+            ->leftJoin('transaction_currencies as foreign_currencies', 'foreign_currencies.id', '=', 'transactions.foreign_currency_id')
+            ->where('transaction_journals.date', '>=', $start)
+            ->where('transaction_journals.date', '<=', $end)
+            ->where('transactions.amount', '>', 0)
+            ->get([
+                // currencies
+                'transaction_currencies.id as currency_id',
+                'transaction_currencies.code as currency_code',
+                'transaction_currencies.name as currency_name',
+                'transaction_currencies.symbol as currency_symbol',
+                'transaction_currencies.decimal_places as currency_decimal_places',
+
+                // foreign
+                'foreign_currencies.id as foreign_currency_id',
+                'foreign_currencies.code as foreign_currency_code',
+                'foreign_currencies.name as foreign_currency_name',
+                'foreign_currencies.symbol as foreign_currency_symbol',
+                'foreign_currencies.decimal_places as foreign_currency_decimal_places',
+
+                // fields
+                'transaction_journals.date',
+                'transaction_types.type',
+                'transaction_journals.transaction_currency_id',
+                'transactions.amount',
+                'transactions.native_amount as pc_amount',
+                'transactions.foreign_amount',
+            ])
+            ->toArray()
+        ;
     }
 
     /**
      * Find one or more tags based on the query.
-     *
-     * @param  string  $query
-     *
-     * @return Collection
      */
+    #[Override]
     public function searchTag(string $query): Collection
     {
         $search = sprintf('%%%s%%', $query);
 
-        return $this->user->tags()->where('tag', 'LIKE', $search)->get(['tags.*']);
+        return $this->user->tags()->whereLike('tag', $search)->get(['tags.*']);
     }
 
     /**
      * Search the users tags.
-     *
-     * @param  string  $query
-     * @param  int  $limit
-     *
-     * @return Collection
      */
+    #[Override]
     public function searchTags(string $query, int $limit): Collection
     {
-        /** @var Collection $tags */
         $tags = $this->user->tags()->orderBy('tag', 'ASC');
         if ('' !== $query) {
             $search = sprintf('%%%s%%', $query);
-            $tags->where('tag', 'LIKE', $search);
+            $tags->whereLike('tag', $search);
         }
 
-        return $tags->take($limit)->get('tags.*');
+        return $tags->take($limit)->get(['tags.*']);
     }
 
-    /**
-     * @param  array  $data
-     *
-     * @return Tag
-     */
+    #[Override]
     public function store(array $data): Tag
     {
         /** @var TagFactory $factory */
         $factory = app(TagFactory::class);
         $factory->setUser($this->user);
 
-        return $factory->create($data);
+        $res     = $factory->create($data);
+        if (null === $res) {
+            Log::error('Could not store tag based on this data', $data);
+
+            throw new FireflyException('Could not store tag. See the logs');
+        }
+
+        return $res;
     }
 
-    /**
-     * @param  Tag  $tag
-     * @param  Carbon|null  $start
-     * @param  Carbon|null  $end
-     *
-     * @return array
-     *
-     */
+    #[Override]
     public function sumsOfTag(Tag $tag, ?Carbon $start, ?Carbon $end): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
 
-        if (null !== $start && null !== $end) {
+        if ($start instanceof Carbon && $end instanceof Carbon) {
             $collector->setRange($start, $end);
         }
 
         $collector->setTag($tag)->withAccountInformation();
-        $journals = $collector->getExtractedJournals();
+        $journals  = $collector->getExtractedJournals();
 
-        $sums = [];
+        $sums      = [];
 
         /** @var array $journal */
         foreach ($journals as $journal) {
-            $currencyId        = (int)$journal['currency_id'];
-            $sums[$currencyId] = $sums[$currencyId] ?? [
-                'currency_id'                    => $currencyId,
-                'currency_name'                  => $journal['currency_name'],
-                'currency_symbol'                => $journal['currency_symbol'],
-                'currency_decimal_places'        => $journal['currency_decimal_places'],
-                TransactionType::WITHDRAWAL      => '0',
-                TransactionType::DEPOSIT         => '0',
-                TransactionType::TRANSFER        => '0',
-                TransactionType::RECONCILIATION  => '0',
-                TransactionType::OPENING_BALANCE => '0',
+            $found                    = false;
+
+            /** @var array $localTag */
+            foreach ($journal['tags'] as $localTag) {
+                if ($localTag['id'] === $tag->id) {
+                    $found = true;
+                }
+            }
+            if (false === $found) {
+                continue;
+            }
+            $currencyId               = (int) $journal['currency_id'];
+            $sums[$currencyId] ??= [
+                'currency_id'                               => $currencyId,
+                'currency_name'                             => $journal['currency_name'],
+                'currency_symbol'                           => $journal['currency_symbol'],
+                'currency_decimal_places'                   => $journal['currency_decimal_places'],
+                TransactionTypeEnum::WITHDRAWAL->value      => '0',
+                TransactionTypeEnum::DEPOSIT->value         => '0',
+                TransactionTypeEnum::TRANSFER->value        => '0',
+                TransactionTypeEnum::RECONCILIATION->value  => '0',
+                TransactionTypeEnum::OPENING_BALANCE->value => '0',
             ];
 
             // add amount to correct type:
-            $amount = app('steam')->positive((string)$journal['amount']);
-            $type   = $journal['transaction_type_type'];
-            if (TransactionType::WITHDRAWAL === $type) {
+            $amount                   = Steam::positive((string) $journal['amount']);
+            $type                     = $journal['transaction_type_type'];
+            if (TransactionTypeEnum::WITHDRAWAL->value === $type) {
                 $amount = bcmul($amount, '-1');
             }
-            $sums[$currencyId][$type] = bcadd($sums[$currencyId][$type], $amount);
+            $sums[$currencyId][$type] = bcadd((string) $sums[$currencyId][$type], $amount);
 
-            $foreignCurrencyId = $journal['foreign_currency_id'];
+            $foreignCurrencyId        = $journal['foreign_currency_id'];
             if (null !== $foreignCurrencyId && 0 !== $foreignCurrencyId) {
-                $sums[$foreignCurrencyId] = $sums[$foreignCurrencyId] ?? [
-                    'currency_id'                    => $foreignCurrencyId,
-                    'currency_name'                  => $journal['foreign_currency_name'],
-                    'currency_symbol'                => $journal['foreign_currency_symbol'],
-                    'currency_decimal_places'        => $journal['foreign_currency_decimal_places'],
-                    TransactionType::WITHDRAWAL      => '0',
-                    TransactionType::DEPOSIT         => '0',
-                    TransactionType::TRANSFER        => '0',
-                    TransactionType::RECONCILIATION  => '0',
-                    TransactionType::OPENING_BALANCE => '0',
+                $sums[$foreignCurrencyId] ??= [
+                    'currency_id'                               => $foreignCurrencyId,
+                    'currency_name'                             => $journal['foreign_currency_name'],
+                    'currency_symbol'                           => $journal['foreign_currency_symbol'],
+                    'currency_decimal_places'                   => $journal['foreign_currency_decimal_places'],
+                    TransactionTypeEnum::WITHDRAWAL->value      => '0',
+                    TransactionTypeEnum::DEPOSIT->value         => '0',
+                    TransactionTypeEnum::TRANSFER->value        => '0',
+                    TransactionTypeEnum::RECONCILIATION->value  => '0',
+                    TransactionTypeEnum::OPENING_BALANCE->value => '0',
                 ];
                 // add foreign amount to correct type:
-                $amount = app('steam')->positive((string)$journal['foreign_amount']);
-                $type   = $journal['transaction_type_type'];
-                if (TransactionType::WITHDRAWAL === $type) {
+                $amount                          = Steam::positive((string) $journal['foreign_amount']);
+                if (TransactionTypeEnum::WITHDRAWAL->value === $type) {
                     $amount = bcmul($amount, '-1');
                 }
-                $sums[$foreignCurrencyId][$type] = bcadd($sums[$foreignCurrencyId][$type], $amount);
+                $sums[$foreignCurrencyId][$type] = bcadd((string) $sums[$foreignCurrencyId][$type], $amount);
             }
         }
 
         return $sums;
     }
 
-    /**
-     * @param  Tag  $tag
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return array
-     */
+    #[Override]
+    public function tagEndsWith(string $query): Collection
+    {
+        $search = sprintf('%%%s', $query);
+
+        return $this->user->tags()->whereLike('tag', $search)->get(['tags.*']);
+    }
+
+    #[Override]
+    public function tagStartsWith(string $query): Collection
+    {
+        $search = sprintf('%s%%', $query);
+
+        return $this->user->tags()->whereLike('tag', $search)->get(['tags.*']);
+    }
+
+    #[Override]
     public function transferredInPeriod(Tag $tag, Carbon $start, Carbon $end): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
         $collector->setUser($this->user);
-        $collector->setRange($start, $end)->setTypes([TransactionType::TRANSFER])->setTag($tag);
+        $collector->setRange($start, $end)->setTypes([TransactionTypeEnum::TRANSFER->value])->setTag($tag);
 
         return $collector->getExtractedJournals();
     }
 
-    /**
-     * @param  Tag  $tag
-     * @param  array  $data
-     *
-     * @return Tag
-     */
+    #[Override]
     public function update(Tag $tag, array $data): Tag
     {
         if (array_key_exists('tag', $data)) {
@@ -431,8 +448,8 @@ class TagRepository implements TagRepositoryInterface
 
             // otherwise, update or create.
             if (!(null === $data['latitude'] && null === $data['longitude'] && null === $data['zoom_level'])) {
-                $location = $this->getLocation($tag);
-                if (null === $location) {
+                $location             = $this->getLocation($tag);
+                if (!$location instanceof Location) {
                     $location = new Location();
                     $location->locatable()->associate($tag);
                 }
@@ -448,13 +465,5 @@ class TagRepository implements TagRepositoryInterface
         }
 
         return $tag;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function getLocation(Tag $tag): ?Location
-    {
-        return $tag->locations()->first();
     }
 }

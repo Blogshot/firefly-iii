@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AbstractCronjob.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,54 +25,46 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Cronjobs;
 
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * Class AbstractCronjob
- *
- * @codeCoverageIgnore
  */
 abstract class AbstractCronjob
 {
-    public bool      $jobErrored;
-    public bool      $jobFired;
-    public bool      $jobSucceeded;
-    public ?string   $message;
-    public int       $timeBetweenRuns = 43200;
+    public bool        $jobErrored      = false;
+    public bool        $jobFired        = false;
+    public bool        $jobSucceeded    = false;
+    public ?string $message             = null;
+    public int         $timeBetweenRuns = 43_200;
     protected Carbon $date;
-    protected bool   $force;
+    protected bool $force               = false;
+    protected Collection $users;
 
     /**
      * AbstractCronjob constructor.
      */
     public function __construct()
     {
-        $this->force        = false;
-        $this->date         = today(config('app.timezone'));
-        $this->jobErrored   = false;
-        $this->jobSucceeded = false;
-        $this->jobFired     = false;
-        $this->message      = null;
+        $this->users = new Collection();
+        $this->date  = today(config('app.timezone'));
     }
 
-    /**
-     *
-     */
     abstract public function fire(): void;
 
-    /**
-     * @param  Carbon  $date
-     */
     final public function setDate(Carbon $date): void
     {
         $newDate    = clone $date;
         $this->date = $newDate;
     }
 
-    /**
-     * @param  bool  $force
-     */
     final public function setForce(bool $force): void
     {
         $this->force = $force;
+    }
+
+    final public function setUsers(Collection $users): void
+    {
+        $this->users = $users;
     }
 }

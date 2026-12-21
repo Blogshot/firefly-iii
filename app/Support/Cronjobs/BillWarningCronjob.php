@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RecurringCronjob.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -27,69 +28,69 @@ use Carbon\Carbon;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Jobs\WarnAboutBills;
 use FireflyIII\Models\Configuration;
-use Log;
-use Psr\Container\ContainerExceptionInterface;
-use Psr\Container\NotFoundExceptionInterface;
+use FireflyIII\Support\Facades\AppConfiguration;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\User;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class BillWarningCronjob
  */
-class BillWarningCronjob extends AbstractCronjob
+final class BillWarningCronjob extends AbstractCronjob
 {
     /**
      * @throws FireflyException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
      */
+    #[Override]
     public function fire(): void
     {
         Log::debug(sprintf('Now in %s', __METHOD__));
-        /** @var Configuration $config */
-        $config        = app('fireflyconfig')->get('last_bw_job', 0);
-        $lastTime      = (int)$config->data;
-        $diff          = time() - $lastTime;
-        $diffForHumans = Carbon::now()->diffForHumans(Carbon::createFromTimestamp($lastTime), null, true);
 
-        if (0 === $lastTime) {
-            Log::info('The bill warning cron-job has never fired before.');
-        }
-        // less than half a day ago:
-        if ($lastTime > 0 && $diff <= 43200) {
-            Log::info(sprintf('It has been %s since the bill warning cron-job has fired.', $diffForHumans));
-            if (false === $this->force) {
-                Log::info('The cron-job will not fire now.');
-                $this->message      = sprintf('It has been %s since the bill warning cron-job has fired. It will not fire now.', $diffForHumans);
-                $this->jobFired     = false;
-                $this->jobErrored   = false;
-                $this->jobSucceeded = false;
+        /** @var User $user */
+        foreach ($this->users as $user) {
+            /** @var Configuration $config */
+            $config        = AppConfiguration::get(sprintf('last_bw_job_%d', $user->id), 0);
+            $lastTime      = (int) $config->data;
+            $diff          = now(config('app.timezone'))->getTimestamp() - $lastTime;
+            $diffForHumans = now(config('app.timezone'))->diffForHumans(Carbon::createFromTimestamp($lastTime), null, true);
 
-                return;
+            if (0 === $lastTime) {
+                Log::info(sprintf('The bill notification cron-job has never fired before for user #%d.', $user->id));
+            }
+            // less than half a day ago:
+            if ($lastTime > 0 && $diff <= 43_200) {
+                Log::info(sprintf('It has been %s since the bill notification cron-job has fired for user #%d.', $diffForHumans, $user->id));
+                if (false === $this->force || false === $user->hasRole('owner')) {
+                    Log::info(sprintf('The cron-job will not fire now for user #%d.', $user->id));
+                    $this->message      = sprintf('It has been %s since the bill notification cron-job has fired. It will not fire now.', $diffForHumans);
+                    $this->jobFired     = false;
+                    $this->jobErrored   = false;
+                    $this->jobSucceeded = false;
+
+                    continue;
+                }
+
+                Log::info(sprintf('Execution of the bill notification cron-job has been FORCED for user #%d.', $user->id));
             }
 
-            // fire job regardless.
-            if (true === $this->force) {
-                Log::info('Execution of the bill warning cron-job has been FORCED.');
+            if ($lastTime > 0 && $diff > 43_200) {
+                Log::info(sprintf('It has been %s since the bill notification cron-job has fired. It will fire now for user #%d!', $diffForHumans, $user->id));
             }
+
+            $this->fireWarnings($user);
         }
-
-        if ($lastTime > 0 && $diff > 43200) {
-            Log::info(sprintf('It has been %s since the bill warning cron-job has fired. It will fire now!', $diffForHumans));
-        }
-
-        $this->fireWarnings();
-
-        app('preferences')->mark();
+        Preferences::mark();
     }
 
-    /**
-     *
-     */
-    private function fireWarnings(): void
+    private function fireWarnings(User $user): void
     {
-        Log::info(sprintf('Will now fire bill warning job task for date "%s".', $this->date->format('Y-m-d H:i:s')));
+        Log::info(sprintf('Will now fire bill notification job task for date "%s" and user #%d.', $this->date->format('Y-m-d H:i:s'), $user->id));
+
         /** @var WarnAboutBills $job */
-        $job = app(WarnAboutBills::class);
+        $job                = app(WarnAboutBills::class);
         $job->setDate($this->date);
+        $job->setUser($user);
         $job->setForce($this->force);
         $job->handle();
 
@@ -97,10 +98,10 @@ class BillWarningCronjob extends AbstractCronjob
         $this->jobFired     = true;
         $this->jobErrored   = false;
         $this->jobSucceeded = true;
-        $this->message      = 'Bill warning cron job fired successfully.';
+        $this->message      = 'Bill notification cron job fired successfully.';
 
-        app('fireflyconfig')->set('last_bw_job', (int)$this->date->format('U'));
-        Log::info(sprintf('Marked the last time this job has run as "%s" (%d)', $this->date->format('Y-m-d H:i:s'), (int)$this->date->format('U')));
-        Log::info('Done with bill warning cron job task.');
+        AppConfiguration::set(sprintf('last_bw_job_%d', $user->id), (int) $this->date->format('U'));
+        Log::info(sprintf('Marked the last time this job has run as "%s" (%d) for user #%d', $this->date->format('Y-m-d H:i:s'), (int) $this->date->format('U'), $user->id));
+        Log::info('Done with bill notification cron job task.');
     }
 }

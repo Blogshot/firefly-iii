@@ -1,4 +1,5 @@
 <?php
+
 /**
  * BasicDataSupport.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -27,30 +28,23 @@ use Carbon\Carbon;
 
 /**
  * Trait BasicDataSupport
- *
  */
 trait BasicDataSupport
 {
     /**
      * Find the ID in a given array. Return '0' if not there (amount).
      *
-     * @param  array  $array
-     * @param  int  $entryId
-     *
      * @return null|mixed
      */
     protected function isInArray(array $array, int $entryId)
     {
-        return $array[$entryId] ?? '0';
+        $key = $this->convertToPrimary ? 'pc_balance' : 'balance';
+
+        return $array[$entryId][$key] ?? '0';
     }
 
     /**
      * Find the ID in a given array. Return null if not there (amount).
-     *
-     * @param  array  $array
-     * @param  int  $entryId
-     *
-     * @return null|Carbon
      */
     protected function isInArrayDate(array $array, int $entryId): ?Carbon
     {

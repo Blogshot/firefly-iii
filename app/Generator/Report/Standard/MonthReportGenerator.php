@@ -27,49 +27,50 @@ use Carbon\Carbon;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Generator\Report\ReportGeneratorInterface;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Throwable;
 
 /**
  * Class MonthReportGenerator.
- *
- * @codeCoverageIgnore
  */
-class MonthReportGenerator implements ReportGeneratorInterface
+final class MonthReportGenerator implements ReportGeneratorInterface
 {
     /** @var Collection The accounts involved in the report. */
-    private $accounts;
+    private ?Collection $accounts = null;
+
     /** @var Carbon The end date. */
-    private $end;
+    private ?Carbon $end          = null;
+
     /** @var Carbon The start date. */
-    private $start;
+    private ?Carbon $start        = null;
 
     /**
      * Generates the report.
      *
-     * @return string
+     * @throws FireflyException
      */
+    #[Override]
     public function generate(): string
     {
         $accountIds = implode(',', $this->accounts->pluck('id')->toArray());
         $reportType = 'default';
 
         try {
-            return view('reports.default.month', compact('accountIds', 'reportType'))->with('start', $this->start)->with('end', $this->end)->render();
+            return view('reports.default.month', ['accountIds' => $accountIds, 'reportType' => $reportType])->with('start', $this->start)->with('end', $this->end)->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render reports.default.month: %s', $e->getMessage()));
-            $result = 'Could not render report view.';
+            Log::error($e->getTraceAsString());
+            $result = sprintf('Could not render report view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
     }
 
     /**
      * Sets the accounts involved in the report.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setAccounts(Collection $accounts): ReportGeneratorInterface
     {
         $this->accounts = $accounts;
@@ -79,11 +80,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Unused budget setter.
-     *
-     * @param  Collection  $budgets
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setBudgets(Collection $budgets): ReportGeneratorInterface
     {
         return $this;
@@ -91,11 +89,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Unused category setter.
-     *
-     * @param  Collection  $categories
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setCategories(Collection $categories): ReportGeneratorInterface
     {
         return $this;
@@ -103,11 +98,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the end date of the report.
-     *
-     * @param  Carbon  $date
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setEndDate(Carbon $date): ReportGeneratorInterface
     {
         $this->end = $date;
@@ -117,11 +109,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the expenses used in this report.
-     *
-     * @param  Collection  $expense
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setExpense(Collection $expense): ReportGeneratorInterface
     {
         return $this;
@@ -129,11 +118,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the start date of this report.
-     *
-     * @param  Carbon  $date
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setStartDate(Carbon $date): ReportGeneratorInterface
     {
         $this->start = $date;
@@ -143,11 +129,8 @@ class MonthReportGenerator implements ReportGeneratorInterface
 
     /**
      * Set the tags used in this report.
-     *
-     * @param  Collection  $tags
-     *
-     * @return ReportGeneratorInterface
      */
+    #[Override]
     public function setTags(Collection $tags): ReportGeneratorInterface
     {
         return $this;

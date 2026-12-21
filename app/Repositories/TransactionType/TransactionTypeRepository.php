@@ -1,4 +1,5 @@
 <?php
+
 /**
  * TransactionTypeRepository.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,44 +24,19 @@ declare(strict_types=1);
 
 namespace FireflyIII\Repositories\TransactionType;
 
+use FireflyIII\Enums\TransactionTypeEnum;
+use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\TransactionType;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class TransactionTypeRepository
  */
-class TransactionTypeRepository implements TransactionTypeRepositoryInterface
+final class TransactionTypeRepository implements TransactionTypeRepositoryInterface
 {
-    /**
-     * @param  TransactionType|null  $type
-     * @param  string|null  $typeString
-     *
-     * @return TransactionType
-     */
-    public function findTransactionType(?TransactionType $type, ?string $typeString): TransactionType
-    {
-        Log::debug('Now looking for a transaction type.');
-        if (null !== $type) {
-            Log::debug(sprintf('Found $type in parameters, its %s. Will return it.', $type->type));
-
-            return $type;
-        }
-        $typeString = $typeString ?? TransactionType::WITHDRAWAL;
-        $search     = $this->findByType($typeString);
-        if (null === $search) {
-            $search = $this->findByType(TransactionType::WITHDRAWAL);
-        }
-        Log::debug(sprintf('Tried to search for "%s", came up with "%s". Will return it.', $typeString, $search->type));
-
-        return $search;
-    }
-
-    /**
-     * @param  string  $type
-     *
-     * @return TransactionType|null
-     */
+    #[Override]
     public function findByType(string $type): ?TransactionType
     {
         $search = ucfirst($type);
@@ -68,18 +44,36 @@ class TransactionTypeRepository implements TransactionTypeRepositoryInterface
         return TransactionType::whereType($search)->first();
     }
 
-    /**
-     * @param  string  $query
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
+    #[Override]
+    public function findTransactionType(?TransactionType $type, ?string $typeString): TransactionType
+    {
+        Log::debug('Now looking for a transaction type.');
+        if ($type instanceof TransactionType) {
+            Log::debug(sprintf('Found $type in parameters, its %s. Will return it.', $type->type));
+
+            return $type;
+        }
+        $typeString ??= TransactionTypeEnum::WITHDRAWAL->value;
+        $search = $this->findByType($typeString);
+        if (!$search instanceof TransactionType) {
+            $typeString = TransactionTypeEnum::WITHDRAWAL->value;
+            $search     = $this->findByType($typeString);
+        }
+        if (null === $search) {
+            throw new FireflyException(sprintf('Could not find a transaction type for "%s".', $typeString));
+        }
+        Log::debug(sprintf('Tried to search for "%s", came up with "%s". Will return it.', $typeString, $search->type));
+
+        return $search;
+    }
+
+    #[Override]
     public function searchTypes(string $query, int $limit): Collection
     {
         if ('' === $query) {
             return TransactionType::get();
         }
 
-        return TransactionType::where('type', 'LIKE', sprintf('%%%s%%', $query))->take($limit)->get();
+        return TransactionType::whereLike('type', sprintf('%%%s%%', $query))->take($limit)->get();
     }
 }

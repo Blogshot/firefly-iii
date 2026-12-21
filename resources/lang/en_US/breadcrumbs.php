@@ -24,9 +24,7 @@ declare(strict_types=1);
 
 return [
     'home'                   => 'Home',
-    'budgets'                => 'Budgets',
     'subscriptions'          => 'Subscriptions',
-    'transactions'           => 'Transactions',
     'title_expenses'         => 'Expenses',
     'title_withdrawal'       => 'Expenses',
     'title_revenue'          => 'Revenue / income',
@@ -42,17 +40,19 @@ return [
     'accounts'               => 'Accounts',
     'changePassword'         => 'Change your password',
     'change_email'           => 'Change your email address',
-    'bills'                  => 'Bills',
-    'newBill'                => 'New bill',
-    'edit_bill'              => 'Edit bill ":name"',
-    'delete_bill'            => 'Delete bill ":name"',
+    'bills'                  => 'Subscriptions',
+    'newBill'                => 'New subscription',
+    'edit_bill'              => 'Edit subscription ":name"',
+    'delete_bill'            => 'Delete subscription ":name"',
     'reports'                => 'Reports',
     'search_result'          => 'Search results for ":query"',
     'withdrawal_list'        => 'Expenses',
+    'all_list'               => 'All transactions',
     'Withdrawal_list'        => 'Expenses',
     'deposit_list'           => 'Revenue, income and deposits',
     'transfer_list'          => 'Transfers',
     'transfers_list'         => 'Transfers',
+
     'reconciliation_list'    => 'Reconciliations',
     'create_withdrawal'      => 'Create new withdrawal',
     'create_deposit'         => 'Create new deposit',
@@ -75,4 +75,18 @@ return [
     'revenue_accounts'       => 'Revenue accounts',
     'liabilities_accounts'   => 'Liabilities',
     'placeholder'            => '[Placeholder]',
+
+    // mfa
+    'profile_mfa'            => 'Multi-factor authentication',
+    'mfa_enableMFA'          => 'Enable multi-factor authentication',
+    'mfa_backup_codes'       => 'Backup codes',
+    'mfa_disableMFA'         => 'Disable multi-factor authentication',
+
+    // notifications
+    'notification_index'     => 'Owner notifications',
+    'notifications'          => 'Notifications',
+
+    // exchange rates
+    'exchange_rates_index'   => 'Exchange rates',
+    'exchange_rates_rates'   => 'Exchange rates between :from and :to (and the other way around)',
 ];

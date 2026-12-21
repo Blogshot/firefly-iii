@@ -1,4 +1,5 @@
 <?php
+
 /**
  * NoCategoryRepository.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,44 +25,43 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Category;
 
 use Carbon\Carbon;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
-use FireflyIII\Models\TransactionType;
-use FireflyIII\User;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\Support\Report\Summarizer\TransactionSummarizer;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use Illuminate\Support\Collection;
+use Override;
 
 /**
- *
  * Class NoCategoryRepository
  */
-class NoCategoryRepository implements NoCategoryRepositoryInterface
+final class NoCategoryRepository implements NoCategoryRepositoryInterface, UserGroupInterface
 {
-    private User $user;
+    use UserGroupTrait;
 
     /**
      * This method returns a list of all the withdrawal transaction journals (as arrays) set in that period
      * which have no category set to them. It's grouped per currency, with as few details in the array
      * as possible. Amounts are always negative.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     *
-     * @return array
      */
+    #[Override]
     public function listExpenses(Carbon $start, Carbon $end, ?Collection $accounts = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::WITHDRAWAL])->withoutCategory();
-        if (null !== $accounts && $accounts->count() > 0) {
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::WITHDRAWAL->value])->withoutCategory();
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
+            $collector->excludeDestinationAccounts($accounts); // to exclude withdrawals to liabilities.
         }
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId         = (int)$journal['currency_id'];
-            $array[$currencyId] = $array[$currencyId] ?? [
+            $currencyId                                                              = (int) $journal['currency_id'];
+            $array[$currencyId]                  ??= [
                 'categories'              => [],
                 'currency_id'             => $currencyId,
                 'currency_name'           => $journal['currency_name'],
@@ -70,19 +70,26 @@ class NoCategoryRepository implements NoCategoryRepositoryInterface
                 'currency_decimal_places' => $journal['currency_decimal_places'],
             ];
             // info about the non-existent category:
-            $array[$currencyId]['categories'][0] = $array[$currencyId]['categories'][0] ?? [
+            $array[$currencyId]['categories'][0] ??= [
                 'id'                   => 0,
-                'name'                 => (string)trans('firefly.noCategory'),
+                'name'                 => (string) trans('firefly.noCategory'),
                 'transaction_journals' => [],
             ];
 
             // add journal to array:
             // only a subset of the fields.
-            $journalId = (int)$journal['transaction_journal_id'];
-            $array[$currencyId]['categories'][0]['transaction_journals'][$journalId]
-                       = [
-                'amount' => app('steam')->negative($journal['amount']),
-                'date'   => $journal['date'],
+            $journalId                                                               = (int) $journal['transaction_journal_id'];
+            $array[$currencyId]['categories'][0]['transaction_journals'][$journalId] = [
+                'amount'                  => Steam::negative($journal['amount']),
+                'currency_id'             => (int) $journal['currency_id'],
+                'currency_name'           => (string) $journal['currency_name'],
+                'currency_symbol'         => (string) $journal['currency_symbol'],
+                'currency_code'           => (string) $journal['currency_code'],
+                'currency_decimal_places' => (int) $journal['currency_decimal_places'],
+                'foreign_currency_id'     => (int) ($journal['foreign_currency_id'] ?? 0),
+                'foreign_amount'          => array_key_exists('foreign_amount', $journal) && null !== $journal['foreign_amount'] ? Steam::negative((string) $journal['foreign_amount']) : null,
+                'pc_amount'               => array_key_exists('pc_amount', $journal) && null !== $journal['pc_amount'] ? Steam::negative((string) $journal['pc_amount']) : null,
+                'date'                    => $journal['date'],
             ];
         }
 
@@ -90,38 +97,26 @@ class NoCategoryRepository implements NoCategoryRepositoryInterface
     }
 
     /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-    }
-
-    /**
      * This method returns a list of all the deposit transaction journals (as arrays) set in that period
      * which have no category set to them. It's grouped per currency, with as few details in the array
      * as possible. Amounts are always positive.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     *
-     * @return array
      */
+    #[Override]
     public function listIncome(Carbon $start, Carbon $end, ?Collection $accounts = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::DEPOSIT])->withoutCategory();
-        if (null !== $accounts && $accounts->count() > 0) {
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::DEPOSIT->value])->withoutCategory();
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
+            $collector->excludeSourceAccounts($accounts); // to prevent income from liabilities.
         }
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId         = (int)$journal['currency_id'];
-            $array[$currencyId] = $array[$currencyId] ?? [
+            $currencyId                                                              = (int) $journal['currency_id'];
+            $array[$currencyId]                  ??= [
                 'categories'              => [],
                 'currency_id'             => $currencyId,
                 'currency_name'           => $journal['currency_name'],
@@ -131,18 +126,25 @@ class NoCategoryRepository implements NoCategoryRepositoryInterface
             ];
 
             // info about the non-existent category:
-            $array[$currencyId]['categories'][0] = $array[$currencyId]['categories'][0] ?? [
+            $array[$currencyId]['categories'][0] ??= [
                 'id'                   => 0,
-                'name'                 => (string)trans('firefly.noCategory'),
+                'name'                 => (string) trans('firefly.noCategory'),
                 'transaction_journals' => [],
             ];
             // add journal to array:
             // only a subset of the fields.
-            $journalId = (int)$journal['transaction_journal_id'];
-            $array[$currencyId]['categories'][0]['transaction_journals'][$journalId]
-                       = [
-                'amount' => app('steam')->positive($journal['amount']),
-                'date'   => $journal['date'],
+            $journalId                                                               = (int) $journal['transaction_journal_id'];
+            $array[$currencyId]['categories'][0]['transaction_journals'][$journalId] = [
+                'amount'                  => Steam::positive($journal['amount']),
+                'currency_id'             => (int) $journal['currency_id'],
+                'currency_name'           => (string) $journal['currency_name'],
+                'currency_symbol'         => (string) $journal['currency_symbol'],
+                'currency_code'           => (string) $journal['currency_code'],
+                'currency_decimal_places' => (int) $journal['currency_decimal_places'],
+                'foreign_currency_id'     => (int) ($journal['foreign_currency_id'] ?? 0),
+                'foreign_amount'          => array_key_exists('foreign_amount', $journal) && null !== $journal['foreign_amount'] ? Steam::positive((string) $journal['foreign_amount']) : null,
+                'pc_amount'               => array_key_exists('pc_amount', $journal) && null !== $journal['pc_amount'] ? Steam::positive((string) $journal['pc_amount']) : null,
+                'date'                    => $journal['date'],
             ];
         }
 
@@ -151,65 +153,42 @@ class NoCategoryRepository implements NoCategoryRepositoryInterface
 
     /**
      * Sum of withdrawal journals in period without a category, grouped per currency. Amounts are always negative.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     *
-     * @return array
      */
+    #[Override]
     public function sumExpenses(Carbon $start, Carbon $end, ?Collection $accounts = null): array
     {
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::WITHDRAWAL])->withoutCategory();
+        $collector  = app(GroupCollectorInterface::class);
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::WITHDRAWAL->value])->withoutCategory();
 
-        if (null !== $accounts && $accounts->count() > 0) {
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
         }
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals   = $collector->getExtractedJournals();
+        $summarizer = new TransactionSummarizer($this->user);
 
-        foreach ($journals as $journal) {
-            $currencyId                = (int)$journal['currency_id'];
-            $array[$currencyId]        = $array[$currencyId] ?? [
-                'sum'                     => '0',
-                'currency_id'             => $currencyId,
-                'currency_name'           => $journal['currency_name'],
-                'currency_symbol'         => $journal['currency_symbol'],
-                'currency_code'           => $journal['currency_code'],
-                'currency_decimal_places' => $journal['currency_decimal_places'],
-            ];
-            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], app('steam')->negative($journal['amount'] ?? '0'));
-        }
-
-        return $array;
+        return $summarizer->groupByCurrencyId($journals);
     }
 
     /**
      * Sum of income journals in period without a category, grouped per currency. Amounts are always positive.
-     *
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     * @param  Collection|null  $accounts
-     *
-     * @return array
      */
+    #[Override]
     public function sumIncome(Carbon $start, Carbon $end, ?Collection $accounts = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::DEPOSIT])->withoutCategory();
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::DEPOSIT->value])->withoutCategory();
 
-        if (null !== $accounts && $accounts->count() > 0) {
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
         }
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId                = (int)$journal['currency_id'];
-            $array[$currencyId]        = $array[$currencyId] ?? [
+            $currencyId                = (int) $journal['currency_id'];
+            $array[$currencyId] ??= [
                 'sum'                     => '0',
                 'currency_id'             => $currencyId,
                 'currency_name'           => $journal['currency_name'],
@@ -217,30 +196,28 @@ class NoCategoryRepository implements NoCategoryRepositoryInterface
                 'currency_code'           => $journal['currency_code'],
                 'currency_decimal_places' => $journal['currency_decimal_places'],
             ];
-            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], app('steam')->positive($journal['amount']));
+            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], Steam::positive($journal['amount']));
         }
 
         return $array;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function sumTransfers(Carbon $start, Carbon $end, ?Collection $accounts = null): array
     {
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
-        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionType::TRANSFER])->withoutCategory();
+        $collector->setUser($this->user)->setRange($start, $end)->setTypes([TransactionTypeEnum::TRANSFER->value])->withoutCategory();
 
-        if (null !== $accounts && $accounts->count() > 0) {
+        if ($accounts instanceof Collection && $accounts->count() > 0) {
             $collector->setAccounts($accounts);
         }
-        $journals = $collector->getExtractedJournals();
-        $array    = [];
+        $journals  = $collector->getExtractedJournals();
+        $array     = [];
 
         foreach ($journals as $journal) {
-            $currencyId                = (int)$journal['currency_id'];
-            $array[$currencyId]        = $array[$currencyId] ?? [
+            $currencyId                = (int) $journal['currency_id'];
+            $array[$currencyId] ??= [
                 'sum'                     => '0',
                 'currency_id'             => $currencyId,
                 'currency_name'           => $journal['currency_name'],
@@ -248,7 +225,7 @@ class NoCategoryRepository implements NoCategoryRepositoryInterface
                 'currency_code'           => $journal['currency_code'],
                 'currency_decimal_places' => $journal['currency_decimal_places'],
             ];
-            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], app('steam')->positive($journal['amount']));
+            $array[$currencyId]['sum'] = bcadd($array[$currencyId]['sum'], Steam::positive($journal['amount']));
         }
 
         return $array;

@@ -24,189 +24,237 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Controllers\Transaction;
 
 use Carbon\Carbon;
-use FireflyIII\Events\UpdatedTransactionGroup;
+use FireflyIII\Enums\AccountTypeEnum;
+use FireflyIII\Enums\TransactionTypeEnum;
+use FireflyIII\Events\Model\TransactionGroup\DestroyedSingleTransactionGroup;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupEventFlags;
+use FireflyIII\Events\Model\TransactionGroup\TransactionGroupEventObjects;
+use FireflyIII\Events\Model\TransactionGroup\UpdatedSingleTransactionGroup;
+use FireflyIII\Events\Model\Webhook\WebhookMessagesRequestSending;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\MassDeleteJournalRequest;
 use FireflyIII\Http\Requests\MassEditJournalRequest;
-use FireflyIII\Models\AccountType;
 use FireflyIII\Models\TransactionJournal;
-use FireflyIII\Models\TransactionType;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Budget\BudgetRepositoryInterface;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
 use FireflyIII\Services\Internal\Update\JournalUpdateService;
-use Illuminate\Contracts\Foundation\Application;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\Facades\Steam;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View as IlluminateView;
 use InvalidArgumentException;
-use Log;
 
 /**
  * Class MassController.
- *
  */
-class MassController extends Controller
+final class MassController extends Controller
 {
     private JournalRepositoryInterface $repository;
 
     /**
      * MassController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.transactions'));
-                app('view')->share('mainTitleIcon', 'fa-exchange');
-                $this->repository = app(JournalRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.transactions'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
+            $this->repository = app(JournalRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Mass delete transactions.
-     *
-     * @param  array  $journals
-     *
-     * @return IlluminateView
      */
     public function delete(array $journals): IlluminateView
     {
-        $subTitle = (string)trans('firefly.mass_delete_journals');
+        $subTitle = (string) trans('firefly.mass_delete_journals');
 
         // put previous url in session
-        $this->rememberPreviousUrl('transactions.mass-delete.url');
-
-        return view('transactions.mass.delete', compact('journals', 'subTitle'));
+        return view('transactions.mass.delete', ['journals' => $journals, 'subTitle' => $subTitle, 'from' => $this->requestFrom]);
     }
 
-    /**
-     * Do the mass delete.
-     *
-     * @param  MassDeleteJournalRequest  $request
-     *
-     * @return Application|Redirector|RedirectResponse
-     *
-     */
-    public function destroy(MassDeleteJournalRequest $request)
+    public function destroy(MassDeleteJournalRequest $request): RedirectResponse
     {
-        $ids   = $request->get('confirm_mass_delete');
-        $count = 0;
+        Log::debug(sprintf('Now in %s', __METHOD__));
+        $ids     = $request->input('confirm_mass_delete');
+        $count   = 0;
+
+        $objects = new TransactionGroupEventObjects();
+
         if (is_array($ids)) {
+            Log::debug('Array of IDs', $ids);
+
             /** @var string $journalId */
             foreach ($ids as $journalId) {
-                /** @var TransactionJournal $journal */
-                $journal = $this->repository->find((int)$journalId);
-                if (null !== $journal && (int)$journalId === $journal->id) {
+                Log::debug(sprintf('Searching for ID #%d', $journalId));
+
+                /** @var null|TransactionJournal $journal */
+                $journal = $this->repository->find((int) $journalId);
+                if (null !== $journal && (int) $journalId === $journal->id) {
+                    $objects->appendFromTransactionGroup($journal->transactionGroup);
                     $this->repository->destroyJournal($journal);
+
                     ++$count;
+                    Log::debug(sprintf('Deleted transaction journal #%d', $journalId));
+
+                    continue;
                 }
+                Log::debug(sprintf('Could not find transaction journal #%d', $journalId));
             }
         }
-        app('preferences')->mark();
-        session()->flash('success', (string)trans_choice('firefly.mass_deleted_transactions_success', $count));
+        Preferences::mark();
+        session()->flash('success', trans_choice('firefly.mass_deleted_transactions_success', $count));
 
-        // redirect to previous URL:
-        return redirect($this->getPreviousUrl('transactions.mass-delete.url'));
+        // trigger just after destruction
+        $flags   = new TransactionGroupEventFlags();
+        event(new DestroyedSingleTransactionGroup($flags, $objects));
+        event(new WebhookMessagesRequestSending());
+
+        return redirect(route('index').$this->postFrom);
     }
 
     /**
      * Mass edit of journals.
-     *
-     * @param  array  $journals
-     *
-     * @return IlluminateView
      */
     public function edit(array $journals): IlluminateView
     {
-        $subTitle = (string)trans('firefly.mass_edit_journals');
+        $subTitle            = (string) trans('firefly.mass_edit_journals');
 
         /** @var AccountRepositoryInterface $accountRepository */
-        $accountRepository = app(AccountRepositoryInterface::class);
+        $accountRepository   = app(AccountRepositoryInterface::class);
 
         // valid withdrawal sources:
-        $array             = array_keys(config(sprintf('firefly.source_dests.%s', TransactionType::WITHDRAWAL)));
-        $withdrawalSources = $accountRepository->getAccountsByType($array);
+        $array               = array_keys(config(sprintf('firefly.source_dests.%s', TransactionTypeEnum::WITHDRAWAL->value)));
+        $withdrawalSources   = $accountRepository->getAccountsByType($array);
 
         // valid deposit destinations:
-        $array               = config(sprintf('firefly.source_dests.%s.%s', TransactionType::DEPOSIT, AccountType::REVENUE));
+        $array               = config(sprintf('firefly.source_dests.%s.%s', TransactionTypeEnum::DEPOSIT->value, AccountTypeEnum::REVENUE->value));
         $depositDestinations = $accountRepository->getAccountsByType($array);
 
         /** @var BudgetRepositoryInterface $budgetRepository */
-        $budgetRepository = app(BudgetRepositoryInterface::class);
-        $budgets          = $budgetRepository->getBudgets();
+        $budgetRepository    = app(BudgetRepositoryInterface::class);
+        $budgets             = $budgetRepository->getBudgets();
 
         // reverse amounts
         foreach ($journals as $index => $journal) {
-            $journals[$index]['amount']         = app('steam')->bcround(app('steam')->positive($journal['amount']), $journal['currency_decimal_places']);
-            $journals[$index]['foreign_amount'] = null === $journal['foreign_amount'] ?
-                null : app('steam')->positive($journal['foreign_amount']);
+            $journals[$index]['amount']         = Steam::bcround(Steam::positive($journal['amount']), $journal['currency_decimal_places']);
+            $journals[$index]['foreign_amount'] = null === $journal['foreign_amount'] ? null : Steam::positive($journal['foreign_amount']);
         }
 
-        $this->rememberPreviousUrl('transactions.mass-edit.url');
-
-        return view('transactions.mass.edit', compact('journals', 'subTitle', 'withdrawalSources', 'depositDestinations', 'budgets'));
+        return view('transactions.mass.edit', [
+            'journals'            => $journals,
+            'subTitle'            => $subTitle,
+            'withdrawalSources'   => $withdrawalSources,
+            'depositDestinations' => $depositDestinations,
+            'budgets'             => $budgets,
+            'from'                => $this->requestFrom,
+        ]);
     }
 
     /**
      * Mass update of journals.
      *
-     * @param  MassEditJournalRequest  $request
-     *
-     * @return RedirectResponse|Redirector
      * @throws FireflyException
      */
-    public function update(MassEditJournalRequest $request)
+    public function update(MassEditJournalRequest $request): RedirectResponse
     {
-        $journalIds = $request->get('journals');
+        $journalIds = $request->input('journals');
         if (!is_array($journalIds)) {
             // TODO this is a weird error, should be caught.
             throw new FireflyException('This is not an array.');
         }
-        $count = 0;
+        $count      = 0;
+
         /** @var string $journalId */
         foreach ($journalIds as $journalId) {
-            $integer = (int)$journalId;
+            $integer = (int) $journalId;
+
             try {
                 $this->updateJournal($integer, $request);
-                $count++;
+                ++$count;
             } catch (FireflyException $e) {
-                // @ignoreException
+                Log::debug(sprintf('Could not update journal #%d: %s', $integer, $e->getMessage()));
             }
         }
 
-        app('preferences')->mark();
-        session()->flash('success', (string)trans_choice('firefly.mass_edited_transactions_success', $count));
+        Preferences::mark();
+        session()->flash('success', trans_choice('firefly.mass_edited_transactions_success', $count));
 
-        // redirect to previous URL:
-        return redirect($this->getPreviousUrl('transactions.mass-edit.url'));
+        return redirect(route('index').$this->postFrom);
+    }
+
+    private function getDateFromRequest(MassEditJournalRequest $request, int $journalId, string $key): ?Carbon
+    {
+        $value = $request->input($key);
+        if (!is_array($value)) {
+            return null;
+        }
+        if (!array_key_exists($journalId, $value)) {
+            return null;
+        }
+
+        try {
+            $carbon = Carbon::parse($value[$journalId]);
+        } catch (InvalidArgumentException $e) {
+            Log::warning(sprintf('Could not parse "%s" but dont mind', $value[$journalId]));
+            Log::warning($e->getMessage());
+
+            return null;
+        }
+
+        return $carbon;
+    }
+
+    private function getIntFromRequest(MassEditJournalRequest $request, int $journalId, string $string): ?int
+    {
+        $value = $request->input($string);
+        if (!is_array($value)) {
+            return null;
+        }
+        if (!array_key_exists($journalId, $value)) {
+            return null;
+        }
+
+        return (int) $value[$journalId];
+    }
+
+    private function getStringFromRequest(MassEditJournalRequest $request, int $journalId, string $string): ?string
+    {
+        $value = $request->input($string);
+        if (!is_array($value)) {
+            return null;
+        }
+        if (!array_key_exists($journalId, $value)) {
+            return null;
+        }
+
+        return (string) $value[$journalId];
     }
 
     /**
-     * @param  int  $journalId
-     * @param  MassEditJournalRequest  $request
-     *
      * @throws FireflyException
      */
     private function updateJournal(int $journalId, MassEditJournalRequest $request): void
     {
         $journal = $this->repository->find($journalId);
-        if (null === $journal) {
+        $objects = TransactionGroupEventObjects::collectFromTransactionGroup($journal->transactionGroup);
+
+        if (!$journal instanceof TransactionJournal) {
             throw new FireflyException(sprintf('Trying to edit non-existent or deleted journal #%d', $journalId));
         }
         $service = app(JournalUpdateService::class);
         // for each field, call the update service.
         $service->setTransactionJournal($journal);
 
-        $data = [
+        $data    = [
             'date'             => $this->getDateFromRequest($request, $journal->id, 'date'),
             'description'      => $this->getStringFromRequest($request, $journal->id, 'description'),
             'source_id'        => $this->getIntFromRequest($request, $journal->id, 'source_id'),
@@ -223,77 +271,10 @@ class MassController extends Controller
         // call service to update.
         $service->setData($data);
         $service->update();
-        // trigger rules
-        event(new UpdatedTransactionGroup($journal->transactionGroup, true, true));
-    }
-
-    /**
-     * @param  MassEditJournalRequest  $request
-     * @param  int  $journalId
-     * @param  string  $key
-     *
-     * @return Carbon|null
-     * @codeCoverageIgnore
-     */
-    private function getDateFromRequest(MassEditJournalRequest $request, int $journalId, string $key): ?Carbon
-    {
-        $value = $request->get($key);
-        if (!is_array($value)) {
-            return null;
-        }
-        if (!array_key_exists($journalId, $value)) {
-            return null;
-        }
-        try {
-            $carbon = Carbon::parse($value[$journalId]);
-        } catch (InvalidArgumentException $e) {
-            $e->getMessage();
-
-            return null;
-        }
-
-        return $carbon;
-    }
-
-    /**
-     * @param  MassEditJournalRequest  $request
-     * @param  int  $journalId
-     * @param  string  $string
-     *
-     * @return string|null
-     * @codeCoverageIgnore
-     */
-    private function getStringFromRequest(MassEditJournalRequest $request, int $journalId, string $string): ?string
-    {
-        $value = $request->get($string);
-        if (!is_array($value)) {
-            return null;
-        }
-        if (!array_key_exists($journalId, $value)) {
-            return null;
-        }
-
-        return (string)$value[$journalId];
-    }
-
-    /**
-     * @param  MassEditJournalRequest  $request
-     * @param  int  $journalId
-     * @param  string  $string
-     *
-     * @return int|null
-     * @codeCoverageIgnore
-     */
-    private function getIntFromRequest(MassEditJournalRequest $request, int $journalId, string $string): ?int
-    {
-        $value = $request->get($string);
-        if (!is_array($value)) {
-            return null;
-        }
-        if (!array_key_exists($journalId, $value)) {
-            return null;
-        }
-
-        return (int)$value[$journalId];
+        $updated = $service->getTransactionJournal();
+        $objects->appendFromTransactionGroup($updated->transactionGroup);
+        $flags   = new TransactionGroupEventFlags();
+        event(new UpdatedSingleTransactionGroup($flags, $objects));
+        event(new WebhookMessagesRequestSending());
     }
 }

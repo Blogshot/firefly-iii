@@ -23,30 +23,34 @@ declare(strict_types=1);
 
 namespace FireflyIII\Support\Binder;
 
+use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\TransactionCurrency;
+use FireflyIII\Support\Facades\Amount;
 use Illuminate\Routing\Route;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class CurrencyCode.
  */
-class CurrencyCode implements BinderInterface
+final class CurrencyCode implements BinderInterface
 {
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return TransactionCurrency
      * @throws NotFoundHttpException
      */
+    #[Override]
     public static function routeBinder(string $value, Route $route): TransactionCurrency
     {
         if (auth()->check()) {
-            $currency = TransactionCurrency::where('code', trim($value))->first();
-            if (null !== $currency) {
-                return $currency;
+            try {
+                $currency = Amount::getTransactionCurrencyByCode(trim($value));
+            } catch (FireflyException) {
+                throw new NotFoundHttpException();
             }
+
+            return $currency;
         }
+
         throw new NotFoundHttpException();
     }
 }

@@ -26,25 +26,25 @@ namespace FireflyIII\Api\V1\Requests\Models\Bill;
 
 use FireflyIII\Models\Bill;
 use FireflyIII\Rules\IsBoolean;
+use FireflyIII\Rules\IsValidPositiveAmount;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Validator;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class UpdateRequest
- *
- * @codeCoverageIgnore
  */
-class UpdateRequest extends FormRequest
+final class UpdateRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
@@ -71,8 +71,6 @@ class UpdateRequest extends FormRequest
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
@@ -80,42 +78,40 @@ class UpdateRequest extends FormRequest
         $bill = $this->route()->parameter('bill');
 
         return [
-            'name'           => sprintf('between:1,255|uniqueObjectForUser:bills,name,%d', $bill->id),
-            'amount_min'     => 'numeric|gt:0',
-            'amount_max'     => 'numeric|gt:0',
-            'currency_id'    => 'numeric|exists:transaction_currencies,id',
-            'currency_code'  => 'min:3|max:3|exists:transaction_currencies,code',
-            'date'           => 'date',
-            'end_date'       => 'date|after:date',
-            'extension_date' => 'date|after:date',
+            'name'           => sprintf('min:1|max:255|uniqueObjectForUser:bills,name,%d', $bill->id),
+            'amount_min'     => ['nullable', new IsValidPositiveAmount()],
+            'amount_max'     => ['nullable', new IsValidPositiveAmount()],
+            'currency_id'    => ['numeric', 'exists:transaction_currencies,id'],
+            'currency_code'  => ['min:3', 'max:51', 'exists:transaction_currencies,code'],
+            'date'           => ['date', 'after:1970-01-02', 'before:2038-01-17'],
+            'end_date'       => ['date', 'after:date', 'after:1970-01-02', 'before:2038-01-17'],
+            'extension_date' => ['date', 'after:date', 'after:1970-01-02', 'before:2038-01-17'],
             'repeat_freq'    => 'in:weekly,monthly,quarterly,half-year,yearly',
-            'skip'           => 'between:0,31',
+            'skip'           => ['min:0', 'max:31', 'numeric'],
             'active'         => [new IsBoolean()],
-            'notes'          => 'between:1,65536',
+            'notes'          => ['nullable', 'min:1', 'max:32768'],
+            'order'          => ['numeric', 'nullable', 'min:0', 'max:16777216'],
         ];
     }
 
     /**
      * Configure the validator instance.
-     *
-     * @param  Validator  $validator
-     *
-     * @return void
      */
     public function withValidator(Validator $validator): void
     {
-        $validator->after(
-            static function (Validator $validator) {
-                $data = $validator->getData();
-                if (array_key_exists('amount_min', $data) && array_key_exists('amount_max', $data)) {
-                    $min = $data['amount_min'] ?? '0';
-                    $max = $data['amount_max'] ?? '0';
+        $validator->after(static function (Validator $validator): void {
+            $data = $validator->getData();
+            if (array_key_exists('amount_min', $data) && array_key_exists('amount_max', $data)) {
+                $min = $data['amount_min'] ?? '0';
+                $max = $data['amount_max'] ?? '0';
 
-                    if (1 === bccomp($min, $max)) {
-                        $validator->errors()->add('amount_min', (string)trans('validation.amount_min_over_max'));
-                    }
+                if (1 === bccomp($min, $max)) {
+                    $validator->errors()->add('amount_min', (string) trans('validation.amount_min_over_max'));
                 }
             }
-        );
+        });
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

@@ -25,43 +25,42 @@ namespace FireflyIII\Support\Binder;
 
 use Carbon\Carbon;
 use Carbon\Exceptions\InvalidDateException;
+use Carbon\Exceptions\InvalidFormatException;
 use FireflyIII\Helpers\Fiscal\FiscalHelperInterface;
 use Illuminate\Routing\Route;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class Date.
  */
-class Date implements BinderInterface
+final class Date implements BinderInterface
 {
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return Carbon
      * @throws NotFoundHttpException
      */
+    #[Override]
     public static function routeBinder(string $value, Route $route): Carbon
     {
         /** @var FiscalHelperInterface $fiscalHelper */
         $fiscalHelper = app(FiscalHelperInterface::class);
 
-        $magicWords = [
-            'currentMonthStart' => Carbon::now()->startOfMonth(),
-            'currentMonthEnd'   => Carbon::now()->endOfMonth(),
-            'currentYearStart'  => Carbon::now()->startOfYear(),
-            'currentYearEnd'    => Carbon::now()->endOfYear(),
+        $magicWords   = [
+            'currentMonthStart'       => today(config('app.timezone'))->startOfMonth(),
+            'currentMonthEnd'         => today(config('app.timezone'))->endOfMonth(),
+            'currentYearStart'        => today(config('app.timezone'))->startOfYear(),
+            'currentYearEnd'          => today(config('app.timezone'))->endOfYear(),
 
-            'previousMonthStart' => Carbon::now()->startOfMonth()->subDay()->startOfMonth(),
-            'previousMonthEnd'   => Carbon::now()->startOfMonth()->subDay()->endOfMonth(),
-            'previousYearStart'  => Carbon::now()->startOfYear()->subDay()->startOfYear(),
-            'previousYearEnd'    => Carbon::now()->startOfYear()->subDay()->endOfYear(),
+            'previousMonthStart'      => today(config('app.timezone'))->startOfMonth()->subDay()->startOfMonth(),
+            'previousMonthEnd'        => today(config('app.timezone'))->startOfMonth()->subDay()->endOfMonth(),
+            'previousYearStart'       => today(config('app.timezone'))->startOfYear()->subDay()->startOfYear(),
+            'previousYearEnd'         => today(config('app.timezone'))->startOfYear()->subDay()->endOfYear(),
 
-            'currentFiscalYearStart'  => $fiscalHelper->startOfFiscalYear(Carbon::now()),
-            'currentFiscalYearEnd'    => $fiscalHelper->endOfFiscalYear(Carbon::now()),
-            'previousFiscalYearStart' => $fiscalHelper->startOfFiscalYear(Carbon::now())->subYear(),
-            'previousFiscalYearEnd'   => $fiscalHelper->endOfFiscalYear(Carbon::now())->subYear(),
+            'currentFiscalYearStart'  => $fiscalHelper->startOfFiscalYear(today(config('app.timezone'))),
+            'currentFiscalYearEnd'    => $fiscalHelper->endOfFiscalYear(today(config('app.timezone'))),
+            'previousFiscalYearStart' => $fiscalHelper->startOfFiscalYear(today(config('app.timezone')))->subYear(),
+            'previousFiscalYearEnd'   => $fiscalHelper->endOfFiscalYear(today(config('app.timezone')))->subYear(),
         ];
         if (array_key_exists($value, $magicWords)) {
             $return = $magicWords[$value];
@@ -72,10 +71,11 @@ class Date implements BinderInterface
 
         try {
             $result = new Carbon($value);
-        } catch (InvalidDateException $e) {
-            $message = sprintf('Could not parse date "%s" for user #%d: %s', $value, auth()->user()->id, $e->getMessage());
+        } catch (InvalidDateException|InvalidFormatException $e) {
+            $message = sprintf('Could not parse date "%s" for user #%d: %s', $value, (int) auth()->user()?->id, $e->getMessage());
             Log::error($message);
-            throw new NotFoundHttpException($message, $e);
+
+            throw new NotFoundHttpException('Could not parse value', $e);
         }
 
         return $result;

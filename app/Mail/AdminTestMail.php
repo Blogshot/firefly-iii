@@ -31,10 +31,8 @@ use Illuminate\Queue\SerializesModels;
  * Class AdminTestMail.
  *
  * Sends a test mail to administrators.
- *
- * @codeCoverageIgnore
  */
-class AdminTestMail extends Mailable
+final class AdminTestMail extends Mailable
 {
     use Queueable;
     use SerializesModels;
@@ -44,9 +42,7 @@ class AdminTestMail extends Mailable
     /**
      * AdminTestMail constructor.
      */
-    public function __construct()
-    {
-    }
+    public function __construct() {}
 
     /**
      * Build the message.
@@ -55,8 +51,6 @@ class AdminTestMail extends Mailable
      */
     public function build(): self
     {
-        return $this
-            ->markdown('emails.admin-test')
-            ->subject((string)trans('email.admin_test_subject'));
+        return $this->markdown('emails.admin-test')->subject((string) trans('email.admin_test_subject'));
     }
 }

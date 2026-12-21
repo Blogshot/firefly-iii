@@ -36,21 +36,54 @@ use FireflyIII\Services\Internal\Destroy\JournalDestroyService;
 use FireflyIII\Services\Internal\Destroy\TransactionGroupDestroyService;
 use FireflyIII\Services\Internal\Update\JournalUpdateService;
 use FireflyIII\Support\CacheProperties;
-use FireflyIII\User;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use Illuminate\Support\Collection;
+use Override;
+
+use function Safe\json_encode;
 
 /**
  * Class JournalRepository.
  */
-class JournalRepository implements JournalRepositoryInterface
+final class JournalRepository implements JournalRepositoryInterface, UserGroupInterface
 {
-    /** @var User */
-    private $user;
+    use UserGroupTrait;
 
-    /**
-     * @param  TransactionGroup  $transactionGroup
-     *
-     */
+    #[Override]
+    public function countByDescription(string $value, bool $includeDeleted): int
+    {
+        $search = $this->user->transactionJournals()->where('description', $value);
+        if ($includeDeleted) {
+            $search->withTrashed();
+        }
+
+        return $search->count();
+    }
+
+    #[Override]
+    public function countByMeta(string $field, string $value, bool $includeDeleted): int
+    {
+        $search = TransactionJournalMeta::leftJoin('transaction_journals', 'transaction_journals.id', '=', 'journal_meta.transaction_journal_id')->where('name', $field)->where('data', json_encode($value))->where('transaction_journals.user_id', $this->user->id);
+        if ($includeDeleted) {
+            $search->withTrashed();
+        }
+
+        return $search->count();
+    }
+
+    #[Override]
+    public function countByNotes(string $value, bool $includeDeleted): int
+    {
+        $search = Note::query()->where('noteable_type', TransactionJournal::class)->leftJoin('transaction_journals', 'transaction_journals.id', '=', 'notes.noteable_id')->where('transaction_journals.user_id', $this->user->id)->where('text', 'LIKE', sprintf('%%%s%%', $value));
+        if ($includeDeleted) {
+            $search->withTrashed();
+        }
+
+        return $search->count();
+    }
+
+    #[Override]
     public function destroyGroup(TransactionGroup $transactionGroup): void
     {
         /** @var TransactionGroupDestroyService $service */
@@ -58,10 +91,7 @@ class JournalRepository implements JournalRepositoryInterface
         $service->destroy($transactionGroup);
     }
 
-    /**
-     * @param  TransactionJournal  $journal
-     *
-     */
+    #[Override]
     public function destroyJournal(TransactionJournal $journal): void
     {
         /** @var JournalDestroyService $service */
@@ -70,58 +100,66 @@ class JournalRepository implements JournalRepositoryInterface
     }
 
     /**
-     * @inheritDoc
+     * Find a specific journal.
      */
+    #[Override]
+    public function find(int $journalId): ?TransactionJournal
+    {
+        /** @var null|TransactionJournal */
+        return $this->user->transactionJournals()->find($journalId);
+    }
+
+    #[Override]
     public function findByType(array $types): Collection
     {
-        return $this->user
-            ->transactionJournals()
-            ->leftJoin('transaction_types', 'transaction_types.id', '=', 'transaction_journals.transaction_type_id')
-            ->whereIn('transaction_types.type', $types)
-            ->get(['transaction_journals.*']);
+        return $this->user->transactionJournals()->leftJoin('transaction_types', 'transaction_types.id', '=', 'transaction_journals.transaction_type_id')->whereIn('transaction_types.type', $types)->get(['transaction_journals.*']);
     }
 
     /**
      * Get users first transaction journal or NULL.
-     *
-     * @return TransactionJournal|null
      */
+    #[Override]
     public function firstNull(): ?TransactionJournal
     {
-        /** @var TransactionJournal $entry */
-        $entry  = $this->user->transactionJournals()->orderBy('date', 'ASC')->first(['transaction_journals.*']);
-        $result = null;
-        if (null !== $entry) {
-            $result = $entry;
-        }
-
-        return $result;
+        /** @var null|TransactionJournal */
+        return $this->user->transactionJournals()->orderBy('date', 'ASC')->first(['transaction_journals.*']);
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
+    public function getAllUncompletedJournals(): Collection
+    {
+        if (null === $this->userGroup) {
+            return TransactionJournal::query()->where('completed', false)->get(['transaction_journals.*']);
+        }
+
+        return $this->userGroup->transactionJournals()->where('completed', false)->get(['transaction_journals.*']);
+    }
+
+    #[Override]
     public function getDestinationAccount(TransactionJournal $journal): Account
     {
-        /** @var Transaction $transaction */
+        /** @var null|Transaction $transaction */
         $transaction = $journal->transactions()->with('account')->where('amount', '>', 0)->first();
         if (null === $transaction) {
             throw new FireflyException(sprintf('Your administration is broken. Transaction journal #%d has no destination transaction.', $journal->id));
         }
 
-        return $transaction->account;
+        /** @var null|Account $res */
+        $res         = $transaction->account;
+        if (null === $res) {
+            throw new FireflyException('Account is unexpectedly NULL.');
+        }
+
+        return $res;
     }
 
     /**
      * Return total amount of journal. Is always positive.
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return string
      */
+    #[Override]
     public function getJournalTotal(TransactionJournal $journal): string
     {
-        $cache = new CacheProperties();
+        $cache  = new CacheProperties();
         $cache->addProperty($journal->id);
         $cache->addProperty('amount-positive');
         if ($cache->has()) {
@@ -130,51 +168,32 @@ class JournalRepository implements JournalRepositoryInterface
 
         // saves on queries:
         $amount = $journal->transactions()->where('amount', '>', 0)->get()->sum('amount');
-        $amount = (string)$amount;
+        $amount = (string) $amount;
         $cache->store($amount);
 
         return $amount;
     }
 
-    /**
-     * @return TransactionJournal|null
-     */
+    #[Override]
     public function getLast(): ?TransactionJournal
     {
-        /** @var TransactionJournal $entry */
-        $entry  = $this->user->transactionJournals()->orderBy('date', 'DESC')->first(['transaction_journals.*']);
-        $result = null;
-        if (null !== $entry) {
-            $result = $entry;
-        }
-
-        return $result;
+        /** @var null|TransactionJournal */
+        return $this->user->transactionJournals()->orderBy('date', 'DESC')->first(['transaction_journals.*']);
     }
 
-    /**
-     * @param  TransactionJournalLink  $link
-     *
-     * @return string
-     */
+    #[Override]
     public function getLinkNoteText(TransactionJournalLink $link): string
     {
-        /** @var Note $note */
+        /** @var null|Note $note */
         $note = $link->notes()->first();
-        if (null !== $note) {
-            return $note->text ?? '';
-        }
 
-        return '';
+        return (string) $note?->text;
     }
 
     /**
      * Return Carbon value of a meta field (or NULL).
-     *
-     * @param  int  $journalId
-     * @param  string  $field
-     *
-     * @return null|Carbon
      */
+    #[Override]
     public function getMetaDateById(int $journalId, string $field): ?Carbon
     {
         $cache = new CacheProperties();
@@ -185,8 +204,7 @@ class JournalRepository implements JournalRepositoryInterface
         if ($cache->has()) {
             return new Carbon($cache->get());
         }
-        $entry = TransactionJournalMeta::where('transaction_journal_id', $journalId)
-                                       ->where('name', $field)->first();
+        $entry = TransactionJournalMeta::query()->where('transaction_journal_id', $journalId)->where('name', $field)->first();
         if (null === $entry) {
             return null;
         }
@@ -196,88 +214,88 @@ class JournalRepository implements JournalRepositoryInterface
         return $value;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function getSourceAccount(TransactionJournal $journal): Account
     {
-        /** @var Transaction $transaction */
+        /** @var null|Transaction $transaction */
         $transaction = $journal->transactions()->with('account')->where('amount', '<', 0)->first();
         if (null === $transaction) {
             throw new FireflyException(sprintf('Your administration is broken. Transaction journal #%d has no source transaction.', $journal->id));
         }
 
-        return $transaction->account;
+        /** @var null|Account $res */
+        $res         = $transaction->account;
+        if (null === $res) {
+            throw new FireflyException('Account is unexpectedly NULL.');
+        }
+
+        return $res;
     }
 
-    /**
-     * @param  int  $journalId
-     */
-    public function reconcileById(int $journalId): void
+    #[Override]
+    public function getUncompletedJournals(): Collection
     {
-        /** @var TransactionJournal $journal */
-        $journal = $this->user->transactionJournals()->find($journalId);
-        $journal?->transactions()->update(['reconciled' => true]);
+        return $this->userGroup->transactionJournals()->where('completed', false)->get(['transaction_journals.*']);
     }
 
-    /**
-     * Find a specific journal.
-     *
-     * @param  int  $journalId
-     *
-     * @return TransactionJournal|null
-     */
-    public function find(int $journalId): ?TransactionJournal
+    #[Override]
+    public function groupSearchJournalDescriptions(string $search, int $limit): Collection
     {
-        return $this->user->transactionJournals()->find($journalId);
-    }
-
-    /**
-     * Search in journal descriptions.
-     *
-     * @param  string  $search
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
-    public function searchJournalDescriptions(string $search, int $limit): Collection
-    {
-        $query = $this->user->transactionJournals()
-                            ->orderBy('date', 'DESC');
-        if ('' !== $query) {
-            $query->where('description', 'LIKE', sprintf('%%%s%%', $search));
+        $query = $this->userGroup->transactionJournals()->orderBy('date', 'DESC')->orderBy('id', 'DESC')->orderBy('description', 'ASC');
+        if ('' !== $search) {
+            $query->whereLike('description', sprintf('%%%s%%', $search));
         }
 
         return $query->take($limit)->get();
     }
 
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
+    #[Override]
+    public function markAsCompleted(Collection $set): void
     {
-        $this->user = $user;
+        TransactionJournal::query()->whereIn('id', $set->pluck('id')->toArray())->update(['completed' => true]);
+    }
+
+    #[Override]
+    public function reconcileById(int $journalId): void
+    {
+        /** @var null|TransactionJournal $journal */
+        $journal = $this->user->transactionJournals()->find($journalId);
+        $journal?->transactions()->update(['reconciled' => true]);
+    }
+
+    /**
+     * Search in journal descriptions.
+     */
+    #[Override]
+    public function searchJournalDescriptions(string $search, int $limit): Collection
+    {
+        $query = $this->user->transactionJournals()->orderBy('date', 'DESC')->orderBy('id', 'DESC')->orderBy('description', 'ASC');
+        if ('' !== $search) {
+            $query->whereLike('description', sprintf('%%%s%%', $search));
+        }
+
+        return $query->take($limit)->get();
+    }
+
+    #[Override]
+    public function unreconcileById(int $journalId): void
+    {
+        /** @var null|TransactionJournal $journal */
+        $journal = $this->user->transactionJournals()->find($journalId);
+        $journal?->transactions()->update(['reconciled' => false]);
     }
 
     /**
      * Update budget for a journal.
-     *
-     * @param  TransactionJournal  $journal
-     * @param  int  $budgetId
-     *
-     * @return TransactionJournal
      */
+    #[Override]
     public function updateBudget(TransactionJournal $journal, int $budgetId): TransactionJournal
     {
         /** @var JournalUpdateService $service */
         $service = app(JournalUpdateService::class);
 
         $service->setTransactionJournal($journal);
-        $service->setData(
-            [
-                'budget_id' => $budgetId,
-            ]
-        );
+        $service->setData(['budget_id' => $budgetId]);
         $service->update();
         $journal->refresh();
 
@@ -286,22 +304,14 @@ class JournalRepository implements JournalRepositoryInterface
 
     /**
      * Update category for a journal.
-     *
-     * @param  TransactionJournal  $journal
-     * @param  string  $category
-     *
-     * @return TransactionJournal
      */
+    #[Override]
     public function updateCategory(TransactionJournal $journal, string $category): TransactionJournal
     {
         /** @var JournalUpdateService $service */
         $service = app(JournalUpdateService::class);
         $service->setTransactionJournal($journal);
-        $service->setData(
-            [
-                'category_name' => $category,
-            ]
-        );
+        $service->setData(['category_name' => $category]);
         $service->update();
         $journal->refresh();
 
@@ -310,22 +320,14 @@ class JournalRepository implements JournalRepositoryInterface
 
     /**
      * Update tag(s) for a journal.
-     *
-     * @param  TransactionJournal  $journal
-     * @param  array  $tags
-     *
-     * @return TransactionJournal
      */
+    #[Override]
     public function updateTags(TransactionJournal $journal, array $tags): TransactionJournal
     {
         /** @var JournalUpdateService $service */
         $service = app(JournalUpdateService::class);
         $service->setTransactionJournal($journal);
-        $service->setData(
-            [
-                'tags' => $tags,
-            ]
-        );
+        $service->setData(['tags' => $tags]);
         $service->update();
         $journal->refresh();
 

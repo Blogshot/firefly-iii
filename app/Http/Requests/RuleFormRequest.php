@@ -24,70 +24,25 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Requests;
 
 use FireflyIII\Models\Rule;
+use FireflyIII\Rules\IsValidActionExpression;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
 use FireflyIII\Support\Request\GetRuleConfiguration;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class RuleFormRequest.
  */
-class RuleFormRequest extends FormRequest
+final class RuleFormRequest extends FormRequest
 {
+    use ChecksLogin;
     use ConvertsDataTypes;
     use GetRuleConfiguration;
-    use ChecksLogin;
 
-    /**
-     * Get all data for controller.
-     *
-     * @return array
-     *
-     */
-    public function getRuleData(): array
-    {
-        return [
-            'title'           => $this->convertString('title'),
-            'rule_group_id'   => $this->convertInteger('rule_group_id'),
-            'active'          => $this->boolean('active'),
-            'trigger'         => $this->convertString('trigger'),
-            'description'     => $this->stringWithNewlines('description'),
-            'stop_processing' => $this->boolean('stop_processing'),
-            'strict'          => $this->boolean('strict'),
-            'triggers'        => $this->getRuleTriggerData(),
-            'actions'         => $this->getRuleActionData(),
-        ];
-    }
+    protected array $acceptedRoles = [];
 
-    /**
-     * @return array
-     */
-    private function getRuleTriggerData(): array
-    {
-        $return      = [];
-        $triggerData = $this->get('triggers');
-        if (is_array($triggerData)) {
-            foreach ($triggerData as $trigger) {
-                $stopProcessing = $trigger['stop_processing'] ?? '0';
-                $prohibited     = $trigger['prohibited'] ?? '0';
-                $set            = [
-                    'type'            => $trigger['type'] ?? 'invalid',
-                    'value'           => $trigger['value'] ?? '',
-                    'stop_processing' => 1 === (int)$stopProcessing,
-                    'prohibited'      => 1 === (int)$prohibited,
-                ];
-                $set            = self::replaceAmountTrigger($set);
-                $return[]       = $set;
-            }
-        }
-
-        return $return;
-    }
-
-    /**
-     * @param  array  $array
-     * @return array
-     */
     public static function replaceAmountTrigger(array $array): array
     {
         // do some sneaky search and replace.
@@ -109,12 +64,75 @@ class RuleFormRequest extends FormRequest
         if (in_array($array['type'], $amountFields, true) && '0' === $array['value']) {
             $array['value'] = '0.00';
         }
+
         return $array;
     }
 
     /**
-     * @return array
+     * Get all data for controller.
      */
+    public function getRuleData(): array
+    {
+        return [
+            'title'           => $this->convertString('title'),
+            'rule_group_id'   => $this->convertIntegerPost('rule_group_id'),
+            'active'          => $this->boolean('active'),
+            'trigger'         => $this->convertString('trigger'),
+            'description'     => $this->stringWithNewlines('description'),
+            'stop_processing' => $this->boolean('stop_processing'),
+            'strict'          => $this->boolean('strict'),
+            'run_after_form'  => $this->boolean('run_after_form'),
+            'triggers'        => $this->getRuleTriggerData(),
+            'actions'         => $this->getRuleActionData(),
+        ];
+    }
+
+    /**
+     * Rules for this request.
+     */
+    public function rules(): array
+    {
+        $validTriggers   = $this->getTriggers();
+        $validActions    = array_keys(config('firefly.rule-actions'));
+
+        // some actions require text (aka context):
+        $contextActions  = implode(',', config('firefly.context-rule-actions'));
+
+        // some triggers require text (aka context):
+        $contextTriggers = implode(',', $this->getTriggersWithContext());
+
+        // initial set of rules:
+        $rules           = [
+            'title'            => ['required', 'min:1', 'max:255', 'uniqueObjectForUser:rules,title'],
+            'description'      => ['min:1', 'max:32768', 'nullable'],
+            'stop_processing'  => 'boolean',
+            'rule_group_id'    => ['required', 'belongsToUser:rule_groups'],
+            'trigger'          => ['required', 'in:store-journal,update-journal,manual-activation'],
+            'triggers.*.type'  => 'required|in:'.implode(',', $validTriggers),
+            'triggers.*.value' => sprintf('required_if:triggers.*.type,%s|max:1024|min:1|ruleTriggerValue', $contextTriggers),
+            'actions.*.type'   => 'required|in:'.implode(',', $validActions),
+            'actions.*.value'  => [sprintf('required_if:actions.*.type,%s|min:0|max:1024', $contextActions), new IsValidActionExpression(), 'ruleActionValue'],
+            'strict'           => 'in:0,1',
+            'run_after_form'   => 'in:0,1',
+        ];
+
+        /** @var null|Rule $rule */
+        $rule            = $this->route()->parameter('rule');
+
+        if (null !== $rule) {
+            $rules['title'] = 'required|min:1|max:255|uniqueObjectForUser:rules,title,'.$rule->id;
+        }
+
+        return $rules;
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
+    }
+
     private function getRuleActionData(): array
     {
         $return     = [];
@@ -125,7 +143,7 @@ class RuleFormRequest extends FormRequest
                 $return[]       = [
                     'type'            => $action['type'] ?? 'invalid',
                     'value'           => $action['value'] ?? '',
-                    'stop_processing' => 1 === (int)$stopProcessing,
+                    'stop_processing' => 1 === (int) $stopProcessing,
                 ];
             }
         }
@@ -133,43 +151,25 @@ class RuleFormRequest extends FormRequest
         return $return;
     }
 
-    /**
-     * Rules for this request.
-     *
-     * @return array
-     */
-    public function rules(): array
+    private function getRuleTriggerData(): array
     {
-        $validTriggers = $this->getTriggers();
-        $validActions  = array_keys(config('firefly.rule-actions'));
-
-        // some actions require text (aka context):
-        $contextActions = implode(',', config('firefly.context-rule-actions'));
-
-        // some triggers require text (aka context):
-        $contextTriggers = implode(',', $this->getTriggersWithContext());
-
-        // initial set of rules:
-        $rules = [
-            'title'            => 'required|between:1,100|uniqueObjectForUser:rules,title',
-            'description'      => 'between:1,5000|nullable',
-            'stop_processing'  => 'boolean',
-            'rule_group_id'    => 'required|belongsToUser:rule_groups',
-            'trigger'          => 'required|in:store-journal,update-journal',
-            'triggers.*.type'  => 'required|in:'.implode(',', $validTriggers),
-            'triggers.*.value' => sprintf('required_if:triggers.*.type,%s|min:1|ruleTriggerValue', $contextTriggers),
-            'actions.*.type'   => 'required|in:'.implode(',', $validActions),
-            'actions.*.value'  => sprintf('required_if:actions.*.type,%s|min:0|max:255|ruleActionValue', $contextActions),
-            'strict'           => 'in:0,1',
-        ];
-
-        /** @var Rule $rule */
-        $rule = $this->route()->parameter('rule');
-
-        if (null !== $rule) {
-            $rules['title'] = 'required|between:1,100|uniqueObjectForUser:rules,title,'.$rule->id;
+        $return      = [];
+        $triggerData = $this->get('triggers');
+        if (is_array($triggerData)) {
+            foreach ($triggerData as $trigger) {
+                $stopProcessing = $trigger['stop_processing'] ?? '0';
+                $prohibited     = $trigger['prohibited'] ?? '0';
+                $set            = [
+                    'type'            => $trigger['type'] ?? 'invalid',
+                    'value'           => $trigger['value'] ?? '',
+                    'stop_processing' => 1 === (int) $stopProcessing,
+                    'prohibited'      => 1 === (int) $prohibited,
+                ];
+                $set            = self::replaceAmountTrigger($set);
+                $return[]       = $set;
+            }
         }
 
-        return $rules;
+        return $return;
     }
 }

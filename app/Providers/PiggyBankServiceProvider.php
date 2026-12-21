@@ -27,36 +27,32 @@ use FireflyIII\Repositories\PiggyBank\PiggyBankRepository;
 use FireflyIII\Repositories\PiggyBank\PiggyBankRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class PiggyBankServiceProvider.
  */
-class PiggyBankServiceProvider extends ServiceProvider
+final class PiggyBankServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
-        $this->app->bind(
-            PiggyBankRepositoryInterface::class,
-            function (Application $app) {
-                /** @var PiggyBankRepository $repository */
-                $repository = app(PiggyBankRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+        $this->app->bind(static function (Application $app): PiggyBankRepositoryInterface {
+            /** @var PiggyBankRepository $repository */
+            $repository = app(PiggyBankRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 }

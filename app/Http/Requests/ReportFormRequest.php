@@ -31,21 +31,25 @@ use FireflyIII\Repositories\Budget\BudgetRepositoryInterface;
 use FireflyIII\Repositories\Category\CategoryRepositoryInterface;
 use FireflyIII\Repositories\Tag\TagRepositoryInterface;
 use FireflyIII\Support\Request\ChecksLogin;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Safe\Exceptions\PcreException;
+
+use function Safe\preg_match;
 
 /**
  * Class CategoryFormRequest.
  */
-class ReportFormRequest extends FormRequest
+final class ReportFormRequest extends FormRequest
 {
     use ChecksLogin;
 
+    protected array $acceptedRoles = [];
+
     /**
      * Validate list of accounts.
-     *
-     * @return Collection
      */
     public function getAccountList(): Collection
     {
@@ -56,7 +60,7 @@ class ReportFormRequest extends FormRequest
         $collection = new Collection();
         if (is_array($set)) {
             foreach ($set as $accountId) {
-                $account = $repository->find((int)$accountId);
+                $account = $repository->find((int) $accountId);
                 if (null !== $account) {
                     $collection->push($account);
                 }
@@ -68,8 +72,6 @@ class ReportFormRequest extends FormRequest
 
     /**
      * Validate list of budgets.
-     *
-     * @return Collection
      */
     public function getBudgetList(): Collection
     {
@@ -79,7 +81,7 @@ class ReportFormRequest extends FormRequest
         $collection = new Collection();
         if (is_array($set)) {
             foreach ($set as $budgetId) {
-                $budget = $repository->find((int)$budgetId);
+                $budget = $repository->find((int) $budgetId);
                 if (null !== $budget) {
                     $collection->push($budget);
                 }
@@ -91,8 +93,6 @@ class ReportFormRequest extends FormRequest
 
     /**
      * Validate list of categories.
-     *
-     * @return Collection
      */
     public function getCategoryList(): Collection
     {
@@ -102,7 +102,7 @@ class ReportFormRequest extends FormRequest
         $collection = new Collection();
         if (is_array($set)) {
             foreach ($set as $categoryId) {
-                $category = $repository->find((int)$categoryId);
+                $category = $repository->find((int) $categoryId);
                 if (null !== $category) {
                     $collection->push($category);
                 }
@@ -114,8 +114,6 @@ class ReportFormRequest extends FormRequest
 
     /**
      * Validate list of accounts which exist twice in system.
-     *
-     * @return Collection
      */
     public function getDoubleList(): Collection
     {
@@ -125,7 +123,7 @@ class ReportFormRequest extends FormRequest
         $collection = new Collection();
         if (is_array($set)) {
             foreach ($set as $accountId) {
-                $account = $repository->find((int)$accountId);
+                $account = $repository->find((int) $accountId);
                 if (null !== $account) {
                     $collection->push($account);
                 }
@@ -138,67 +136,60 @@ class ReportFormRequest extends FormRequest
     /**
      * Validate end date.
      *
-     * @return Carbon
-     *
      * @throws FireflyException
+     * @throws PcreException
      */
     public function getEndDate(): Carbon
     {
-        $date  = today(config('app.timezone'));
-        $range = $this->get('daterange');
-        $parts = explode(' - ', (string)$range);
-        if (2 === count($parts)) {
-            $string = $parts[1];
-            // validate as date
-            // if regex for YYYY-MM-DD:
-            $pattern = '/^(19|20)\d\d-(0[1-9]|1[012])-(0[1-9]|[12][\d]|3[01])$/';
-            if (preg_match($pattern, $string)) {
-                try {
-                    $date = new Carbon($parts[1]);
-                } catch (Exception $e) { // intentional generic exception
-                    $error = sprintf('"%s" is not a valid date range: %s', $range, $e->getMessage());
-                    Log::error($error);
-                    throw new FireflyException($error, 0, $e);
-                }
-                return $date;
+        $date    = today(config('app.timezone'));
+        $end     = $this->input('end');
+        // validate as date
+        // if regex for YYYY-MM-DD:
+        $pattern = '/^(19|20)\d\d-(0[1-9]|1[012])-(0[1-9]|[12][\d]|3[01])$/';
+        $result  = preg_match($pattern, $end);
+        if (0 !== $result) {
+            try {
+                $date = new Carbon($end);
+            } catch (Exception $e) { // intentional generic exception
+                $error = sprintf('"%s" is not a valid end: %s', $end, $e->getMessage());
+                Log::error($error);
+                Log::error($e->getTraceAsString());
+
+                throw new FireflyException($error, 0, $e);
             }
-            $error = sprintf('"%s" is not a valid date range: %s', $range, 'invalid format :(');
-            Log::error($error);
-            throw new FireflyException($error, 0);
+
+            return $date;
         }
+
         return $date;
     }
 
     /**
      * Validate start date.
      *
-     * @return Carbon
-     *
      * @throws FireflyException
+     * @throws PcreException
      */
     public function getStartDate(): Carbon
     {
-        $date  = today(config('app.timezone'));
-        $range = $this->get('daterange');
-        $parts = explode(' - ', (string)$range);
-        if (2 === count($parts)) {
-            $string = $parts[0];
-            // validate as date
-            // if regex for YYYY-MM-DD:
-            $pattern = '/^(19|20)\d\d-(0[1-9]|1[012])-(0[1-9]|[12][\d]|3[01])$/';
-            if (preg_match($pattern, $string)) {
-                try {
-                    $date = new Carbon($parts[0]);
-                } catch (Exception $e) { // intentional generic exception
-                    $error = sprintf('"%s" is not a valid date range: %s', $range, $e->getMessage());
-                    Log::error($error);
-                    throw new FireflyException($error, 0, $e);
-                }
-                return $date;
+        $date    = today(config('app.timezone'));
+        $start   = $this->input('start');
+        // validate as date
+        // if regex for YYYY-MM-DD:
+        $pattern = '/^(19|20)\d\d-(0[1-9]|1[012])-(0[1-9]|[12][\d]|3[01])$/';
+        $result  = preg_match($pattern, $start);
+        if (0 !== $result) {
+            try {
+                $date = new Carbon($start);
+            } catch (Exception $e) { // intentional generic exception
+                $error = sprintf('"%s" is not a valid date range: %s', $start, $e->getMessage());
+                Log::error($error);
+                Log::error($e->getTraceAsString());
+
+                throw new FireflyException($error, 0, $e);
             }
-            $error = sprintf('"%s" is not a valid date range: %s', $range, 'invalid format :(');
-            Log::error($error);
-            throw new FireflyException($error, 0);
+
+            return $date;
         }
 
         return $date;
@@ -206,8 +197,6 @@ class ReportFormRequest extends FormRequest
 
     /**
      * Validate list of tags.
-     *
-     * @return Collection
      */
     public function getTagList(): Collection
     {
@@ -215,19 +204,25 @@ class ReportFormRequest extends FormRequest
         $repository = app(TagRepositoryInterface::class);
         $set        = $this->get('tag');
         $collection = new Collection();
-        Log::debug('Set is:', $set ?? []);
         if (is_array($set)) {
-            foreach ($set as $tagTag) {
-                Log::debug(sprintf('Now searching for "%s"', $tagTag));
-                $tag = $repository->findByTag($tagTag);
-                if (null !== $tag) {
-                    $collection->push($tag);
-                    continue;
-                }
-                $tag = $repository->find((int)$tagTag);
-                if (null !== $tag) {
-                    $collection->push($tag);
-                }
+            Log::debug('Set is:', $set);
+        }
+        if (!is_array($set)) {
+            Log::debug(sprintf('Set is not an array! "%s"', $set));
+
+            return $collection;
+        }
+        foreach ($set as $tagTag) {
+            Log::debug(sprintf('Now searching for "%s"', $tagTag));
+            $tag = $repository->findByTag($tagTag);
+            if (null !== $tag) {
+                $collection->push($tag);
+
+                continue;
+            }
+            $tag = $repository->find((int) $tagTag);
+            if (null !== $tag) {
+                $collection->push($tag);
             }
         }
 
@@ -236,13 +231,16 @@ class ReportFormRequest extends FormRequest
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
-        return [
-            'report_type' => 'in:audit,default,category,budget,tag,double',
-        ];
+        return ['report_type' => 'in:audit,default,category,budget,tag,double'];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

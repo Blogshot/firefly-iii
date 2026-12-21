@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AccessTokenCreatedMail.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -29,10 +30,8 @@ use Illuminate\Queue\SerializesModels;
 
 /**
  * Class AccessTokenCreatedMail
- *
- * @codeCoverageIgnore
  */
-class AccessTokenCreatedMail extends Mailable
+final class AccessTokenCreatedMail extends Mailable
 {
     use Queueable;
     use SerializesModels;
@@ -40,9 +39,7 @@ class AccessTokenCreatedMail extends Mailable
     /**
      * AccessTokenCreatedMail constructor.
      */
-    public function __construct()
-    {
-    }
+    public function __construct() {}
 
     /**
      * Build the message.
@@ -51,8 +48,6 @@ class AccessTokenCreatedMail extends Mailable
      */
     public function build(): self
     {
-        return $this
-            ->markdown('emails.token-created')
-            ->subject((string)trans('email.access_token_created_subject'));
+        return $this->markdown('emails.token-created')->subject((string) trans('email.access_token_created_subject'));
     }
 }

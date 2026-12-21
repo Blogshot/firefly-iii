@@ -1,4 +1,5 @@
 <?php
+
 /*
  * IsDuplicateTransaction.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -23,30 +24,23 @@ declare(strict_types=1);
 
 namespace FireflyIII\Rules;
 
-use Illuminate\Contracts\Validation\Rule;
+use Closure;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Override;
 
 /**
+ * TODO not sure where this is used.
+ *
  * Class IsDuplicateTransaction
  */
-class IsDuplicateTransaction implements Rule
+final class IsDuplicateTransaction implements ValidationRule
 {
-    private string $value;
-
     /**
-     * @inheritDoc
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function message()
+    #[Override]
+    public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        return $this->value;
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function passes($attribute, $value)
-    {
-        $this->value = $value;
-
-        return false;
+        $fail($value);
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * PreferenceTransformer.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,24 +25,23 @@ declare(strict_types=1);
 namespace FireflyIII\Transformers;
 
 use FireflyIII\Models\WebhookMessage;
-use Jsonexception;
-use Log;
+use Illuminate\Support\Facades\Log;
+use JsonException;
+
+use function Safe\json_encode;
 
 /**
  * Class WebhookMessageTransformer
  */
-class WebhookMessageTransformer extends AbstractTransformer
+final class WebhookMessageTransformer extends AbstractTransformer
 {
     /**
      * Transform the preference
-     *
-     * @param  WebhookMessage  $message
-     *
-     * @return array
      */
     public function transform(WebhookMessage $message): array
     {
         $json = '{}';
+
         try {
             $json = json_encode($message->message, JSON_THROW_ON_ERROR);
         } catch (JsonException $e) {
@@ -49,12 +49,12 @@ class WebhookMessageTransformer extends AbstractTransformer
         }
 
         return [
-            'id'         => (string)$message->id,
+            'id'         => (string) $message->id,
             'created_at' => $message->created_at->toAtomString(),
             'updated_at' => $message->updated_at->toAtomString(),
             'sent'       => $message->sent,
             'errored'    => $message->errored,
-            'webhook_id' => (string)$message->webhook_id,
+            'webhook_id' => (string) $message->webhook_id,
             'uuid'       => $message->uuid,
             'message'    => $json,
         ];

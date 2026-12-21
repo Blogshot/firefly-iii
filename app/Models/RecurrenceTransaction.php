@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RecurrenceTransaction.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,72 +24,158 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Handlers\Observer\DeletedRecurrenceTransactionObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Override;
 
 /**
- * FireflyIII\Models\RecurrenceTransaction
+ * @property int                                        $id
+ * @property null|Carbon                                $created_at
+ * @property null|Carbon                                $updated_at
+ * @property null|Carbon                                $deleted_at
+ * @property int                                        $recurrence_id
+ * @property int                                        $transaction_currency_id
+ * @property null|int                                   $transaction_type_id
+ * @property null|int                                   $foreign_currency_id
+ * @property int                                        $source_id
+ * @property int                                        $destination_id
+ * @property string                                     $amount
+ * @property string                                     $foreign_amount
+ * @property string                                     $description
+ * @property null|Account                               $destinationAccount
+ * @property null|TransactionCurrency                   $foreignCurrency
+ * @property null|Recurrence                            $recurrence
+ * @property Collection<int, RecurrenceTransactionMeta> $recurrenceTransactionMeta
+ * @property null|int                                   $recurrence_transaction_meta_count
+ * @property null|Account                               $sourceAccount
+ * @property null|TransactionCurrency                   $transactionCurrency
+ * @property null|TransactionType                       $transactionType
+ * @property int                                        $user_id
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $recurrence_id
- * @property int $transaction_currency_id
- * @property int|null $foreign_currency_id
- * @property int $source_id
- * @property int $destination_id
- * @property string $amount
- * @property string|null $foreign_amount
- * @property string $description
- * @property-read Account $destinationAccount
- * @property-read TransactionCurrency|null $foreignCurrency
- * @property-read Recurrence $recurrence
- * @property-read Collection|RecurrenceTransactionMeta[] $recurrenceTransactionMeta
- * @property-read int|null $recurrence_transaction_meta_count
- * @property-read Account $sourceAccount
- * @property-read TransactionCurrency $transactionCurrency
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction newQuery()
- * @method static Builder|RecurrenceTransaction onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction query()
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereAmount($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereDescription($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereDestinationId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereForeignAmount($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereForeignCurrencyId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereRecurrenceId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereSourceId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereTransactionCurrencyId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereUpdatedAt($value)
- * @method static Builder|RecurrenceTransaction withTrashed()
- * @method static Builder|RecurrenceTransaction withoutTrashed()
- * @mixin Eloquent
- * @property int|null $transaction_type_id
- * @method static \Illuminate\Database\Eloquent\Builder|RecurrenceTransaction whereTransactionTypeId($value)
- * @property-read TransactionType|null $transactionType
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereDescription($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereDestinationId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereForeignAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereForeignCurrencyId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereRecurrenceId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereSourceId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereTransactionCurrencyId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereTransactionTypeId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RecurrenceTransaction withoutTrashed()
  */
-class RecurrenceTransaction extends Model
+#[ObservedBy([DeletedRecurrenceTransactionObserver::class])]
+final class RecurrenceTransaction extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
+    #[Override]
+    protected $fillable = [
+        'recurrence_id',
+        'transaction_currency_id',
+        'transaction_type_id',
+        'foreign_currency_id',
+        'source_id',
+        'destination_id',
+        'amount',
+        'foreign_amount',
+        'description',
+    ];
+
+    #[Override]
+    protected $table    = 'recurrences_transactions';
+
+    public function amount(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
+    public function destinationAccount(): BelongsTo
+    {
+        return $this->belongsTo(Account::class, 'destination_id');
+    }
+
+    public function destinationId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function foreignAmount(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
+    public function foreignCurrency(): BelongsTo
+    {
+        return $this->belongsTo(TransactionCurrency::class);
+    }
+
+    public function recurrence(): BelongsTo
+    {
+        return $this->belongsTo(Recurrence::class);
+    }
+
+    public function recurrenceId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function recurrenceTransactionMeta(): HasMany
+    {
+        return $this->hasMany(RecurrenceTransactionMeta::class, 'rt_id');
+    }
+
+    public function sourceAccount(): BelongsTo
+    {
+        return $this->belongsTo(Account::class, 'source_id');
+    }
+
+    public function sourceId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function transactionCurrency(): BelongsTo
+    {
+        return $this->belongsTo(TransactionCurrency::class);
+    }
+
+    public function transactionCurrencyId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function transactionType(): BelongsTo
+    {
+        return $this->belongsTo(TransactionType::class);
+    }
+
+    public function userId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
             'created_at'     => 'datetime',
             'updated_at'     => 'datetime',
             'deleted_at'     => 'datetime',
@@ -96,101 +183,5 @@ class RecurrenceTransaction extends Model
             'foreign_amount' => 'string',
             'description'    => 'string',
         ];
-    /** @var array Fields that can be filled */
-    protected $fillable
-        = [
-            'recurrence_id',
-            'transaction_currency_id',
-            'foreign_currency_id',
-            'source_id',
-            'destination_id',
-            'amount',
-            'foreign_amount',
-            'description',
-        ];
-    /** @var string The table to store the data in */
-    protected $table = 'recurrences_transactions';
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function destinationAccount(): BelongsTo
-    {
-        return $this->belongsTo(Account::class, 'destination_id');
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function foreignCurrency(): BelongsTo
-    {
-        return $this->belongsTo(TransactionCurrency::class);
-    }
-
-    /**
-     * @return BelongsTo
-     * @codeCoverageIgnore
-     */
-    public function recurrence(): BelongsTo
-    {
-        return $this->belongsTo(Recurrence::class);
-    }
-
-    /**
-     * @return HasMany
-     * @codeCoverageIgnore
-     */
-    public function recurrenceTransactionMeta(): HasMany
-    {
-        return $this->hasMany(RecurrenceTransactionMeta::class, 'rt_id');
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function sourceAccount(): BelongsTo
-    {
-        return $this->belongsTo(Account::class, 'source_id');
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function transactionCurrency(): BelongsTo
-    {
-        return $this->belongsTo(TransactionCurrency::class);
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function transactionType(): BelongsTo
-    {
-        return $this->belongsTo(TransactionType::class);
-    }
-
-    /**
-     * @return Attribute
-     */
-    protected function amount(): Attribute
-    {
-        return Attribute::make(
-            get: fn ($value) => (string) $value,
-        );
-    }
-
-    /**
-     * @return Attribute
-     */
-    protected function foreignAmount(): Attribute
-    {
-        return Attribute::make(
-            get: fn ($value) => (string) $value,
-        );
     }
 }

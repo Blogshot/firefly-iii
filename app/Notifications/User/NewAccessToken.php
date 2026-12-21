@@ -24,69 +24,79 @@ declare(strict_types=1);
 
 namespace FireflyIII\Notifications\User;
 
+use FireflyIII\Notifications\ReturnsAvailableChannels;
+use FireflyIII\Support\Facades\AppConfiguration;
+use FireflyIII\Support\Facades\Steam;
+use FireflyIII\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Messages\SlackMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\Request;
+use NotificationChannels\Pushover\PushoverMessage;
 
-class NewAccessToken extends Notification
+/**
+ * Class NewAccessToken
+ */
+final class NewAccessToken extends Notification
 {
     use Queueable;
 
-    /**
-     * Create a new notification instance.
-     *
-     * @return void
-     */
-    public function __construct()
+    public function toArray(User $notifiable): array
     {
+        return [];
     }
 
     /**
-     * Get the array representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return array
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toArray($notifiable)
+    public function toMail(User $notifiable): MailMessage
     {
-        return [
-            //
-        ];
+        $ip        = Request::ip();
+        $host      = Steam::getHostName($ip);
+        $userAgent = Request::userAgent();
+        $time      = now(config('app.timezone'))->isoFormat((string) trans('config.date_time_js'));
+        $link      = route('index');
+
+        return new MailMessage()
+            ->markdown('emails.token-created', [
+                'ip'        => $ip,
+                'host'      => $host,
+                'userAgent' => $userAgent,
+                'time'      => $time,
+                'link'      => $link,
+            ])
+            ->subject((string) trans('email.access_token_created_subject'))
+        ;
     }
 
     /**
-     * Get the mail representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return MailMessage
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toMail($notifiable)
+    public function toPushover(User $notifiable): PushoverMessage
     {
-        return (new MailMessage())
-            ->markdown('emails.token-created')
-            ->subject((string)trans('email.access_token_created_subject'));
+        return PushoverMessage::create((string) trans('email.access_token_created_body'))->title((string) trans('email.access_token_created_subject'));
     }
 
     /**
-     * Get the Slack representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return SlackMessage
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toSlack($notifiable)
+    public function toSlack(User $notifiable): SlackMessage
     {
-        return (new SlackMessage())->content((string)trans('email.access_token_created_body'));
+        return new SlackMessage()->content((string) trans('email.access_token_created_body'));
     }
 
     /**
-     * Get the notification's delivery channels.
-     *
-     * @param  mixed  $notifiable
-     * @return array
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function via($notifiable)
+    public function via(User $notifiable): array
     {
-        return ['mail', 'slack'];
+        $channels   = ReturnsAvailableChannels::returnChannels('user', $notifiable);
+        $isDemoSite = AppConfiguration::get('is_demo_site', false)->data;
+        if (true === $isDemoSite) {
+            return array_diff($channels, ['mail']);
+        }
+
+        return $channels;
     }
 }

@@ -23,38 +23,27 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Models\AccountType;
 use Illuminate\Database\Seeder;
-use PDOEXception;
+use Illuminate\Support\Facades\Log;
+use PDOException;
 
 /**
  * Class AccountTypeSeeder.
  */
-class AccountTypeSeeder extends Seeder
+final class AccountTypeSeeder extends Seeder
 {
-    public function run(): void
-    {
-        $types = [
-            AccountType::DEFAULT,
-            AccountType::CASH,
-            AccountType::ASSET,
-            AccountType::EXPENSE,
-            AccountType::REVENUE,
-            AccountType::INITIAL_BALANCE,
-            AccountType::BENEFICIARY,
-            AccountType::IMPORT,
-            AccountType::LOAN,
-            AccountType::RECONCILIATION,
-            AccountType::DEBT,
-            AccountType::MORTGAGE,
-            AccountType::LIABILITY_CREDIT,
-        ];
-        foreach ($types as $type) {
-            try {
-                AccountType::create(['type' => $type]);
-            } catch (PDOException $e) {
-                // @ignoreException
-            }
+  public function run(): void
+  {
+    foreach (AccountTypeEnum::cases() as $type) {
+      if (null === AccountType::query()->where('type', $type->value)->first()) {
+        try {
+          AccountType::create(['type' => $type->value]);
+        } catch (PDOException) {
+          Log::debug(sprintf('Account type with value "%s" already exists and that is OK.', $type->value));
         }
+      }
     }
+  }
 }

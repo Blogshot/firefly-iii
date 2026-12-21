@@ -27,9 +27,5 @@ use Illuminate\Cookie\Middleware\EncryptCookies as Middleware;
 
 /**
  * Class EncryptCookies
- *
- * @codeCoverageIgnore
  */
-class EncryptCookies extends Middleware
-{
-}
+final class EncryptCookies extends Middleware {}

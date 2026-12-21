@@ -24,40 +24,60 @@ declare(strict_types=1);
 namespace FireflyIII\Providers;
 
 use FireflyIII\Repositories\Currency\CurrencyRepository;
-use FireflyIII\Repositories\Currency\CurrencyRepositoryInterface;
+use FireflyIII\Repositories\Currency\CurrencyRepository as GroupCurrencyRepository;
+use FireflyIII\Repositories\Currency\CurrencyRepositoryInterface as GroupCurrencyRepositoryInterface;
+use FireflyIII\Repositories\ExchangeRate\ExchangeRateRepository;
+use FireflyIII\Repositories\ExchangeRate\ExchangeRateRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class CurrencyServiceProvider.
  */
-class CurrencyServiceProvider extends ServiceProvider
+final class CurrencyServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
-        $this->app->bind(
-            CurrencyRepositoryInterface::class,
-            function (Application $app) {
-                /** @var CurrencyRepository $repository */
-                $repository = app(CurrencyRepository::class);
-                // phpstan does not get the reference to auth
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+        $this->app->bind(static function (Application $app): GroupCurrencyRepositoryInterface {
+            /** @var CurrencyRepository $repository */
+            $repository = app(GroupCurrencyRepository::class);
+            // phpstan does not get the reference to auth
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
+        $this->app->bind(static function (Application $app): GroupCurrencyRepositoryInterface {
+            /** @var GroupCurrencyRepository $repository */
+            $repository = app(GroupCurrencyRepository::class);
+            // phpstan does not get the reference to auth
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
+            }
+
+            return $repository;
+        });
+
+        $this->app->bind(static function (Application $app): ExchangeRateRepositoryInterface {
+            /** @var ExchangeRateRepository $repository */
+            $repository = app(ExchangeRateRepository::class);
+            // phpstan does not get the reference to auth
+            if ($app->auth->check()) {
+                $repository->setUserGroup(auth()->user()->userGroup);
+            }
+
+            return $repository;
+        });
     }
 }

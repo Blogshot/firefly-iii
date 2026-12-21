@@ -26,47 +26,58 @@ namespace FireflyIII\Http\Requests;
 use FireflyIII\Models\Category;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class CategoryFormRequest.
  */
-class CategoryFormRequest extends FormRequest
+final class CategoryFormRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get information for the controller.
-     *
-     * @return array
      */
     public function getCategoryData(): array
     {
         return [
-            'name'  => $this->convertString('name'),
-            'notes' => $this->stringWithNewlines('notes'),
+            'name'               => $this->convertString('name'),
+            'notes'              => $this->stringWithNewlines('notes'),
+            'object_group_title' => $this->convertString('object_group'),
         ];
     }
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
-        $nameRule = 'required|between:1,100|uniqueObjectForUser:categories,name';
-        /** @var Category $category */
+        $nameRule = 'required|min:1|max:255|uniqueObjectForUser:categories,name';
+
+        /** @var null|Category $category */
         $category = $this->route()->parameter('category');
 
         if (null !== $category) {
-            $nameRule = 'required|between:1,100|uniqueObjectForUser:categories,name,'.$category->id;
+            $nameRule = 'required|min:1|max:255|uniqueObjectForUser:categories,name,'.$category->id;
         }
 
         // fixed
         return [
-            'name' => $nameRule,
+            'name'         => $nameRule,
+            'notes'        => ['min:1', 'max:32768', 'nullable'],
+            'object_group' => ['min:0', 'max:255'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

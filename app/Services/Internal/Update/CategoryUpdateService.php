@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CategoryUpdateService.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -26,19 +27,22 @@ namespace FireflyIII\Services\Internal\Update;
 use Exception;
 use FireflyIII\Models\Category;
 use FireflyIII\Models\Note;
+use FireflyIII\Models\ObjectGroup;
 use FireflyIII\Models\RecurrenceTransactionMeta;
 use FireflyIII\Models\RuleAction;
 use FireflyIII\Models\RuleTrigger;
-use Log;
+use FireflyIII\Repositories\ObjectGroup\CreatesObjectGroups;
+use FireflyIII\User;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class CategoryUpdateService
- *
- * @codeCoverageIgnore
  */
-class CategoryUpdateService
+final class CategoryUpdateService
 {
-    private $user;
+    use CreatesObjectGroups;
+
+    private User $user;
 
     /**
      * Constructor.
@@ -46,36 +50,72 @@ class CategoryUpdateService
     public function __construct()
     {
         if (auth()->check()) {
-            $this->user = auth()->user();
+            /** @var User $user */
+            $user       = auth()->user();
+            $this->user = $user;
         }
     }
 
-    /**
-     * @param  mixed  $user
-     */
-    public function setUser($user): void
+    public function setUser(User $user): void
     {
         $this->user = $user;
     }
 
     /**
-     * @param  Category  $category
-     * @param  array  $data
-     *
-     * @return Category
      * @throws Exception
      */
     public function update(Category $category, array $data): Category
     {
-        $oldName = $category->name;
+        $oldName          = $category->name;
+        $changed          = false;
         if (array_key_exists('name', $data)) {
             $category->name = $data['name'];
+            $changed        = true;
+        }
+        if (array_key_exists('color', $data)) {
+            $data['color']   = '' === $data['color'] ? null : $data['color'];
+            $category->color = $data['color'];
+            $changed         = true;
+        }
+        if ($changed) {
             $category->save();
             // update triggers and actions
-            $this->updateRuleTriggers($oldName, $data['name']);
-            $this->updateRuleActions($oldName, $data['name']);
-            $this->updateRecurrences($oldName, $data['name']);
+            if (array_key_exists('name', $data)) {
+                $this->updateRuleTriggers($oldName, $data['name']);
+                $this->updateRuleActions($oldName, $data['name']);
+                $this->updateRecurrences($oldName, $data['name']);
+            }
         }
+        // todo duplicate code
+        $objectGroupTitle = null;
+        $objectGroupId    = null;
+        if (array_key_exists('object_group_title', $data)) {
+            if (null !== $data['object_group_title']) {
+                $objectGroupTitle = (string) $data['object_group_title'];
+                if ('' !== $objectGroupTitle) {
+                    $objectGroup = $this->findOrCreateObjectGroup($objectGroupTitle);
+                    if ($objectGroup instanceof ObjectGroup) {
+                        $category->objectGroups()->sync([$objectGroup->id]);
+                    }
+                }
+            }
+        }
+        // try also with ID
+        if (array_key_exists('object_group_id', $data)) {
+            if (null !== $data['object_group_id']) {
+                $objectGroupId = (int) $data['object_group_id'];
+                if (0 !== $objectGroupId) {
+                    $objectGroup = $this->findObjectGroupById($objectGroupId);
+                    if ($objectGroup instanceof ObjectGroup) {
+                        $category->objectGroups()->sync([$objectGroup->id]);
+                    }
+                }
+            }
+        }
+        if ('' === $objectGroupTitle || 0 === $objectGroupId) {
+            $category->objectGroups()->detach();
+        }
+        $category->save();
 
         $this->updateNotes($category, $data);
 
@@ -83,39 +123,46 @@ class CategoryUpdateService
     }
 
     /**
-     * @param  string  $oldName
-     * @param  string  $newName
+     * @throws Exception
      */
-    private function updateRuleTriggers(string $oldName, string $newName): void
+    private function updateNotes(Category $category, array $data): void
     {
-        $types    = ['category_is',];
-        $triggers = RuleTrigger::leftJoin('rules', 'rules.id', '=', 'rule_triggers.rule_id')
-                               ->where('rules.user_id', $this->user->id)
-                               ->whereIn('rule_triggers.trigger_type', $types)
-                               ->where('rule_triggers.trigger_value', $oldName)
-                               ->get(['rule_triggers.*']);
-        Log::debug(sprintf('Found %d triggers to update.', $triggers->count()));
-        /** @var RuleTrigger $trigger */
-        foreach ($triggers as $trigger) {
-            $trigger->trigger_value = $newName;
-            $trigger->save();
-            Log::debug(sprintf('Updated trigger %d: %s', $trigger->id, $trigger->trigger_value));
+        $note         = $data['notes'] ?? null;
+        if (null === $note) {
+            return;
         }
+        if ('' === $note) {
+            $dbNote = $category->notes()->first();
+            $dbNote?->delete();
+
+            return;
+        }
+        $dbNote       = $category->notes()->first();
+        if (null === $dbNote) {
+            $dbNote = new Note();
+            $dbNote->noteable()->associate($category);
+        }
+        $dbNote->text = trim((string) $note);
+        $dbNote->save();
     }
 
-    /**
-     * @param  string  $oldName
-     * @param  string  $newName
-     */
+    private function updateRecurrences(string $oldName, string $newName): void
+    {
+        RecurrenceTransactionMeta::leftJoin('recurrences_transactions', 'rt_meta.rt_id', '=', 'recurrences_transactions.id')
+            ->leftJoin('recurrences', 'recurrences.id', '=', 'recurrences_transactions.recurrence_id')
+            ->where('recurrences.user_id', $this->user->id)
+            ->where('rt_meta.name', 'category_name')
+            ->where('rt_meta.value', $oldName)
+            ->update(['rt_meta.value' => $newName])
+        ;
+    }
+
     private function updateRuleActions(string $oldName, string $newName): void
     {
-        $types   = ['set_category',];
-        $actions = RuleAction::leftJoin('rules', 'rules.id', '=', 'rule_actions.rule_id')
-                             ->where('rules.user_id', $this->user->id)
-                             ->whereIn('rule_actions.action_type', $types)
-                             ->where('rule_actions.action_value', $oldName)
-                             ->get(['rule_actions.*']);
+        $types   = ['set_category'];
+        $actions = RuleAction::leftJoin('rules', 'rules.id', '=', 'rule_actions.rule_id')->where('rules.user_id', $this->user->id)->whereIn('rule_actions.action_type', $types)->where('rule_actions.action_value', $oldName)->get(['rule_actions.*']);
         Log::debug(sprintf('Found %d actions to update.', $actions->count()));
+
         /** @var RuleAction $action */
         foreach ($actions as $action) {
             $action->action_value = $newName;
@@ -124,46 +171,17 @@ class CategoryUpdateService
         }
     }
 
-    /**
-     * @param  string  $oldName
-     * @param  string  $newName
-     */
-    private function updateRecurrences(string $oldName, string $newName): void
+    private function updateRuleTriggers(string $oldName, string $newName): void
     {
-        RecurrenceTransactionMeta::leftJoin('recurrences_transactions', 'rt_meta.rt_id', '=', 'recurrences_transactions.id')
-                                 ->leftJoin('recurrences', 'recurrences.id', '=', 'recurrences_transactions.recurrence_id')
-                                 ->where('recurrences.user_id', $this->user->id)
-                                 ->where('rt_meta.name', 'category_name')
-                                 ->where('rt_meta.value', $oldName)
-                                 ->update(['rt_meta.value' => $newName]);
-    }
+        $types    = ['category_is'];
+        $triggers = RuleTrigger::leftJoin('rules', 'rules.id', '=', 'rule_triggers.rule_id')->where('rules.user_id', $this->user->id)->whereIn('rule_triggers.trigger_type', $types)->where('rule_triggers.trigger_value', $oldName)->get(['rule_triggers.*']);
+        Log::debug(sprintf('Found %d triggers to update.', $triggers->count()));
 
-    /**
-     * @param  Category  $category
-     * @param  array  $data
-     *
-     * @throws Exception
-     */
-    private function updateNotes(Category $category, array $data): void
-    {
-        $note = array_key_exists('notes', $data) ? $data['notes'] : null;
-        if (null === $note) {
-            return;
+        /** @var RuleTrigger $trigger */
+        foreach ($triggers as $trigger) {
+            $trigger->trigger_value = $newName;
+            $trigger->save();
+            Log::debug(sprintf('Updated trigger %d: %s', $trigger->id, $trigger->trigger_value));
         }
-        if ('' === $note) {
-            $dbNote = $category->notes()->first();
-            if (null !== $dbNote) {
-                $dbNote->delete();
-            }
-
-            return;
-        }
-        $dbNote = $category->notes()->first();
-        if (null === $dbNote) {
-            $dbNote = new Note();
-            $dbNote->noteable()->associate($category);
-        }
-        $dbNote->text = trim($note);
-        $dbNote->save();
     }
 }

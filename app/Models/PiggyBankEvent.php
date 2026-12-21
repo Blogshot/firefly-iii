@@ -23,92 +23,93 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
-use Illuminate\Database\Eloquent\Builder;
+use Carbon\Carbon;
+use FireflyIII\Casts\SeparateTimezoneCaster;
+use FireflyIII\Handlers\Observer\PiggyBankEventObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Carbon;
+use Override;
 
 /**
- * FireflyIII\Models\PiggyBankEvent
+ * @property Carbon                          $date
+ * @property null|PiggyBank                  $piggyBank
+ * @property int                             $id
+ * @property null|\Illuminate\Support\Carbon $created_at
+ * @property null|\Illuminate\Support\Carbon $updated_at
+ * @property int                             $piggy_bank_id
+ * @property null|int                        $transaction_journal_id
+ * @property null|string                     $date_tz
+ * @property string                          $amount
+ * @property null|string                     $native_amount
+ * @property null|TransactionJournal         $transactionJournal
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property int $piggy_bank_id
- * @property int|null $transaction_journal_id
- * @property Carbon $date
- * @property string $amount
- * @property PiggyBank $piggyBank
- * @property-read TransactionJournal|null $transactionJournal
- * @method static Builder|PiggyBankEvent newModelQuery()
- * @method static Builder|PiggyBankEvent newQuery()
- * @method static Builder|PiggyBankEvent query()
- * @method static Builder|PiggyBankEvent whereAmount($value)
- * @method static Builder|PiggyBankEvent whereCreatedAt($value)
- * @method static Builder|PiggyBankEvent whereDate($value)
- * @method static Builder|PiggyBankEvent whereId($value)
- * @method static Builder|PiggyBankEvent wherePiggyBankId($value)
- * @method static Builder|PiggyBankEvent whereTransactionJournalId($value)
- * @method static Builder|PiggyBankEvent whereUpdatedAt($value)
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent whereAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent whereDate($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent whereDateTz($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent whereNativeAmount($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent wherePiggyBankId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent whereTransactionJournalId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|PiggyBankEvent whereUpdatedAt($value)
  */
-class PiggyBankEvent extends Model
+#[ObservedBy([PiggyBankEventObserver::class])]
+final class PiggyBankEvent extends Model
 {
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'date'       => 'date',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['piggy_bank_id', 'transaction_journal_id', 'date', 'amount'];
-    /** @var array Hidden from view */
-    protected $hidden = ['amount_encrypted'];
+    use ReturnsIntegerIdTrait;
+
+    #[Override]
+    protected $fillable = ['piggy_bank_id', 'transaction_journal_id', 'date', 'date_tz', 'amount', 'native_amount'];
+
+    #[Override]
+    protected $hidden   = ['amount_encrypted'];
 
     /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
+     * Get the amount
      */
+    public function amount(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): string => (string) $value);
+    }
+
     public function piggyBank(): BelongsTo
     {
         return $this->belongsTo(PiggyBank::class);
     }
 
-    /**
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
-     */
-    public function setAmountAttribute($value): void
+    public function piggyBankId(): Attribute
     {
-        $this->attributes['amount'] = (string)$value;
+        return Attribute::make(get: static fn ($value): int => (int) $value);
     }
 
     /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
+     * @param mixed $value
      */
+    public function setAmountAttribute($value): void
+    {
+        $this->attributes['amount'] = (string) $value;
+    }
+
     public function transactionJournal(): BelongsTo
     {
         return $this->belongsTo(TransactionJournal::class);
     }
 
-    /**
-     * Get the amount
-     *
-     * @return Attribute
-     */
-    protected function amount(): Attribute
+    #[Override]
+    protected function casts(): array
     {
-        return Attribute::make(
-            get: fn ($value) => (string)$value,
-        );
+        return [
+            'created_at'    => 'datetime',
+            'updated_at'    => 'datetime',
+            'date'          => SeparateTimezoneCaster::class,
+            'amount'        => 'string',
+            'native_amount' => 'string',
+        ];
     }
 }

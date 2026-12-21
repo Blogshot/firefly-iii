@@ -27,23 +27,21 @@ namespace FireflyIII\Http\Controllers\Bill;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\Bill;
 use FireflyIII\Repositories\Bill\BillRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
 use Illuminate\View\View;
 
 /**
  * Class DeleteController
  */
-class DeleteController extends Controller
+final class DeleteController extends Controller
 {
     private BillRepositoryInterface $repository;
 
     /**
      * BillController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
@@ -51,49 +49,38 @@ class DeleteController extends Controller
 
         app('view')->share('showBudget', true);
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.bills'));
-                app('view')->share('mainTitleIcon', 'fa-calendar-o');
-                $this->repository = app(BillRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.bills'));
+            app('view')->share('mainTitleIcon', 'bi-calendar');
+            $this->repository = app(BillRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Delete a bill.
      *
-     * @param  Bill  $bill
-     *
      * @return Factory|View
      */
-    public function delete(Bill $bill)
+    public function delete(Bill $bill): Factory|\Illuminate\Contracts\View\View
     {
-        // put previous url in session
-        $this->rememberPreviousUrl('bills.delete.url');
-        $subTitle = (string)trans('firefly.delete_bill', ['name' => $bill->name]);
+        $subTitle = (string) trans('firefly.delete_bill', ['name' => $bill->name]);
 
-        return view('bills.delete', compact('bill', 'subTitle'));
+        return view('bills.delete', ['bill' => $bill, 'subTitle' => $subTitle, 'from' => $this->requestFrom]);
     }
 
     /**
      * Destroy a bill.
-     *
-     * @param  Request  $request
-     * @param  Bill  $bill
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function destroy(Request $request, Bill $bill)
+    public function destroy(Request $request, Bill $bill): RedirectResponse
     {
         $name = $bill->name;
         $this->repository->destroy($bill);
 
-        $request->session()->flash('success', (string)trans('firefly.deleted_bill', ['name' => $name]));
-        app('preferences')->mark();
+        $request->session()->flash('success', (string) trans('firefly.deleted_bill', ['name' => $name]));
+        Preferences::mark();
 
-        return redirect($this->getPreviousUrl('bills.delete.url'));
+        return redirect(route('index').$this->postFrom);
     }
 }

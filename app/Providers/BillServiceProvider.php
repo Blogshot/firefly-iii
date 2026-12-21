@@ -27,38 +27,34 @@ use FireflyIII\Repositories\Bill\BillRepository;
 use FireflyIII\Repositories\Bill\BillRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class BillServiceProvider.
  */
-class BillServiceProvider extends ServiceProvider
+final class BillServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
-        $this->app->bind(
-            BillRepositoryInterface::class,
-            function (Application $app) {
-                /** @var BillRepositoryInterface $repository */
-                $repository = app(BillRepository::class);
+        $this->app->bind(static function (Application $app): BillRepositoryInterface {
+            /** @var BillRepositoryInterface $repository */
+            $repository = app(BillRepository::class);
 
-                // reference to auth is not understood by phpstan.
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+            // reference to auth is not understood by phpstan.
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 }

@@ -23,51 +23,58 @@
 declare(strict_types=1);
 
 return [
+    'url'              => 'https://ff3exchangerates.z6.web.core.windows.net',
+    'enabled'          => env('ENABLE_EXCHANGE_RATES', false), // no longer used, is the default.
+    'download_enabled' => env('ENABLE_EXTERNAL_RATES', false), // no longer used, only for default.
 
-    'url'     => 'https://ff3exchangerates.z6.web.core.windows.net',
-    'enabled' => env('ENABLE_EXTERNAL_RATES', false),
     // if currencies are added, default rates must be added as well!
-    // last exchange rate update: 6-6-2022
     // source: https://www.xe.com/currencyconverter/
-    'date'    => '2022-06-06',
-    'rates'   => [
+    'date'             => '2025-04-15',
+
+    // all rates are from EUR to $currency:
+    'rates'            => [
         // europa
-        ['EUR', 'HUF', 387.9629],
-        ['EUR', 'GBP', 0.85420754],
-        ['EUR', 'UAH', 31.659752],
-        ['EUR', 'PLN', 4.581788],
-        ['EUR', 'TRY', 17.801397],
-        ['EUR', 'DKK', 7.4389753],
+        'EUR' => 1,
+        'HUF' => 410.79798,
+        'GBP' => 0.86003261,
+        'UAH' => 46.867455,
+        'PLN' => 4.2802098,
+        'TRY' => 43.180054,
+        'DKK' => 7.4591,
+        'RON' => 7.4648336,
 
         // Americas
-        ['EUR', 'USD', 1.0722281],
-        ['EUR', 'BRL', 5.0973173],
-        ['EUR', 'CAD', 1.3459969],
-        ['EUR', 'MXN', 20.899824],
+        'USD' => 1.1349044,
+        'BRL' => 6.6458518,
+        'CAD' => 1.575105,
+        'MXN' => 22.805278,
 
         // Oceania currencies
-        ['EUR', 'IDR', 15466.299],
-        ['EUR', 'AUD', 1.4838549],
-        ['EUR', 'NZD', 1.6425829],
+        'IDR' => 19070.382,
+        'AUD' => 1.787202,
+        'NZD' => 1.9191078,
 
         // africa
-        ['EUR', 'EGP', 19.99735],
-        ['EUR', 'MAD', 10.573307],
-        ['EUR', 'ZAR', 16.413167],
+        'EGP' => 57.874172,
+        'MAD' => 10.549438,
+        'ZAR' => 21.444356,
 
         // asia
-        ['EUR', 'JPY', 140.15257],
-        ['EUR', 'RMB', 7.1194265],
-        ['EUR', 'RUB', 66.000895],
-        ['EUR', 'INR', 83.220481],
+        'JPY' => 162.47195,
+        'RMB' => 8.2849977,
+        'CNY' => 8.2849977,
+        'RUB' => 93.34423,
+        'INR' => 97.572815,
 
         // int
-        ['EUR', 'XBT', 0, 00003417],
-        ['EUR', 'BCH', 0.00573987],
-        ['EUR', 'ETH', 0, 00056204],
+        'ILS' => 4.1801786,
+        'CHF' => 0.92683126,
+        'HRK' => 7.5345, // replaced by EUR
 
-        ['EUR', 'ILS', 3.5712508],
-        ['EUR', 'CHF', 1.0323891],
-        ['EUR', 'HRK', 7.5220845],
+        'ISK' => 145.10532,
+        'NOK' => 11.980824,
+        'SEK' => 11.08809,
+        'HKD' => 8.8046322,
+        'CZK' => 25.092213,
     ],
 ];

@@ -1,4 +1,5 @@
 <?php
+
 /*
  * WebhookAttempt.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -23,76 +24,82 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
 use FireflyIII\User;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * Class WebhookAttempt
+ * @property int            $id
+ * @property null|Carbon    $created_at
+ * @property null|Carbon    $updated_at
+ * @property null|Carbon    $deleted_at
+ * @property int            $webhook_message_id
+ * @property int            $status_code
+ * @property null|string    $logs
+ * @property null|string    $response
+ * @property WebhookMessage $webhookMessage
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property string|null $deleted_at
- * @property int $webhook_message_id
- * @property int $status_code
- * @property string|null $logs
- * @property string|null $response
- * @property-read WebhookMessage $webhookMessage
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt newQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt query()
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt whereLogs($value)
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt whereResponse($value)
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt whereStatusCode($value)
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|WebhookAttempt whereWebhookMessageId($value)
- * @mixin Eloquent
- * @method static Builder|WebhookAttempt onlyTrashed()
- * @method static Builder|WebhookAttempt withTrashed()
- * @method static Builder|WebhookAttempt withoutTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt whereLogs($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt whereResponse($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt whereStatusCode($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt whereWebhookMessageId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|WebhookAttempt withoutTrashed()
  */
-class WebhookAttempt extends Model
+final class WebhookAttempt extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return WebhookAttempt
      * @throws NotFoundHttpException
      */
-    public static function routeBinder(string $value): WebhookAttempt
+    public static function routeBinder(self|string $value): self
     {
         if (auth()->check()) {
-            $attemptId = (int)$value;
+            if ($value instanceof self) {
+                $value = (int) $value->id;
+            }
+            $attemptId = clamp((int) $value, 0, 2_147_483_646);
+
             /** @var User $user */
-            $user = auth()->user();
-            /** @var WebhookAttempt $attempt */
-            $attempt = self::find($attemptId);
+            $user      = auth()->user();
+
+            /** @var null|WebhookAttempt $attempt */
+            $attempt   = self::find($attemptId);
             if (null !== $attempt && $attempt->webhookMessage->webhook->user_id === $user->id) {
                 return $attempt;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function webhookMessage(): BelongsTo
     {
         return $this->belongsTo(WebhookMessage::class);
+    }
+
+    public function webhookMessageId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
     }
 }

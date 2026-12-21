@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DeleteController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,57 +24,48 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers\Transaction;
 
-use FireflyIII\Events\UpdatedAccount;
 use FireflyIII\Http\Controllers\Controller;
-use FireflyIII\Models\Account;
-use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionGroup;
 use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Repositories\TransactionGroup\TransactionGroupRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\Facades\Steam;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Routing\Redirector;
-use Log;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class DeleteController
  */
-class DeleteController extends Controller
+final class DeleteController extends Controller
 {
     private TransactionGroupRepositoryInterface $repository;
 
     /**
      * IndexController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
         // translations:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.transactions'));
-                app('view')->share('mainTitleIcon', 'fa-exchange');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.transactions'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                $this->repository = app(TransactionGroupRepositoryInterface::class);
+            $this->repository = app(TransactionGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Shows the form that allows a user to delete a transaction journal.
-     *
-     * @param  TransactionGroup  $group
-     *
-     * @return Factory|View|Redirector|RedirectResponse
      */
-    public function delete(TransactionGroup $group)
+    public function delete(TransactionGroup $group): Factory|Redirector|RedirectResponse|View
     {
         if (!$this->isEditableGroup($group)) {
             return $this->redirectGroupToAccount($group);
@@ -81,64 +73,44 @@ class DeleteController extends Controller
 
         Log::debug(sprintf('Start of delete view for group #%d', $group->id));
 
-        $journal = $group->transactionJournals->first();
+        $journal    = $group->transactionJournals->first();
         if (null === $journal) {
             throw new NotFoundHttpException();
         }
         $objectType = strtolower($journal->transaction_type_type ?? $journal->transactionType->type);
-        $subTitle   = (string)trans('firefly.delete_'.$objectType, ['description' => $group->title ?? $journal->description]);
-        $previous   = app('steam')->getSafePreviousUrl();
-        // put previous url in session
-        Log::debug('Will try to remember previous URL');
-        $this->rememberPreviousUrl('transactions.delete.url');
+        $subTitle   = (string) trans('firefly.delete_'.$objectType, ['description' => $group->title ?? $journal->description]);
+        $previous   = Steam::getSafePreviousUrl();
 
-        return view('transactions.delete', compact('group', 'journal', 'subTitle', 'objectType', 'previous'));
+        return view('transactions.delete', [
+            'group'      => $group,
+            'journal'    => $journal,
+            'subTitle'   => $subTitle,
+            'objectType' => $objectType,
+            'previous'   => $previous,
+            'from'       => $this->requestFrom,
+        ]);
     }
 
     /**
      * Actually destroys the journal.
-     *
-     * @param  TransactionGroup  $group
-     *
-     * @return RedirectResponse
      */
     public function destroy(TransactionGroup $group): RedirectResponse
     {
+        Log::debug(sprintf('Now in %s(#%d).', __METHOD__, $group->id));
         if (!$this->isEditableGroup($group)) {
             return $this->redirectGroupToAccount($group);
         }
 
-        $journal = $group->transactionJournals->first();
+        /** @var null|TransactionJournal $journal */
+        $journal    = $group->transactionJournals->first();
         if (null === $journal) {
             throw new NotFoundHttpException();
         }
         $objectType = strtolower($journal->transaction_type_type ?? $journal->transactionType->type);
-        session()->flash('success', (string)trans('firefly.deleted_'.strtolower($objectType), ['description' => $group->title ?? $journal->description]));
-
-        // grab asset account(s) from group:
-        $accounts = [];
-        /** @var TransactionJournal $journal */
-        foreach ($group->transactionJournals as $journal) {
-            /** @var Transaction $transaction */
-            foreach ($journal->transactions as $transaction) {
-                $type = $transaction->account->accountType->type;
-                // if is valid liability, trigger event!
-                if (in_array($type, config('firefly.valid_liabilities'), true)) {
-                    $accounts[] = $transaction->account;
-                }
-            }
-        }
-
+        session()->flash('success', (string) trans('firefly.deleted_'.strtolower($objectType), ['description' => $group->title ?? $journal->description]));
         $this->repository->destroy($group);
+        Preferences::mark();
 
-        /** @var Account $account */
-        foreach ($accounts as $account) {
-            Log::debug(sprintf('Now going to trigger updated account event for account #%d', $account->id));
-            event(new UpdatedAccount($account));
-        }
-        app('preferences')->mark();
-
-
-        return redirect($this->getPreviousUrl('transactions.delete.url'));
+        return redirect(route('index').$this->postFrom);
     }
 }

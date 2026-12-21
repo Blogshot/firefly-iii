@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CategoryStoreRequest.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,43 +24,45 @@ declare(strict_types=1);
 
 namespace FireflyIII\Api\V1\Requests\Models\Category;
 
-use FireflyIII\Rules\ZeroOrMore;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * Class StoreRequest
- *
- * @codeCoverageIgnore
  */
-class StoreRequest extends FormRequest
+final class StoreRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
         return [
-            'name'  => $this->convertString('name'),
-            'notes' => $this->stringWithNewlines('notes'),
+            'name'               => $this->convertString('name'),
+            'notes'              => $this->stringWithNewlines('notes'),
+            'color'              => $this->convertString('color'),
+            'object_group_title' => $this->convertString('object_group_title'),
+            'object_group_id'    => $this->convertInteger('object_group_id'),
         ];
     }
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
         return [
-            'name' => 'required|between:1,100|uniqueObjectForUser:categories,name',
+            'name'               => ['required', 'min:1', 'max:100', 'uniqueObjectForUser:categories,name'],
+            'notes'              => ['nullable', 'string', 'max:65535'],
+            'color'              => ['nullable', 'string', 'max:6', 'regex:/^[0-9a-fA-F]{6}$/'],
+            'object_group_id'    => ['numeric', 'belongsToUser:object_groups,id'],
+            'object_group_title' => ['min:0', 'max:255'],
         ];
     }
 }

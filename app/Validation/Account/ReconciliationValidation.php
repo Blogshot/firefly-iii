@@ -25,25 +25,20 @@ declare(strict_types=1);
 namespace FireflyIII\Validation\Account;
 
 use FireflyIII\Models\Account;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait ReconciliationValidation
  */
 trait ReconciliationValidation
 {
-    public ?Account $destination;
-    public ?Account $source;
+    public ?Account $destination = null;
+    public ?Account $source      = null;
 
-    /**
-     * @param  array  $array
-     *
-     * @return bool
-     */
     protected function validateReconciliationDestination(array $array): bool
     {
-        $accountId   = array_key_exists('id', $array) ? $array['id'] : null;
-        $accountName = array_key_exists('name', $array) ? $array['name'] : null;
+        $accountId   = $array['id'] ?? null;
+        $accountName = $array['name'] ?? null;
         // if both are NULL, the destination is valid because the reconciliation
         // is expected to be "negative", i.e. the money flows towards the
         // destination to the asset account which is the source.
@@ -56,15 +51,15 @@ trait ReconciliationValidation
         Log::debug('Now in validateReconciliationDestination', $array);
 
         // source can be any of the following types.
-        $validTypes = array_keys($this->combinations[$this->transactionType]);
-        $search     = $this->findExistingAccount($validTypes, $array);
+        $validTypes  = array_keys($this->combinations[$this->transactionType]);
+        $search      = $this->findExistingAccount($validTypes, $array);
         if (null === $search) {
-            $this->sourceError = (string)trans('validation.reconciliation_source_bad_data', ['id' => $accountId, 'name' => $accountName]);
-            app('log')->warning('Not a valid source. Cant find it.', $validTypes);
+            $this->sourceError = (string) trans('validation.reconciliation_source_bad_data', ['id' => $accountId, 'name' => $accountName]);
+            Log::warning('Not a valid source. Cant find it.', $validTypes);
 
             return false;
         }
-        $this->source = $search;
+        $this->setSource($search);
         Log::debug('Valid source account!');
 
         return true;
@@ -72,20 +67,18 @@ trait ReconciliationValidation
 
     /**
      * Basically the same check
-     * @param  array  $array
-     *
-     * @return bool
      */
     protected function validateReconciliationSource(array $array): bool
     {
-        $accountId   = array_key_exists('id', $array) ? $array['id'] : null;
-        $accountName = array_key_exists('name', $array) ? $array['name'] : null;
+        $accountId   = $array['id'] ?? null;
+        $accountName = $array['name'] ?? null;
         // if both are NULL, the source is valid because the reconciliation
         // is expected to be "positive", i.e. the money flows from the
         // source to the asset account that is the destination.
         if (null === $accountId && null === $accountName) {
             Log::debug('The source is valid because ID and name are NULL.');
-            $this->source = new Account();
+            $this->setSource(new Account());
+
             return true;
         }
 
@@ -93,15 +86,15 @@ trait ReconciliationValidation
         Log::debug('Now in validateReconciliationSource', $array);
 
         // source can be any of the following types.
-        $validTypes = array_keys($this->combinations[$this->transactionType]);
-        $search     = $this->findExistingAccount($validTypes, $array);
+        $validTypes  = array_keys($this->combinations[$this->transactionType]);
+        $search      = $this->findExistingAccount($validTypes, $array);
         if (null === $search) {
-            $this->sourceError = (string)trans('validation.reconciliation_source_bad_data', ['id' => $accountId, 'name' => $accountName]);
-            app('log')->warning('Not a valid source. Cant find it.', $validTypes);
+            $this->sourceError = (string) trans('validation.reconciliation_source_bad_data', ['id' => $accountId, 'name' => $accountName]);
+            Log::warning('Not a valid source. Cant find it.', $validTypes);
 
             return false;
         }
-        $this->source = $search;
+        $this->setSource($search);
         Log::debug('Valid source account!');
 
         return true;

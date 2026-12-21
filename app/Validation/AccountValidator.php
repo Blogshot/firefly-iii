@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AccountValidator.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,174 +24,210 @@ declare(strict_types=1);
 
 namespace FireflyIII\Validation;
 
+use FireflyIII\Enums\AccountTypeEnum;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Models\Account;
-use FireflyIII\Models\AccountType;
-use FireflyIII\Models\TransactionType;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\User;
-use FireflyIII\Validation\Account\AccountValidatorProperties;
 use FireflyIII\Validation\Account\DepositValidation;
 use FireflyIII\Validation\Account\LiabilityValidation;
 use FireflyIII\Validation\Account\OBValidation;
 use FireflyIII\Validation\Account\ReconciliationValidation;
 use FireflyIII\Validation\Account\TransferValidation;
 use FireflyIII\Validation\Account\WithdrawalValidation;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class AccountValidator
  */
-class AccountValidator
+final class AccountValidator
 {
-    use AccountValidatorProperties;
-    use WithdrawalValidation;
     use DepositValidation;
-    use TransferValidation;
-    use ReconciliationValidation;
-    use OBValidation;
     use LiabilityValidation;
+    use OBValidation;
+    use ReconciliationValidation;
+    use TransferValidation;
+    use WithdrawalValidation;
 
-    public bool                        $createMode;
-    public string                      $destError;
-    public ?Account                    $destination;
-    public ?Account                    $source;
-    public string                      $sourceError;
+    public bool         $createMode  = false;
+    public string       $destError   = 'No error yet.';
+    public ?Account $destination     = null;
+    public ?Account $source          = null;
+    public string       $sourceError = 'No error yet.';
     private AccountRepositoryInterface $accountRepository;
-    private array                      $combinations;
-    private string                     $transactionType;
-    private User                       $user;
+    private array $combinations;
+    private string $transactionType;
 
     /**
      * AccountValidator constructor.
      */
     public function __construct()
     {
-        $this->createMode        = false;
-        $this->destError         = 'No error yet.';
-        $this->sourceError       = 'No error yet.';
         $this->combinations      = config('firefly.source_dests');
-        $this->source            = null;
-        $this->destination       = null;
         $this->accountRepository = app(AccountRepositoryInterface::class);
     }
 
-    /**
-     * @return Account|null
-     */
     public function getSource(): ?Account
     {
         return $this->source;
     }
 
-    /**
-     * @param  string  $transactionType
-     */
+    public function setDestination(?Account $account): void
+    {
+        if (!$account instanceof Account) {
+            Log::debug('AccountValidator destination is set to NULL');
+        }
+        if ($account instanceof Account) {
+            Log::debug(sprintf('AccountValidator destination is set to #%d: "%s" (%s)', $account->id, $account->name, $account->accountType->type));
+        }
+        $this->destination = $account;
+    }
+
+    public function setSource(?Account $account): void
+    {
+        if (!$account instanceof Account) {
+            Log::debug('AccountValidator source is set to NULL');
+        }
+        if ($account instanceof Account) {
+            Log::debug(sprintf('AccountValidator source is set to #%d: "%s" (%s)', $account->id, $account->name, $account->accountType->type));
+        }
+        $this->source = $account;
+    }
+
     public function setTransactionType(string $transactionType): void
     {
         Log::debug(sprintf('Transaction type for validator is now "%s".', ucfirst($transactionType)));
         $this->transactionType = ucfirst($transactionType);
     }
 
-    /**
-     * @param  User  $user
-     */
     public function setUser(User $user): void
     {
-        $this->user = $user;
         $this->accountRepository->setUser($user);
     }
 
-    /**
-     * @param  array  $array
-     *
-     * @return bool
-     */
+    public function setUserGroup(UserGroup $userGroup): void
+    {
+        $this->accountRepository->setUserGroup($userGroup);
+    }
+
     public function validateDestination(array $array): bool
     {
         Log::debug('Now in AccountValidator::validateDestination()', $array);
-        if (null === $this->source) {
+        if (!$this->source instanceof Account) {
             Log::error('Source is NULL, always FALSE.');
             $this->destError = 'No source account validation has taken place yet. Please do this first or overrule the object.';
 
             return false;
         }
+
         switch ($this->transactionType) {
             default:
                 $this->destError = sprintf('AccountValidator::validateDestination cannot handle "%s", so it will always return false.', $this->transactionType);
                 Log::error(sprintf('AccountValidator::validateDestination cannot handle "%s", so it will always return false.', $this->transactionType));
 
-                $result = false;
+                $result          = false;
+
                 break;
 
-            case TransactionType::WITHDRAWAL:
-                $result = $this->validateWithdrawalDestination($array);
+            case TransactionTypeEnum::WITHDRAWAL->value:
+                $result          = $this->validateWithdrawalDestination($array);
+
                 break;
-            case TransactionType::DEPOSIT:
-                $result = $this->validateDepositDestination($array);
+
+            case TransactionTypeEnum::DEPOSIT->value:
+                $result          = $this->validateDepositDestination($array);
+
                 break;
-            case TransactionType::TRANSFER:
-                $result = $this->validateTransferDestination($array);
+
+            case TransactionTypeEnum::TRANSFER->value:
+                $result          = $this->validateTransferDestination($array);
+
                 break;
-            case TransactionType::OPENING_BALANCE:
-                $result = $this->validateOBDestination($array);
+
+            case TransactionTypeEnum::OPENING_BALANCE->value:
+                $result          = $this->validateOBDestination($array);
+
                 break;
-            case TransactionType::LIABILITY_CREDIT:
-                $result = $this->validateLCDestination($array);
+
+            case TransactionTypeEnum::LIABILITY_CREDIT->value:
+                $result          = $this->validateLCDestination($array);
+
                 break;
-            case TransactionType::RECONCILIATION:
-                $result = $this->validateReconciliationDestination($array);
+
+            case TransactionTypeEnum::RECONCILIATION->value:
+                $result          = $this->validateReconciliationDestination($array);
+
                 break;
         }
 
         return $result;
     }
 
-    /**
-     * @param  array  $array
-     *
-     * @return bool
-     */
     public function validateSource(array $array): bool
     {
         Log::debug('Now in AccountValidator::validateSource()', $array);
+
         switch ($this->transactionType) {
             default:
                 Log::error(sprintf('AccountValidator::validateSource cannot handle "%s", so it will do a generic check.', $this->transactionType));
                 $result = $this->validateGenericSource($array);
-                break;
-            case TransactionType::WITHDRAWAL:
-                $result = $this->validateWithdrawalSource($array);
-                break;
-            case TransactionType::DEPOSIT:
-                $result = $this->validateDepositSource($array);
-                break;
-            case TransactionType::TRANSFER:
-                $result = $this->validateTransferSource($array);
-                break;
-            case TransactionType::OPENING_BALANCE:
-                $result = $this->validateOBSource($array);
-                break;
-            case TransactionType::LIABILITY_CREDIT:
-                $result = $this->validateLCSource($array);
+
                 break;
 
-            case TransactionType::RECONCILIATION:
+            case TransactionTypeEnum::WITHDRAWAL->value:
+                $result = $this->validateWithdrawalSource($array);
+
+                break;
+
+            case TransactionTypeEnum::DEPOSIT->value:
+                $result = $this->validateDepositSource($array);
+
+                break;
+
+            case TransactionTypeEnum::TRANSFER->value:
+                $result = $this->validateTransferSource($array);
+
+                break;
+
+            case TransactionTypeEnum::OPENING_BALANCE->value:
+                $result = $this->validateOBSource($array);
+
+                break;
+
+            case TransactionTypeEnum::LIABILITY_CREDIT->value:
+                $result = $this->validateLCSource($array);
+
+                break;
+
+            case TransactionTypeEnum::RECONCILIATION->value:
                 Log::debug('Calling validateReconciliationSource');
                 $result = $this->validateReconciliationSource($array);
+
                 break;
         }
 
         return $result;
     }
 
-    /**
-     * @param  array  $accountTypes
-     *
-     * @return bool
-     */
-    protected function canCreateTypes(array $accountTypes): bool
+    private function canCreateType(string $accountType): bool
+    {
+        $canCreate = [
+            AccountTypeEnum::EXPENSE->value,
+            AccountTypeEnum::REVENUE->value,
+            AccountTypeEnum::INITIAL_BALANCE->value,
+            AccountTypeEnum::LIABILITY_CREDIT->value,
+        ];
+
+        return in_array($accountType, $canCreate, true);
+    }
+
+    #[Override]
+    private function canCreateTypes(array $accountTypes): bool
     {
         Log::debug('Can we create any of these types?', $accountTypes);
+
         /** @var string $accountType */
         foreach ($accountTypes as $accountType) {
             if ($this->canCreateType($accountType)) {
@@ -205,62 +242,71 @@ class AccountValidator
     }
 
     /**
-     * @param  string  $accountType
+     * It's a long and fairly complex method, but I don't mind.
      *
-     * @return bool
+     * @SuppressWarnings("PHPMD.CyclomaticComplexity")
+     * @SuppressWarnings("PHPMD.BooleanArgumentFlag")
+     * @SuppressWarnings("PHPMD.NPathComplexity")
      */
-    protected function canCreateType(string $accountType): bool
+    #[Override]
+    private function findExistingAccount(array $validTypes, array $data, bool $inverse = false): ?Account
     {
-        $canCreate = [AccountType::EXPENSE, AccountType::REVENUE, AccountType::INITIAL_BALANCE, AccountType::LIABILITY_CREDIT];
-        if (in_array($accountType, $canCreate, true)) {
-            return true;
-        }
-
-        return false;
-    }
-
-    /**
-     * @param  array  $validTypes
-     * @param  array  $data
-     *
-     * @return Account|null
-     */
-    protected function findExistingAccount(array $validTypes, array $data): ?Account
-    {
-        Log::debug('Now in findExistingAccount', $data);
-        $accountId     = array_key_exists('id', $data) ? $data['id'] : null;
-        $accountIban   = array_key_exists('iban', $data) ? $data['iban'] : null;
-        $accountNumber = array_key_exists('number', $data) ? $data['number'] : null;
-        $accountName   = array_key_exists('name', $data) ? $data['name'] : null;
+        Log::debug('Now in findExistingAccount', [$validTypes, $data]);
+        Log::debug('The search will be reversed!');
+        $accountId     = $data['id'] ?? null;
+        $accountIban   = $data['iban'] ?? null;
+        $accountNumber = $data['number'] ?? null;
+        $accountName   = $data['name'] ?? null;
 
         // find by ID
         if (null !== $accountId && $accountId > 0) {
-            $first = $this->accountRepository->find($accountId);
-            if ((null !== $first) && in_array($first->accountType->type, $validTypes, true)) {
+            $first       = $this->accountRepository->find($accountId);
+            $accountType = $first instanceof Account ? $first->accountType->type : 'invalid';
+            $check       = in_array($accountType, $validTypes, true);
+            $check       = $inverse ? !$check : $check; // reverse the validation check if necessary.
+            if ($first instanceof Account && $check) {
+                Log::debug(sprintf('ID: Found %s account #%d ("%s", IBAN "%s")', $first->accountType->type, $first->id, $first->name, $first->iban ?? 'no iban'));
+
                 return $first;
             }
         }
 
         // find by iban
-        if (null !== $accountIban && '' !== (string)$accountIban) {
-            $first = $this->accountRepository->findByIbanNull($accountIban, $validTypes);
-            if ((null !== $first) && in_array($first->accountType->type, $validTypes, true)) {
+        if (null !== $accountIban && '' !== (string) $accountIban) {
+            $first       = $this->accountRepository->findByIbanNull($accountIban, $validTypes);
+            $accountType = $first instanceof Account ? $first->accountType->type : 'invalid';
+            $check       = in_array($accountType, $validTypes, true);
+            $check       = $inverse ? !$check : $check; // reverse the validation check if necessary.
+            if ($first instanceof Account && $check) {
+                Log::debug(sprintf('Iban: Found %s account #%d ("%s", IBAN "%s")', $first->accountType->type, $first->id, $first->name, $first->iban ?? 'no iban'));
+
                 return $first;
             }
         }
 
         // find by number
-        if (null !== $accountNumber && '' !== (string)$accountNumber) {
-            $first = $this->accountRepository->findByAccountNumber($accountNumber, $validTypes);
-            if ((null !== $first) && in_array($first->accountType->type, $validTypes, true)) {
+        if (null !== $accountNumber && '' !== (string) $accountNumber) {
+            $first       = $this->accountRepository->findByAccountNumber($accountNumber, $validTypes);
+            $accountType = $first instanceof Account ? $first->accountType->type : 'invalid';
+            $check       = in_array($accountType, $validTypes, true);
+            $check       = $inverse ? !$check : $check; // reverse the validation check if necessary.
+            if ($first instanceof Account && $check) {
+                Log::debug(sprintf('Number: Found %s account #%d ("%s", IBAN "%s")', $first->accountType->type, $first->id, $first->name, $first->iban ?? 'no iban'));
+
                 return $first;
             }
         }
 
         // find by name:
-        if ('' !== (string)$accountName) {
-            return $this->accountRepository->findByName($accountName, $validTypes);
+        if ('' !== (string) $accountName) {
+            $first = $this->accountRepository->findByName($accountName, $validTypes);
+            if ($first instanceof Account) {
+                Log::debug(sprintf('Name: Found %s account #%d ("%s", IBAN "%s")', $first->accountType->type, $first->id, $first->name, $first->iban ?? 'no iban'));
+
+                return $first;
+            }
         }
+        Log::debug('Found nothing in findExistingAccount()');
 
         return null;
     }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * SelectController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -32,21 +33,19 @@ use FireflyIII\Models\Rule;
 use FireflyIII\Models\RuleTrigger;
 use FireflyIII\Support\Http\Controllers\RuleManagement;
 use FireflyIII\TransactionRules\Engine\RuleEngineInterface;
-use FireflyIII\TransactionRules\TransactionMatcher;
 use FireflyIII\User;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Log;
 use Throwable;
 
 /**
  * Class SelectController.
- *
  */
-class SelectController extends Controller
+final class SelectController extends Controller
 {
     use RuleManagement;
 
@@ -57,60 +56,54 @@ class SelectController extends Controller
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.rules'));
-                app('view')->share('mainTitleIcon', 'fa-random');
+        $this->middleware(static function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.rules'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Execute the given rule on a set of existing transactions.
-     *
-     * @param  SelectTransactionsRequest  $request
-     * @param  Rule  $rule
-     *
-     * @return RedirectResponse
      */
     public function execute(SelectTransactionsRequest $request, Rule $rule): RedirectResponse
     {
         // Get parameters specified by the user
         /** @var User $user */
-        $user      = auth()->user();
-        $accounts  = implode(',', $request->get('accounts'));
-        $startDate = new Carbon($request->get('start'));
-        $endDate   = new Carbon($request->get('end'));
-
+        $user          = auth()->user();
+        $accounts      = implode(',', $request->input('accounts'));
         // create new rule engine:
         $newRuleEngine = app(RuleEngineInterface::class);
         $newRuleEngine->setUser($user);
 
+        // add date operators.
+        if (null !== $request->input('start')) {
+            $startDate = new Carbon($request->input('start'));
+            $newRuleEngine->addOperator(['type' => 'date_after', 'value' => $startDate->format('Y-m-d')]);
+        }
+        if (null !== $request->input('end')) {
+            $endDate = new Carbon($request->input('end'));
+            $newRuleEngine->addOperator(['type' => 'date_before', 'value' => $endDate->format('Y-m-d')]);
+        }
+
         // add extra operators:
-        $newRuleEngine->addOperator(['type' => 'date_after', 'value' => $startDate->format('Y-m-d')]);
-        $newRuleEngine->addOperator(['type' => 'date_before', 'value' => $endDate->format('Y-m-d')]);
         $newRuleEngine->addOperator(['type' => 'account_id', 'value' => $accounts]);
 
         // set rules:
-        $newRuleEngine->setRules(new Collection([$rule]));
+        $newRuleEngine->setRules(new Collection()->push($rule));
         $newRuleEngine->fire();
-        $resultCount = $newRuleEngine->getResults();
+        $resultCount   = $newRuleEngine->getResults();
 
-        session()->flash('success', (string)trans_choice('firefly.applied_rule_selection', $resultCount, ['title' => $rule->title]));
+        session()->flash('success', trans_choice('firefly.applied_rule_selection', $resultCount, ['title' => $rule->title]));
 
         return redirect()->route('rules.index');
     }
 
     /**
      * View to select transactions by a rule.
-     *
-     * @param  Rule  $rule
-     *
-     * @return Factory|View
      */
-    public function selectTransactions(Rule $rule)
+    public function selectTransactions(Rule $rule): Factory|RedirectResponse|View
     {
         if (false === $rule->active) {
             session()->flash('warning', trans('firefly.cannot_fire_inactive_rules'));
@@ -118,41 +111,46 @@ class SelectController extends Controller
             return redirect(route('rules.index'));
         }
         // does the user have shared accounts?
-        $first    = session('first', Carbon::now()->subYear())->format('Y-m-d');
-        $today    = Carbon::now()->format('Y-m-d');
-        $subTitle = (string)trans('firefly.apply_rule_selection', ['title' => $rule->title]);
+        $subTitle = (string) trans('firefly.apply_rule_selection', ['title' => $rule->title]);
 
-        return view('rules.rule.select-transactions', compact('first', 'today', 'rule', 'subTitle'));
+        return view('rules.rule.select-transactions', ['rule' => $rule, 'subTitle' => $subTitle]);
     }
 
     /**
      * This method allows the user to test a certain set of rule triggers. The rule triggers are passed along
      * using the URL parameters (GET), and are usually put there using a Javascript thing.
      *
-     * @param  TestRuleFormRequest  $request
-     *
-     * @return JsonResponse
-     *
+     * @throws FireflyException
      */
     public function testTriggers(TestRuleFormRequest $request): JsonResponse
     {
         // build fake rule
-        $rule         = new Rule();
-        $triggers     = new Collection();
-        $rule->strict = '1' === $request->get('strict');
+        $rule               = new Rule();
+
+        /** @var \Illuminate\Database\Eloquent\Collection<int, RuleTrigger> $triggers */
+        $triggers           = new Collection();
+        $rule->strict       = '1' === $request->input('strict');
 
         // build trigger array from response
-        $textTriggers = $this->getValidTriggerList($request);
+        $textTriggers       = $this->getValidTriggerList($request);
 
         // warn if nothing.
         if (0 === count($textTriggers)) {
-            return response()->json(['html' => '', 'warning' => (string)trans('firefly.warning_no_valid_triggers')]);
+            return response()->json(['html' => '', 'warning' => (string) trans('firefly.warning_no_valid_triggers')]);
         }
 
         foreach ($textTriggers as $textTrigger) {
-            $trigger                = new RuleTrigger();
-            $trigger->trigger_type  = $textTrigger['type'];
-            $trigger->trigger_value = $textTrigger['value'];
+            $needsContext             = config(sprintf('search.operators.%s.needs_context', $textTrigger['type'])) ?? true;
+            $trigger                  = new RuleTrigger();
+            $trigger->trigger_type    = $textTrigger['type'];
+            $trigger->trigger_value   = $textTrigger['value'];
+            if (false === $needsContext) {
+                $trigger->trigger_value = 'true';
+            }
+            $trigger->stop_processing = $textTrigger['stop_processing'];
+            if ($textTrigger['prohibited']) {
+                $trigger->trigger_type = sprintf('-%s', $textTrigger['type']);
+            }
             $triggers->push($trigger);
         }
 
@@ -160,27 +158,30 @@ class SelectController extends Controller
 
         // create new rule engine:
         /** @var RuleEngineInterface $newRuleEngine */
-        $newRuleEngine = app(RuleEngineInterface::class);
+        $newRuleEngine      = app(RuleEngineInterface::class);
 
         // set rules:
-        $newRuleEngine->setRules(new Collection([$rule]));
-        $collection = $newRuleEngine->find();
-        $collection = $collection->slice(0, 20);
+        $newRuleEngine->setRules(new Collection()->push($rule));
+        $newRuleEngine->setRefreshTriggers(false);
+        $collection         = $newRuleEngine->find();
+        $collection         = $collection->slice(0, 20);
 
         // Warn the user if only a subset of transactions is returned
-        $warning = '';
+        $warning            = '';
         if (0 === count($collection)) {
-            $warning = (string)trans('firefly.warning_no_matching_transactions');
+            $warning = (string) trans('firefly.warning_no_matching_transactions');
         }
 
         // Return json response
-        $view = 'ERROR, see logs.';
+        $view               = 'ERROR, see logs.';
+
         try {
-            $view = view('list.journals-array-tiny', ['groups' => $collection])->render();
+            $view = view('rules.rule.triggers-by-rule', ['groups' => $collection])->render();
         } catch (Throwable $exception) {
             Log::error(sprintf('Could not render view in testTriggers(): %s', $exception->getMessage()));
             Log::error($exception->getTraceAsString());
             $view = sprintf('Could not render list.journals-tiny: %s', $exception->getMessage());
+
             throw new FireflyException($view, 0, $exception);
         }
 
@@ -191,39 +192,35 @@ class SelectController extends Controller
      * This method allows the user to test a certain set of rule triggers. The rule triggers are grabbed from
      * the rule itself.
      *
-     * @param  Rule  $rule
-     *
-     * @return JsonResponse
-     *
+     * @throws FireflyException
      */
     public function testTriggersByRule(Rule $rule): JsonResponse
     {
-        $triggers = $rule->ruleTriggers;
+        $triggers      = $rule->ruleTriggers;
 
         if (0 === count($triggers)) {
-            return response()->json(['html' => '', 'warning' => (string)trans('firefly.warning_no_valid_triggers')]);
+            return response()->json(['html' => '', 'warning' => (string) trans('firefly.warning_no_valid_triggers')]);
         }
         // create new rule engine:
         $newRuleEngine = app(RuleEngineInterface::class);
 
         // set rules:
-        $newRuleEngine->setRules(new Collection([$rule]));
-        $collection = $newRuleEngine->find();
-        $collection = $collection->slice(0, 20);
+        $newRuleEngine->setRules(new Collection()->push($rule));
+        $collection    = $newRuleEngine->find();
+        $collection    = $collection->slice(0, 20);
 
-        $warning = '';
+        $warning       = '';
         if (0 === count($collection)) {
-            $warning = (string)trans('firefly.warning_no_matching_transactions');
+            $warning = (string) trans('firefly.warning_no_matching_transactions');
         }
 
-        // Return json response
-        $view = 'ERROR, see logs.';
         try {
-            $view = view('list.journals-array-tiny', ['groups' => $collection])->render();
+            $view = view('rules.rule.triggers-by-rule', ['groups' => $collection])->render();
         } catch (Throwable $exception) {
             $message = sprintf('Could not render view in testTriggersByRule(): %s', $exception->getMessage());
             Log::error($message);
             Log::error($exception->getTraceAsString());
+
             throw new FireflyException($message, 0, $exception);
         }
 

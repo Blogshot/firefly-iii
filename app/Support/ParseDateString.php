@@ -25,34 +25,33 @@ declare(strict_types=1);
 namespace FireflyIII\Support;
 
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
+use Carbon\Exceptions\InvalidFormatException;
 use FireflyIII\Exceptions\FireflyException;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Safe\Exceptions\PcreException;
+
+use function Safe\preg_match;
 
 /**
  * Class ParseDateString
  */
-class ParseDateString
+final class ParseDateString
 {
-    private array $keywords
-        = [
-            'today',
-            'yesterday',
-            'tomorrow',
-            'start of this week',
-            'end of this week',
-            'start of this month',
-            'end of this month',
-            'start of this quarter',
-            'end of this quarter',
-            'start of this year',
-            'end of this year',
-        ];
+    private array $keywords = [
+        'today',
+        'yesterday',
+        'tomorrow',
+        'start of this week',
+        'end of this week',
+        'start of this month',
+        'end of this month',
+        'start of this quarter',
+        'end of this quarter',
+        'start of this year',
+        'end of this year',
+    ];
 
-    /**
-     * @param  string  $date
-     *
-     * @return bool
-     */
     public function isDateRange(string $date): bool
     {
         $date = strtolower($date);
@@ -64,32 +63,30 @@ class ParseDateString
         if ('xxxx-xx-xx' === strtolower($date)) {
             return false;
         }
-        // no x'es
-        if (!str_contains($date, 'xx') && !str_contains($date, 'xxxx')) {
-            return false;
-        }
 
-        return true;
+        // no x'es
+        return !(!str_contains($date, 'xx') && !str_contains($date, 'xxxx'));
     }
 
     /**
-     * @param  string  $date
-     *
-     * @return Carbon
      * @throws FireflyException
+     * @throws PcreException
+     *
+     * @SuppressWarnings("PHPMD.NPathComplexity")
      */
     public function parseDate(string $date): Carbon
     {
         Log::debug(sprintf('parseDate("%s")', $date));
-        $date = strtolower($date);
+        $date        = strtolower($date);
         // parse keywords:
         if (in_array($date, $this->keywords, true)) {
             return $this->parseKeyword($date);
         }
 
         // if regex for YYYY-MM-DD:
-        $pattern = '/^(19|20)\d\d-(0[1-9]|1[012])-(0[1-9]|[12][\d]|3[01])$/';
-        if (preg_match($pattern, $date)) {
+        $pattern     = '/^(19|20)\d\d-(0[1-9]|1[012])-(0[1-9]|[12]\d|3[01])$/';
+        $result      = preg_match($pattern, $date);
+        if (0 !== $result) {
             return $this->parseDefaultDate($date);
         }
 
@@ -101,7 +98,7 @@ class ParseDateString
             throw new FireflyException(sprintf('[a] Not a recognised date format: "%s"', $date));
         }
         // can't do a partial year:
-        $substrCount = substr_count(substr($date, 0, 4), 'x', 0);
+        $substrCount = substr_count(substr($date, 0, 4), 'x');
         if (10 === strlen($date) && $substrCount > 0 && $substrCount < 4) {
             throw new FireflyException(sprintf('[b] Not a recognised date format: "%s"', $date));
         }
@@ -109,137 +106,56 @@ class ParseDateString
         // maybe a date range
         if (10 === strlen($date) && (str_contains($date, 'xx') || str_contains($date, 'xxxx'))) {
             Log::debug(sprintf('[c] Detected a date range ("%s"), return a fake date.', $date));
+
             // very lazy way to parse the date without parsing it, because this specific function
             // cant handle date ranges.
             return new Carbon('1984-09-17');
         }
         // maybe a year, nothing else?
-        if (4 === strlen($date) && is_numeric($date) && (int)$date > 1000 && (int)$date <= 3000) {
+        if (4 === strlen($date) && is_numeric($date) && (int) $date > 1000 && (int) $date <= 3000) {
             return new Carbon(sprintf('%d-01-01', $date));
         }
 
         throw new FireflyException(sprintf('[d] Not a recognised date format: "%s"', $date));
     }
 
-    /**
-     * @param  string  $keyword
-     *
-     * @return Carbon
-     */
-    protected function parseKeyword(string $keyword): Carbon
-    {
-        $today = Carbon::today()->startOfDay();
-
-        return match ($keyword) {
-            default => $today,
-            'yesterday' => $today->subDay(),
-            'tomorrow' => $today->addDay(),
-            'start of this week' => $today->startOfWeek(),
-            'end of this week' => $today->endOfWeek(),
-            'start of this month' => $today->startOfMonth(),
-            'end of this month' => $today->endOfMonth(),
-            'start of this quarter' => $today->startOfQuarter(),
-            'end of this quarter' => $today->endOfQuarter(),
-            'start of this year' => $today->startOfYear(),
-            'end of this year' => $today->endOfYear(),
-        };
-    }
-
-    /**
-     * @param  string  $date
-     *
-     * @return Carbon
-     */
-    protected function parseDefaultDate(string $date): Carbon
-    {
-        return Carbon::createFromFormat('Y-m-d', $date);
-    }
-
-    /**
-     * @param  string  $date
-     *
-     * @return Carbon
-     */
-    protected function parseRelativeDate(string $date): Carbon
-    {
-        Log::debug(sprintf('Now in parseRelativeDate("%s")', $date));
-        $parts     = explode(' ', $date);
-        $today     = Carbon::today()->startOfDay();
-        $functions = [
-            [
-                'd' => 'subDays',
-                'w' => 'subWeeks',
-                'm' => 'subMonths',
-                'q' => 'subQuarters',
-                'y' => 'subYears',
-            ],
-            [
-                'd' => 'addDays',
-                'w' => 'addWeeks',
-                'm' => 'addMonths',
-                'q' => 'addQuarters',
-                'y' => 'addYears',
-            ],
-        ];
-
-        foreach ($parts as $part) {
-            Log::debug(sprintf('Now parsing part "%s"', $part));
-            $part = trim($part);
-
-            // verify if correct
-            $pattern = '/[+-]\d+[wqmdy]/';
-            $res     = preg_match($pattern, $part);
-            if (0 === $res || false === $res) {
-                Log::error(sprintf('Part "%s" does not match regular expression. Will be skipped.', $part));
-                continue;
-            }
-            $direction = str_starts_with($part, '+') ? 1 : 0;
-            $period    = $part[strlen($part) - 1];
-            $number    = (int)substr($part, 1, -1);
-            if (!array_key_exists($period, $functions[$direction])) {
-                Log::error(sprintf('No method for direction %d and period "%s".', $direction, $period));
-                continue;
-            }
-            $func = $functions[$direction][$period];
-            Log::debug(sprintf('Will now do %s(%d) on %s', $func, $number, $today->format('Y-m-d')));
-            $today->$func($number);
-            Log::debug(sprintf('Resulting date is %s', $today->format('Y-m-d')));
-        }
-
-        return $today;
-    }
-
-    /**
-     * @param  string  $date
-     *
-     * @return array
-     */
     public function parseRange(string $date): array
     {
         // several types of range can be submitted
-        $result = [
-            'exact' => new Carbon('1984-09-17'),
-        ];
+        $result = ['exact' => new Carbon('1984-09-17')];
+
         switch (true) {
             default:
                 break;
+
             case $this->isDayRange($date):
                 $result = $this->parseDayRange($date);
+
                 break;
+
             case $this->isMonthRange($date):
                 $result = $this->parseMonthRange($date);
+
                 break;
+
             case $this->isYearRange($date):
                 $result = $this->parseYearRange($date);
+
                 break;
+
             case $this->isMonthDayRange($date):
                 $result = $this->parseMonthDayRange($date);
+
                 break;
+
             case $this->isDayYearRange($date):
                 $result = $this->parseDayYearRange($date);
+
                 break;
+
             case $this->isMonthYearRange($date):
                 $result = $this->parseMonthYearRange($date);
+
                 break;
         }
 
@@ -247,15 +163,13 @@ class ParseDateString
     }
 
     /**
-     * @param  string  $date
-     *
-     * @return bool
+     * Returns true if this matches regex for xxxx-xx-DD:
      */
-    protected function isDayRange(string $date): bool
+    private function isDayRange(string $date): bool
     {
-        // if regex for xxxx-xx-DD:
-        $pattern = '/^xxxx-xx-(0[1-9]|[12][\d]|3[01])$/';
-        if (preg_match($pattern, $date)) {
+        $pattern = '/^xxxx-xx-(0[1-9]|[12]\d|3[01])$/';
+        $result  = preg_match($pattern, $date);
+        if (0 !== $result) {
             Log::debug(sprintf('"%s" is a day range.', $date));
 
             return true;
@@ -265,32 +179,42 @@ class ParseDateString
         return false;
     }
 
-    /**
-     * format of string is xxxx-xx-DD
-     *
-     * @param  string  $date
-     *
-     * @return array
-     */
-    protected function parseDayRange(string $date): array
+    private function isDayYearRange(string $date): bool
     {
-        $parts = explode('-', $date);
+        // if regex for YYYY-xx-DD:
+        $pattern = '/^(19|20)\d\d-xx-(0[1-9]|[12]\d|3[01])$/';
+        $result  = preg_match($pattern, $date);
+        if (0 !== $result) {
+            Log::debug(sprintf('"%s" is a day/year range.', $date));
 
-        return [
-            'day' => $parts[2],
-        ];
+            return true;
+        }
+        Log::debug(sprintf('"%s" is not a day/year range.', $date));
+
+        return false;
     }
 
-    /**
-     * @param  string  $date
-     *
-     * @return bool
-     */
-    protected function isMonthRange(string $date): bool
+    private function isMonthDayRange(string $date): bool
+    {
+        // if regex for xxxx-MM-DD:
+        $pattern = '/^xxxx-(0[1-9]|1[012])-(0[1-9]|[12]\d|3[01])$/';
+        $result  = preg_match($pattern, $date);
+        if (0 !== $result) {
+            Log::debug(sprintf('"%s" is a month/day range.', $date));
+
+            return true;
+        }
+        Log::debug(sprintf('"%s" is not a month/day range.', $date));
+
+        return false;
+    }
+
+    private function isMonthRange(string $date): bool
     {
         // if regex for xxxx-MM-xx:
         $pattern = '/^xxxx-(0[1-9]|1[012])-xx$/';
-        if (preg_match($pattern, $date)) {
+        $result  = preg_match($pattern, $date);
+        if (0 !== $result) {
             Log::debug(sprintf('"%s" is a month range.', $date));
 
             return true;
@@ -300,33 +224,27 @@ class ParseDateString
         return false;
     }
 
-    /**
-     * format of string is xxxx-MM-xx
-     *
-     * @param  string  $date
-     *
-     * @return array
-     */
-    protected function parseMonthRange(string $date): array
+    private function isMonthYearRange(string $date): bool
     {
-        Log::debug(sprintf('parseMonthRange: Parsed "%s".', $date));
-        $parts = explode('-', $date);
+        // if regex for YYYY-MM-xx:
+        $pattern = '/^(19|20)\d\d-(0[1-9]|1[012])-xx$/';
+        $result  = preg_match($pattern, $date);
+        if (0 !== $result) {
+            Log::debug(sprintf('"%s" is a month/year range.', $date));
 
-        return [
-            'month' => $parts[1],
-        ];
+            return true;
+        }
+        Log::debug(sprintf('"%s" is not a month/year range.', $date));
+
+        return false;
     }
 
-    /**
-     * @param  string  $date
-     *
-     * @return bool
-     */
-    protected function isYearRange(string $date): bool
+    private function isYearRange(string $date): bool
     {
         // if regex for YYYY-xx-xx:
         $pattern = '/^(19|20)\d\d-xx-xx$/';
-        if (preg_match($pattern, $date)) {
+        $result  = preg_match($pattern, $date);
+        if (0 !== $result) {
             Log::debug(sprintf('"%s" is a year range.', $date));
 
             return true;
@@ -337,130 +255,141 @@ class ParseDateString
     }
 
     /**
-     * format of string is YYYY-xx-xx
-     *
-     * @param  string  $date
-     *
-     * @return array
+     * format of string is xxxx-xx-DD
      */
-    protected function parseYearRange(string $date): array
+    private function parseDayRange(string $date): array
     {
-        Log::debug(sprintf('parseYearRange: Parsed "%s"', $date));
         $parts = explode('-', $date);
 
-        return [
-            'year' => $parts[0],
-        ];
-    }
-
-    /**
-     * @param  string  $date
-     *
-     * @return bool
-     */
-    protected function isMonthDayRange(string $date): bool
-    {
-        // if regex for xxxx-MM-DD:
-        $pattern = '/^xxxx-(0[1-9]|1[012])-(0[1-9]|[12][\d]|3[01])$/';
-        if (preg_match($pattern, $date)) {
-            Log::debug(sprintf('"%s" is a month/day range.', $date));
-
-            return true;
-        }
-        Log::debug(sprintf('"%s" is not a month/day range.', $date));
-
-        return false;
-    }
-
-    /**
-     * format of string is xxxx-MM-DD
-     *
-     * @param  string  $date
-     *
-     * @return array
-     */
-    private function parseMonthDayRange(string $date): array
-    {
-        Log::debug(sprintf('parseMonthDayRange: Parsed "%s".', $date));
-        $parts = explode('-', $date);
-
-        return [
-            'month' => $parts[1],
-            'day'   => $parts[2],
-        ];
-    }
-
-    /**
-     * @param  string  $date
-     *
-     * @return bool
-     */
-    protected function isDayYearRange(string $date): bool
-    {
-        // if regex for YYYY-xx-DD:
-        $pattern = '/^(19|20)\d\d-xx-(0[1-9]|[12][\d]|3[01])$/';
-        if (preg_match($pattern, $date)) {
-            Log::debug(sprintf('"%s" is a day/year range.', $date));
-
-            return true;
-        }
-        Log::debug(sprintf('"%s" is not a day/year range.', $date));
-
-        return false;
+        return ['day' => $parts[2]];
     }
 
     /**
      * format of string is YYYY-xx-DD
-     *
-     * @param  string  $date
-     *
-     * @return array
      */
     private function parseDayYearRange(string $date): array
     {
         Log::debug(sprintf('parseDayYearRange: Parsed "%s".', $date));
         $parts = explode('-', $date);
 
-        return [
-            'year' => $parts[0],
-            'day'  => $parts[2],
-        ];
+        return ['year' => $parts[0], 'day' => $parts[2]];
+    }
+
+    private function parseDefaultDate(string $date): Carbon
+    {
+        $result = false;
+
+        try {
+            $result = Carbon::createFromFormat('Y-m-d', $date);
+        } catch (InvalidFormatException $e) {
+            Log::error(sprintf('parseDefaultDate("%s") ran into an error, but dont mind: %s', $date, $e->getMessage()));
+        }
+        if (null === $result || false === $result) {
+            return today(config('app.timezone'))->startOfDay();
+        }
+
+        return $result;
+    }
+
+    private function parseKeyword(string $keyword): Carbon
+    {
+        $today = today(config('app.timezone'))->startOfDay();
+
+        return match ($keyword) {
+            default                 => $today,
+            'yesterday'             => $today->subDay(),
+            'tomorrow'              => $today->addDay(),
+            'start of this week'    => $today->startOfWeek(CarbonInterface::MONDAY),
+            'end of this week'      => $today->endOfWeek(CarbonInterface::SUNDAY),
+            'start of this month'   => $today->startOfMonth(),
+            'end of this month'     => $today->endOfMonth(),
+            'start of this quarter' => $today->startOfQuarter(),
+            'end of this quarter'   => $today->endOfQuarter(),
+            'start of this year'    => $today->startOfYear(),
+            'end of this year'      => $today->endOfYear(),
+        };
     }
 
     /**
-     * @param  string  $date
-     *
-     * @return bool
+     * format of string is xxxx-MM-DD
      */
-    protected function isMonthYearRange(string $date): bool
+    private function parseMonthDayRange(string $date): array
     {
-        // if regex for YYYY-MM-xx:
-        $pattern = '/^(19|20)\d\d-(0[1-9]|1[012])-xx$/';
-        if (preg_match($pattern, $date)) {
-            Log::debug(sprintf('"%s" is a month/year range.', $date));
+        Log::debug(sprintf('parseMonthDayRange: Parsed "%s".', $date));
+        $parts = explode('-', $date);
 
-            return true;
-        }
-        Log::debug(sprintf('"%s" is not a month/year range.', $date));
+        return ['month' => $parts[1], 'day' => $parts[2]];
+    }
 
-        return false;
+    /**
+     * format of string is xxxx-MM-xx
+     */
+    private function parseMonthRange(string $date): array
+    {
+        Log::debug(sprintf('parseMonthRange: Parsed "%s".', $date));
+        $parts = explode('-', $date);
+
+        return ['month' => $parts[1]];
     }
 
     /**
      * format of string is YYYY-MM-xx
-     *
-     * @param  string  $date
-     *
-     * @return array
      */
-    protected function parseMonthYearRange(string $date): array
+    private function parseMonthYearRange(string $date): array
     {
         Log::debug(sprintf('parseMonthYearRange: Parsed "%s".', $date));
         $parts = explode('-', $date);
 
-        return [
-            'year'  => $parts[0],
-            'month' => $parts[1],
+        return ['year' => $parts[0], 'month' => $parts[1]];
+    }
+
+    private function parseRelativeDate(string $date): Carbon
+    {
+        Log::debug(sprintf('Now in parseRelativeDate("%s")', $date));
+        $parts     = explode(' ', $date);
+        $today     = today(config('app.timezone'))->startOfDay();
+        $functions = [
+            ['d' => 'subDays', 'w' => 'subWeeks', 'm' => 'subMonths', 'q' => 'subQuarters', 'y' => 'subYears'],
+            ['d' => 'addDays', 'w' => 'addWeeks', 'm' => 'addMonths', 'q' => 'addQuarters', 'y' => 'addYears'],
         ];
+
+        foreach ($parts as $part) {
+            Log::debug(sprintf('Now parsing part "%s"', $part));
+            $part      = trim($part);
+
+            // verify if correct
+            $pattern   = '/[+-]\d+[wqmdy]/';
+            $result    = preg_match($pattern, $part);
+            if (0 === $result) {
+                Log::error(sprintf('Part "%s" does not match regular expression. Will be skipped.', $part));
+
+                continue;
+            }
+            $direction = str_starts_with($part, '+') ? 1 : 0;
+            $period    = $part[strlen($part) - 1];
+            $number    = (int) substr($part, 1, -1);
+            if (!array_key_exists($period, $functions[$direction])) {
+                Log::error(sprintf('No method for direction %d and period "%s".', $direction, $period));
+
+                continue;
+            }
+            $func      = $functions[$direction][$period];
+            Log::debug(sprintf('Will now do %s(%d) on %s', $func, $number, $today->format('Y-m-d')));
+            $today->{$func}($number);
+            Log::debug(sprintf('Resulting date is %s', $today->format('Y-m-d')));
+        }
+
+        return $today;
+    }
+
+    /**
+     * format of string is YYYY-xx-xx
+     */
+    private function parseYearRange(string $date): array
+    {
+        Log::debug(sprintf('parseYearRange: Parsed "%s"', $date));
+        $parts = explode('-', $date);
+
+        return ['year' => $parts[0]];
     }
 }

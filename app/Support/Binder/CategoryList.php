@@ -26,39 +26,35 @@ namespace FireflyIII\Support\Binder;
 use FireflyIII\Models\Category;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class CategoryList.
  */
-class CategoryList implements BinderInterface
+final class CategoryList implements BinderInterface
 {
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return Collection
      * @throws NotFoundHttpException
-     *
      */
+    #[Override]
     public static function routeBinder(string $value, Route $route): Collection
     {
         if (auth()->check()) {
             if ('allCategories' === $value) {
-                return auth()->user()->categories()
-                             ->orderBy('name', 'ASC')
-                             ->get();
+                return auth()->user()->categories()->orderBy('name', 'ASC')->get();
             }
+            if ('' === $value) {
+                Log::warning('Category list count is zero, return 404.');
 
-            $list = array_unique(array_map('\intval', explode(',', $value)));
-            if (0 === count($list)) {
                 throw new NotFoundHttpException();
             }
+            $list       = array_unique(array_map(\intval(...), explode(',', $value)));
+            $list       = array_map(fn (int $n): int => clamp($n, 0, 2_147_483_646), $list);
 
             /** @var Collection $collection */
-            $collection = auth()->user()->categories()
-                                ->whereIn('id', $list)
-                                ->get();
+            $collection = auth()->user()->categories()->whereIn('id', $list)->get();
 
             // add empty category if applicable.
             if (in_array(0, $list, true)) {
@@ -69,6 +65,7 @@ class CategoryList implements BinderInterface
                 return $collection;
             }
         }
+
         throw new NotFoundHttpException();
     }
 }

@@ -25,47 +25,33 @@ namespace FireflyIII\Http\Middleware;
 
 use Closure;
 use FireflyIII\Support\Domain;
-use Illuminate\Contracts\Auth\Factory as Auth;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 
 /**
  * Class Binder
  */
-class Binder
+final class Binder
 {
     /**
-     * The authentication factory instance.
-     *
-     * @var Auth
-     */
-    protected $auth;
-    /**
      * The binders.
-     *
-     * @var array
      */
-    protected $binders = [];
+    private array $binders;
 
     /**
      * Binder constructor.
-     *
-     * @param  Auth  $auth
      */
-    public function __construct(Auth $auth)
+    public function __construct()
     {
         $this->binders = Domain::getBindables();
-        $this->auth    = $auth;
     }
 
     /**
      * Handle an incoming request.
      *
-     * @param  Request  $request
-     * @param  Closure  $next
+     * @param Request $request
      *
      * @return mixed
-     *
      */
     public function handle($request, Closure $next)
     {
@@ -82,13 +68,9 @@ class Binder
     /**
      * Do the binding.
      *
-     * @param  string  $key
-     * @param  string  $value
-     * @param  Route  $route
-     *
      * @return mixed
      */
-    private function performBinding(string $key, string $value, Route $route)
+    private function performBinding(string $key, object|string $value, Route $route)
     {
         $class = $this->binders[$key];
 

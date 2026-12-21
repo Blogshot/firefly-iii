@@ -1,4 +1,5 @@
 <?php
+
 /**
  * BillController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -29,24 +30,22 @@ use FireflyIII\Helpers\Report\ReportHelperInterface;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Support\CacheProperties;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Class BillController
  */
-class BillController extends Controller
+final class BillController extends Controller
 {
     /**
-     * @param  Collection  $accounts
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
      * @return mixed|string
+     *
+     * @throws FireflyException
      */
     public function overview(Collection $accounts, Carbon $start, Carbon $end)
-    {   // chart properties for cache:
-        $cache = new CacheProperties();
+    { // chart properties for cache:
+        $cache  = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty('bill-report');
@@ -54,14 +53,18 @@ class BillController extends Controller
         if ($cache->has()) {
             return $cache->get();
         }
+
         /** @var ReportHelperInterface $helper */
         $helper = app(ReportHelperInterface::class);
         $report = $helper->getBillReport($accounts, $start, $end);
+
         try {
-            $result = view('reports.partials.bills', compact('report'))->render();
+            $result = view('reports.partials.bills', ['report' => $report])->render();
         } catch (Throwable $e) {
-            Log::debug(sprintf('Could not render reports.partials.budgets: %s', $e->getMessage()));
-            $result = 'Could not render view.';
+            Log::error(sprintf('Could not render reports.partials.budgets: %s', $e->getMessage()));
+            Log::error($e->getTraceAsString());
+            $result = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($result, 0, $e);
         }
 

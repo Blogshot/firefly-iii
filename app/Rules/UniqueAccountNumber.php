@@ -1,4 +1,5 @@
 <?php
+
 /**
  * UniqueAccountNumber.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -23,144 +24,116 @@ declare(strict_types=1);
 
 namespace FireflyIII\Rules;
 
+use Closure;
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Models\Account;
 use FireflyIII\Models\AccountMeta;
-use FireflyIII\Models\AccountType;
-use Illuminate\Contracts\Validation\Rule;
-use Log;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Support\Facades\Log;
+use Override;
+
+use function Safe\json_encode;
 
 /**
  * Class UniqueAccountNumber
  */
-class UniqueAccountNumber implements Rule
+final class UniqueAccountNumber implements ValidationRule
 {
-    private ?Account $account;
-    private ?string  $expectedType;
-
     /**
      * Create a new rule instance.
-     *
-     * @codeCoverageIgnore
-     *
-     * @param  Account|null  $account
-     * @param  string|null  $expectedType
      */
-    public function __construct(?Account $account, ?string $expectedType)
-    {
+    public function __construct(
+        private readonly ?Account $account,
+        private ?string $expectedType,
+    ) {
         Log::debug('Constructed UniqueAccountNumber');
-        $this->account      = $account;
-        $this->expectedType = $expectedType;
         // a very basic fix to make sure we get the correct account type:
-        if ('expense' === $expectedType) {
-            $this->expectedType = AccountType::EXPENSE;
+        if ('expense' === $this->expectedType) {
+            $this->expectedType = AccountTypeEnum::EXPENSE->value;
         }
-        if ('revenue' === $expectedType) {
-            $this->expectedType = AccountType::REVENUE;
+        if ('revenue' === $this->expectedType) {
+            $this->expectedType = AccountTypeEnum::REVENUE->value;
         }
-        if ('asset' === $expectedType) {
-            $this->expectedType = AccountType::ASSET;
+        if ('asset' === $this->expectedType) {
+            $this->expectedType = AccountTypeEnum::ASSET->value;
         }
         Log::debug(sprintf('Expected type is "%s"', $this->expectedType));
     }
 
     /**
      * Get the validation error message.
-     *
-     * @codeCoverageIgnore
-     *
-     * @return string
      */
     public function message(): string
     {
-        return (string)trans('validation.unique_account_number_for_user');
+        return (string) trans('validation.unique_account_number_for_user');
     }
 
     /**
-     * Determine if the validation rule passes.
-     *
-     * @param  string  $attribute
-     * @param  mixed  $value
-     *
-     * @return bool
-     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function passes($attribute, $value): bool
+    #[Override]
+    public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         if (!auth()->check()) {
-            return true;
+            return;
         }
         if (null === $this->expectedType) {
-            return true;
+            return;
         }
+        if (is_array($value)) {
+            $fail('validation.generic_invalid')->translate();
+
+            return;
+        }
+        $value     = (string) $value;
         $maxCounts = $this->getMaxOccurrences();
 
         foreach ($maxCounts as $type => $max) {
             $count = $this->countHits($type, $value);
             Log::debug(sprintf('Count for "%s" and account number "%s" is %d', $type, $value, $count));
             if ($count > $max) {
-                Log::debug(
-                    sprintf(
-                        'account number "%s" is in use with %d account(s) of type "%s", which is too much for expected type "%s"',
-                        $value,
-                        $count,
-                        $type,
-                        $this->expectedType
-                    )
-                );
+                Log::debug(sprintf('account number "%s" is in use with %d account(s) of type "%s", which is too much for expected type "%s"', $value, $count, $type, $this->expectedType));
 
-                return false;
+                $fail('validation.unique_account_number_for_user')->translate();
+
+                return;
             }
         }
         Log::debug('Account number is valid.');
-
-        return true;
     }
 
-    /**
-     * @return array
-     *
-     */
-    private function getMaxOccurrences(): array
-    {
-        $maxCounts = [
-            AccountType::ASSET   => 0,
-            AccountType::EXPENSE => 0,
-            AccountType::REVENUE => 0,
-        ];
-
-        if ('expense' === $this->expectedType || AccountType::EXPENSE === $this->expectedType) {
-            // IBAN should be unique amongst expense and asset accounts.
-            // may appear once in revenue accounts
-            $maxCounts[AccountType::REVENUE] = 1;
-        }
-        if ('revenue' === $this->expectedType || AccountType::REVENUE === $this->expectedType) {
-            // IBAN should be unique amongst revenue and asset accounts.
-            // may appear once in expense accounts
-            $maxCounts[AccountType::EXPENSE] = 1;
-        }
-
-        return $maxCounts;
-    }
-
-    /**
-     * @param  string  $type
-     * @param  string  $accountNumber
-     *
-     * @return int
-     */
     private function countHits(string $type, string $accountNumber): int
     {
         $query = AccountMeta::leftJoin('accounts', 'accounts.id', '=', 'account_meta.account_id')
-                            ->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id')
-                            ->where('accounts.user_id', auth()->user()->id)
-                            ->where('account_types.type', $type)
-                            ->where('account_meta.name', '=', 'account_number')
-                            ->where('account_meta.data', json_encode($accountNumber));
+            ->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id')
+            ->where('accounts.user_id', auth()->user()->id)
+            ->where('account_types.type', $type)
+            ->where('account_meta.name', '=', 'account_number')
+            ->where('account_meta.data', json_encode($accountNumber))
+        ;
 
-        if (null !== $this->account) {
+        if ($this->account instanceof Account) {
             $query->where('accounts.id', '!=', $this->account->id);
         }
 
         return $query->count();
+    }
+
+    private function getMaxOccurrences(): array
+    {
+        $maxCounts = [AccountTypeEnum::ASSET->value => 0, AccountTypeEnum::EXPENSE->value => 0, AccountTypeEnum::REVENUE->value => 0];
+
+        if ('expense' === $this->expectedType || AccountTypeEnum::EXPENSE->value === $this->expectedType) {
+            // IBAN should be unique amongst expense and asset accounts.
+            // may appear once in revenue accounts
+            $maxCounts[AccountTypeEnum::REVENUE->value] = 1;
+        }
+        if ('revenue' === $this->expectedType || AccountTypeEnum::REVENUE->value === $this->expectedType) {
+            // IBAN should be unique amongst revenue and asset accounts.
+            // may appear once in expense accounts
+            $maxCounts[AccountTypeEnum::EXPENSE->value] = 1;
+        }
+
+        return $maxCounts;
     }
 }

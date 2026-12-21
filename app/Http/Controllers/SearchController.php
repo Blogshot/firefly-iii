@@ -25,18 +25,22 @@ namespace FireflyIII\Http\Controllers;
 
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Repositories\Rule\RuleRepositoryInterface;
+use FireflyIII\Rules\System\IsValidOriginUrl;
 use FireflyIII\Support\Search\SearchInterface;
 use Illuminate\Contracts\View\Factory;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\View\View;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\View as ViewFacade;
 use Throwable;
+
+use function Safe\mb_convert_encoding;
 
 /**
  * Class SearchController.
  */
-class SearchController extends Controller
+final class SearchController extends Controller
 {
     /**
      * SearchController constructor.
@@ -45,39 +49,33 @@ class SearchController extends Controller
     {
         parent::__construct();
         app('view')->share('showCategory', true);
-        $this->middleware(
-            static function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-search');
-                app('view')->share('title', (string)trans('firefly.search'));
+        $this->middleware(static function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-search');
+            app('view')->share('title', (string) trans('firefly.search'));
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
-    /**
-     * Do the search.
-     *
-     * @param  Request  $request
-     * @param  SearchInterface  $searcher
-     *
-     * @return Factory|View
-     */
-    public function index(Request $request, SearchInterface $searcher)
+    public function index(Request $request, SearchInterface $searcher): Factory|View
     {
         // search params:
-        $fullQuery = $request->get('search');
-        if (is_array($request->get('search'))) {
+        $fullQuery        = (string) $request->input('search');
+        $fullQuery        = substr($fullQuery, 0, 500);
+        if (is_array($request->input('search'))) {
             $fullQuery = '';
         }
-        $fullQuery   = (string)$fullQuery;
-        $page        = 0 === (int)$request->get('page') ? 1 : (int)$request->get('page');
-        $ruleId      = (int)$request->get('rule');
-        $ruleChanged = false;
+        $fullQuery        = (string) $fullQuery;
+        $fullQuery        = mb_convert_encoding($fullQuery, 'UTF-8', 'UTF-8');
+
+        $page             = 0 === (int) $request->input('page') ? 1 : (int) $request->input('page');
+        $page             = clamp(value: $page, min: 1, max: 2 ** 16);
+        $ruleId           = (int) $request->input('rule');
+        $ruleChanged      = false;
 
         // find rule, check if query is different, offer to update.
-        $ruleRepository = app(RuleRepositoryInterface::class);
-        $rule           = $ruleRepository->find($ruleId);
+        $ruleRepository   = app(RuleRepositoryInterface::class);
+        $rule             = $ruleRepository->find($ruleId);
         if (null !== $rule) {
             $originalQuery = $ruleRepository->getSearchQuery($rule);
             if ($originalQuery !== $fullQuery) {
@@ -88,26 +86,49 @@ class SearchController extends Controller
         $searcher->parseQuery($fullQuery);
 
         // words from query and operators:
-        $query            = $searcher->getWordsAsString();
+        $words            = $searcher->getWords();
+        $excludedWords    = $searcher->getExcludedWords();
         $operators        = $searcher->getOperators();
         $invalidOperators = $searcher->getInvalidOperators();
-        $subTitle         = (string)trans('breadcrumbs.search_result', ['query' => $fullQuery]);
+        $subTitle         = (string) trans('breadcrumbs.search_result', ['query' => $fullQuery]);
 
-        return view('search.index', compact('query', 'operators', 'page', 'rule', 'fullQuery', 'subTitle', 'ruleId', 'ruleChanged', 'invalidOperators'));
+        // overrule the FF3_FROM variable.
+
+        return view('search.index', [
+            'words'            => $words,
+            'excludedWords'    => $excludedWords,
+            'operators'        => $operators,
+            'page'             => $page,
+            'rule'             => $rule,
+            'fullQuery'        => $fullQuery,
+            'subTitle'         => $subTitle,
+            'ruleId'           => $ruleId,
+            'ruleChanged'      => $ruleChanged,
+            'invalidOperators' => $invalidOperators,
+        ]);
     }
 
     /**
      * JSON request that does the work.
      *
-     * @param  Request  $request
-     * @param  SearchInterface  $searcher
-     *
-     * @return JsonResponse
+     * @throws FireflyException
      */
     public function search(Request $request, SearchInterface $searcher): JsonResponse
     {
-        $fullQuery = (string)$request->get('query');
-        $page      = 0 === (int)$request->get('page') ? 1 : (int)$request->get('page');
+        $entry      = $request->input('query');
+        if (!is_scalar($entry)) {
+            $entry = '';
+        }
+        $fullQuery  = (string) $entry;
+        $page       = 0 === (int) $request->input('page') ? 1 : (int) $request->input('page');
+        $page       = clamp(value: $page, min: 1, max: 2 ** 16);
+
+        // validate from or exit
+        $from       = $request->input('_from');
+        $validator  = validator(['_from' => $from], ['nullable', 'max:255', new IsValidOriginUrl()]);
+        if ($validator->fails()) {
+            throw new FireflyException(trans('validation.bad_url_parts'));
+        }
 
         $searcher->parseQuery($fullQuery);
 
@@ -119,11 +140,15 @@ class SearchController extends Controller
         $url        = route('search.index').'?'.http_build_query($parameters);
         $groups->setPath($url);
 
+        ViewFacade::share('FF3_FROM', $from);
+
         try {
-            $html = view('search.search', compact('groups', 'hasPages', 'searchTime'))->render();
+            $html = view('search.search', ['groups' => $groups, 'hasPages' => $hasPages, 'searchTime' => $searchTime])->render();
         } catch (Throwable $e) {
             Log::error(sprintf('Cannot render search.search: %s', $e->getMessage()));
-            $html = 'Could not render view.';
+            Log::error($e->getTraceAsString());
+            $html = sprintf('Could not render view: %s', $e->getMessage());
+
             throw new FireflyException($html, 0, $e);
         }
 

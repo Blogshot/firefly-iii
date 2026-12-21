@@ -25,32 +25,29 @@ declare(strict_types=1);
 namespace FireflyIII\Mail;
 
 use FireflyIII\Exceptions\FireflyException;
+use FireflyIII\Support\Facades\Steam;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class NewIPAddressWarningMail
  */
-class NewIPAddressWarningMail extends Mailable
+final class NewIPAddressWarningMail extends Mailable
 {
     use Queueable;
     use SerializesModels;
 
     public string $host;
-    public string $ipAddress;
     public string $time;
 
     /**
      * OAuthTokenCreatedMail constructor.
-     *
-     * @param  string  $ipAddress
      */
-    public function __construct(string $ipAddress)
-    {
-        $this->ipAddress = $ipAddress;
-    }
+    public function __construct(
+        public string $ipAddress,
+    ) {}
 
     /**
      * Build the message.
@@ -59,10 +56,11 @@ class NewIPAddressWarningMail extends Mailable
      */
     public function build(): self
     {
-        $this->time = now(config('app.timezone'))->isoFormat((string)trans('config.date_time_js'));
+        $this->time = now(config('app.timezone'))->isoFormat((string) trans('config.date_time_js'));
         $this->host = '';
+
         try {
-            $hostName = app('steam')->getHostName($this->ipAddress);
+            $hostName = Steam::getHostName($this->ipAddress);
         } catch (FireflyException $e) {
             Log::error($e->getMessage());
             $hostName = $this->ipAddress;
@@ -71,8 +69,6 @@ class NewIPAddressWarningMail extends Mailable
             $this->host = $hostName;
         }
 
-        return $this
-            ->markdown('emails.new-ip')
-            ->subject((string)trans('email.login_from_new_ip'));
+        return $this->markdown('emails.new-ip')->subject((string) trans('email.login_from_new_ip'));
     }
 }

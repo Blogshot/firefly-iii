@@ -24,19 +24,17 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Facades;
 
 use Illuminate\Support\Facades\Facade;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class AccountForm.
- *
  */
-class AccountForm extends Facade
+final class AccountForm extends Facade
 {
     /**
      * Get the registered name of the component.
-     *
-     * @return string
      */
+    #[Override]
     protected static function getFacadeAccessor(): string
     {
         return 'accountform';

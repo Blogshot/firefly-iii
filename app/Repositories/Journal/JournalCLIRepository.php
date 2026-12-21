@@ -1,4 +1,5 @@
 <?php
+
 /**
  * JournalCLIRepository.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,50 +25,46 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Journal;
 
 use Carbon\Carbon;
-use DB;
+use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Support\CacheProperties;
-use FireflyIII\User;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Override;
 use stdClass;
 
 /**
  * Class JournalCLIRepository
  */
-class JournalCLIRepository implements JournalCLIRepositoryInterface
+final class JournalCLIRepository implements JournalCLIRepositoryInterface, UserGroupInterface
 {
-    /** @var User */
-    private $user;
+    use UserGroupTrait;
 
     /**
      * Get all transaction journals with a specific type, regardless of user.
-     *
-     * @param  array  $types
-     *
-     * @return Collection
      */
+    #[Override]
     public function getAllJournals(array $types): Collection
     {
-        return TransactionJournal::leftJoin('transaction_types', 'transaction_types.id', '=', 'transaction_journals.transaction_type_id')
-                                 ->whereIn('transaction_types.type', $types)
-                                 ->with(['user', 'transactionType', 'transactionCurrency', 'transactions', 'transactions.account'])
-                                 ->get(['transaction_journals.*']);
+        return TransactionJournal::leftJoin('transaction_types', 'transaction_types.id', '=', 'transaction_journals.transaction_type_id')->whereIn('transaction_types.type', $types)->with(['user', 'transactionType', 'transactionCurrency', 'transactions', 'transactions.account'])->get(['transaction_journals.*']);
     }
 
     /**
      * Return the ID of the budget linked to the journal (if any) or the transactions (if any).
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return int
      */
+    #[Override]
     public function getJournalBudgetId(TransactionJournal $journal): int
     {
-        $budget = $journal->budgets()->first();
+        $budget      = $journal->budgets()->first();
         if (null !== $budget) {
             return $budget->id;
         }
-        $budget = $journal->transactions()->first()->budgets()->first();
+
+        /** @var null|Transaction $transaction */
+        $transaction = $journal->transactions()->first();
+        $budget      = $transaction?->budgets()->first();
         if (null !== $budget) {
             return $budget->id;
         }
@@ -77,18 +74,18 @@ class JournalCLIRepository implements JournalCLIRepositoryInterface
 
     /**
      * Return the ID of the category linked to the journal (if any) or to the transactions (if any).
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return int
      */
+    #[Override]
     public function getJournalCategoryId(TransactionJournal $journal): int
     {
-        $category = $journal->categories()->first();
+        $category    = $journal->categories()->first();
         if (null !== $category) {
             return $category->id;
         }
-        $category = $journal->transactions()->first()->categories()->first();
+
+        /** @var null|Transaction $transaction */
+        $transaction = $journal->transactions()->first();
+        $category    = $transaction?->categories()->first();
         if (null !== $category) {
             return $category->id;
         }
@@ -98,22 +95,17 @@ class JournalCLIRepository implements JournalCLIRepositoryInterface
 
     /**
      * Return all journals without a group, used in an upgrade routine.
-     *
-     * @return array
      */
+    #[Override]
     public function getJournalsWithoutGroup(): array
     {
-        return TransactionJournal::whereNull('transaction_group_id')->get(['id', 'user_id'])->toArray();
+        return TransactionJournal::query()->whereNull('transaction_group_id')->get(['id', 'user_id'])->toArray();
     }
 
     /**
      * Return Carbon value of a meta field (or NULL).
-     *
-     * @param  TransactionJournal  $journal
-     * @param  string  $field
-     *
-     * @return null|Carbon
      */
+    #[Override]
     public function getMetaDate(TransactionJournal $journal, string $field): ?Carbon
     {
         $cache = new CacheProperties();
@@ -122,7 +114,6 @@ class JournalCLIRepository implements JournalCLIRepositoryInterface
         $cache->addProperty($field);
 
         if ($cache->has()) {
-            $result = null;
             return new Carbon($cache->get());
         }
 
@@ -138,15 +129,11 @@ class JournalCLIRepository implements JournalCLIRepositoryInterface
 
     /**
      * Return value of a meta field (or NULL) as a string.
-     *
-     * @param  TransactionJournal  $journal
-     * @param  string  $field
-     *
-     * @return null|string
      */
+    #[Override]
     public function getMetaField(TransactionJournal $journal, string $field): ?string
     {
-        $cache = new CacheProperties();
+        $cache  = new CacheProperties();
         $cache->addProperty('journal-meta-updated');
         $cache->addProperty($journal->id);
         $cache->addProperty($field);
@@ -155,12 +142,12 @@ class JournalCLIRepository implements JournalCLIRepositoryInterface
             return $cache->get();
         }
 
-        $entry = $journal->transactionJournalMeta()->where('name', $field)->first();
+        $entry  = $journal->transactionJournalMeta()->where('name', $field)->first();
         if (null === $entry) {
             return null;
         }
 
-        $value = $entry->data;
+        $value  = $entry->data;
 
         if (is_array($value)) {
             $return = implode(',', $value);
@@ -170,7 +157,7 @@ class JournalCLIRepository implements JournalCLIRepositoryInterface
         }
 
         // return when something else:
-        $return = (string)$value;
+        $return = (string) $value;
         $cache->store($return);
 
         return $return;
@@ -178,62 +165,43 @@ class JournalCLIRepository implements JournalCLIRepositoryInterface
 
     /**
      * Return text of a note attached to journal, or NULL
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return string|null
      */
+    #[Override]
     public function getNoteText(TransactionJournal $journal): ?string
     {
         $note = $journal->notes()->first();
-        if (null === $note) {
-            return null;
-        }
 
-        return $note->text;
+        return $note?->text;
     }
 
     /**
      * Returns all journals with more than 2 transactions. Should only return empty collections
      * in Firefly III > v4.8,0.
-     *
-     * @return Collection
      */
+    #[Override]
     public function getSplitJournals(): Collection
     {
-        $query      = TransactionJournal::leftJoin('transactions', 'transaction_journals.id', '=', 'transactions.transaction_journal_id')
-                                        ->groupBy('transaction_journals.id');
+        $query      = TransactionJournal::leftJoin('transactions', 'transaction_journals.id', '=', 'transactions.transaction_journal_id')->groupBy('transaction_journals.id');
         $result     = $query->get(['transaction_journals.id as id', DB::raw('count(transactions.id) as transaction_count')]);
         $journalIds = [];
+
         /** @var stdClass $row */
         foreach ($result as $row) {
-            if ((int)$row->transaction_count > 2) {
-                $journalIds[] = (int)$row->id;
+            if ((int) $row->transaction_count > 2) {
+                $journalIds[] = (int) $row->id;
             }
         }
         $journalIds = array_unique($journalIds);
 
-        return TransactionJournal::with(['transactions'])
-                                 ->whereIn('id', $journalIds)->get();
+        return TransactionJournal::query()->with(['transactions'])->whereIn('id', $journalIds)->get();
     }
 
     /**
      * Return all tags as strings in an array.
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return array
      */
+    #[Override]
     public function getTags(TransactionJournal $journal): array
     {
         return $journal->tags()->get()->pluck('tag')->toArray();
-    }
-
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
     }
 }

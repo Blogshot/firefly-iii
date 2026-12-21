@@ -23,36 +23,39 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Requests;
 
+use FireflyIII\Rules\IsValidPositiveAmount;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class BillStoreRequest.
  */
-class BillStoreRequest extends FormRequest
+final class BillStoreRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Returns the data required by the controller.
-     *
-     * @return array
      */
     public function getBillData(): array
     {
         return [
             'name'               => $this->convertString('name'),
             'amount_min'         => $this->convertString('amount_min'),
-            'currency_id'        => $this->convertInteger('transaction_currency_id'),
+            'currency_id'        => $this->convertIntegerPost('transaction_currency_id'),
             'currency_code'      => '',
             'amount_max'         => $this->convertString('amount_max'),
             'date'               => $this->getCarbonDate('date'),
             'end_date'           => $this->getCarbonDate('bill_end_date'),
             'extension_date'     => $this->getCarbonDate('extension_date'),
             'repeat_freq'        => $this->convertString('repeat_freq'),
-            'skip'               => $this->convertInteger('skip'),
+            'skip'               => $this->convertIntegerPost('skip'),
             'notes'              => $this->stringWithNewlines('notes'),
             'active'             => $this->boolean('active'),
             'object_group_title' => $this->convertString('object_group'),
@@ -61,22 +64,28 @@ class BillStoreRequest extends FormRequest
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
         return [
-            'name'                    => 'required|between:1,255|uniqueObjectForUser:bills,name',
-            'amount_min'              => 'required|numeric|gt:0|max:1000000000',
-            'amount_max'              => 'required|numeric|gt:0|max:1000000000',
-            'transaction_currency_id' => 'required|exists:transaction_currencies,id',
-            'date'                    => 'required|date',
-            'bill_end_date'           => 'nullable|date',
-            'extension_date'          => 'nullable|date',
-            'repeat_freq'             => sprintf('required|in:%s', join(',', config('firefly.bill_periods'))),
-            'skip'                    => 'required|integer|gte:0|lte:31',
+            'name'                    => ['required', 'min:1', 'max:255', 'uniqueObjectForUser:bills,name'],
+            'amount_min'              => ['required', new IsValidPositiveAmount(), 'lte:amount_max'],
+            'amount_max'              => ['required', new IsValidPositiveAmount(), 'gte:amount_min'],
+            'transaction_currency_id' => ['required', 'exists:transaction_currencies,id'],
+            'date'                    => ['required', 'date'],
+            'notes'                   => ['min:1', 'max:32768', 'nullable'],
+            'bill_end_date'           => ['nullable', 'date'],
+            'extension_date'          => ['nullable', 'date'],
+            'repeat_freq'             => sprintf('required|in:%s', implode(',', config('firefly.bill_periods'))),
+            'skip'                    => ['required', 'integer', 'gte:0', 'lte:31'],
             'active'                  => 'boolean',
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

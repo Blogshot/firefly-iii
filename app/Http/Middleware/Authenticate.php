@@ -30,38 +30,28 @@ use FireflyIII\User;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Auth\Factory as Auth;
 use Illuminate\Http\Request;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class Authenticate
  */
-class Authenticate
+final class Authenticate
 {
     /**
-     * The authentication factory instance.
-     *
-     * @var Auth
-     */
-    protected $auth;
-
-    /**
      * Create a new middleware instance.
-     *
-     * @param  Auth  $auth
-     *
-     * @return void
      */
-    public function __construct(Auth $auth)
-    {
-        $this->auth = $auth;
-    }
+    public function __construct(
+        /**
+         * The authentication factory instance.
+         */
+        private Auth $auth,
+    ) {}
 
     /**
      * Handle an incoming request.
      *
-     * @param  Request  $request
-     * @param  Closure  $next
-     * @param  string[]  ...$guards
+     * @param Request  $request
+     * @param string[] ...$guards
      *
      * @return mixed
      *
@@ -78,61 +68,61 @@ class Authenticate
     /**
      * Determine if the user is logged in to any of the given guards.
      *
-     * @param  mixed  $request
-     * @param  array  $guards
+     * @param mixed $request
      *
      * @return mixed
+     *
      * @throws FireflyException
      * @throws AuthenticationException
+     *
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    protected function authenticate($request, array $guards)
+    private function authenticate($request, array $guards)
     {
-        Log::debug(sprintf('Now in %s', __METHOD__));
         if (0 === count($guards)) {
-            Log::debug('No guards present.');
-            // go for default guard:
-            /** @noinspection PhpUndefinedMethodInspection */
-            if ($this->auth->check()) {
-                Log::debug('Default guard says user is authenticated.');
-                // do an extra check on user object.
-                /** @noinspection PhpUndefinedMethodInspection */
-                /** @var User $user */
-                $user = $this->auth->authenticate();
-                if (null === $user) {
-                    Log::warning('User is null, throw exception?');
-                }
-                if (null !== $user) {
-                    Log::debug(get_class($user));
-                    if (1 === (int)$user->blocked) {
-                        $message = (string)trans('firefly.block_account_logout');
-                        if ('email_changed' === $user->blocked_code) {
-                            $message = (string)trans('firefly.email_changed_logout');
-                        }
-                        app('session')->flash('logoutMessage', $message);
-                        $this->auth->logout(); // @phpstan-ignore-line (thinks function is undefined)
+            // Log::debug('in Authenticate::authenticate() with zero guards.');
+            // There are no guards defined, go for the default guard:
+            if (auth()->check()) {
+                // Log::debug('User is authenticated.');
+                $user = auth()->user();
+                $this->validateBlockedUser($user, $guards);
 
-                        throw new AuthenticationException('Blocked account.', $guards);
-                    }
-                }
+                return;
             }
+            // @noinspection PhpUndefinedMethodInspection
+            $this->auth->authenticate();
+            if (!$this->auth->check()) {
+                Log::warning(sprintf('Could not authenticate user with guard "%s"', get_class($this->auth)));
 
-            return $this->auth->authenticate(); // @phpstan-ignore-line (thinks function returns void)
-        }
-        Log::debug('Guard array is not empty.');
-
-        foreach ($guards as $guard) {
-            Log::debug(sprintf('Now in guard loop, guard is "%s"', $guard));
-            if('api' !== $guard) {
-                $this->auth->guard($guard)->authenticate();
-            }
-            $result = $this->auth->guard($guard)->check();
-            Log::debug(sprintf('Result is %s', var_export($result, true)));
-            if ($result) {
-                // According to PHPstan the method returns void, but we'll see.
-                return $this->auth->shouldUse($guard); // @phpstan-ignore-line
+                throw new AuthenticationException('The user is not logged in but must be.', $guards);
             }
         }
 
-        throw new AuthenticationException('Unauthenticated.', $guards);
+        throw new FireflyException('This point is generally unreachable.');
+    }
+
+    /**
+     * @throws AuthenticationException
+     */
+    private function validateBlockedUser(?User $user, array $guards): void
+    {
+        if (!$user instanceof User) {
+            Log::warning('User is null, throw exception?');
+        }
+        // \Illuminate\Support\Facades\Log::debug(get_class($user));
+        if ($user instanceof User && 1 === (int) $user->blocked) {
+            $message = (string) trans('firefly.block_account_logout');
+            if ('email_changed' === $user->blocked_code) {
+                $message = (string) trans('firefly.email_changed_logout');
+            }
+            Log::warning('User is blocked, cannot use authentication method.');
+            app('session')->flash('logoutMessage', $message);
+            // @noinspection PhpUndefinedMethodInspection
+            $this->auth->logout();
+
+            throw new AuthenticationException('Blocked account.', $guards);
+        }
+
+        // Log::debug(sprintf('User #%d is not blocked.', $user->id));
     }
 }

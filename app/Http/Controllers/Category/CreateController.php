@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CreateController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -28,65 +29,71 @@ use FireflyIII\Helpers\Attachments\AttachmentHelperInterface;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\CategoryFormRequest;
 use FireflyIII\Repositories\Category\CategoryRepositoryInterface;
+use FireflyIII\Repositories\ObjectGroup\ObjectGroupRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 /**
  * Class CreateController
  */
-class CreateController extends Controller
+final class CreateController extends Controller
 {
-    private AttachmentHelperInterface   $attachments;
+    private AttachmentHelperInterface $attachments;
     private CategoryRepositoryInterface $repository;
+    private ObjectGroupRepositoryInterface $objectGroupRepository;
 
     /**
      * CategoryController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.categories'));
-                app('view')->share('mainTitleIcon', 'fa-bookmark');
-                $this->repository  = app(CategoryRepositoryInterface::class);
-                $this->attachments = app(AttachmentHelperInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.categories'));
+            app('view')->share('mainTitleIcon', 'bi-bookmark');
+            $this->repository            = app(CategoryRepositoryInterface::class);
+            $this->attachments           = app(AttachmentHelperInterface::class);
+            $this->objectGroupRepository = app(ObjectGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Create category.
      *
-     * @param  Request  $request
-     *
      * @return Factory|View
      */
-    public function create(Request $request)
+    public function create(Request $request): Factory|\Illuminate\Contracts\View\View
     {
-        if (true !== session('categories.create.fromStore')) {
-            $this->rememberPreviousUrl('categories.create.url');
-        }
-        $request->session()->forget('categories.create.fromStore');
-        $subTitle = (string)trans('firefly.create_new_category');
+        $subTitle                  = (string) trans('firefly.create_new_category');
+        $preFilled                 = $request->old() ?? [];
 
-        return view('categories.create', compact('subTitle'));
+        // find object group
+        $objectGroupId             = (int) $request->query('object_group_id', 0);
+        $objectGroupName           = '';
+        if (0 !== $objectGroupId) {
+            $objectGroup = $this->objectGroupRepository->find($objectGroupId);
+            if (null !== $objectGroup) {
+                $objectGroupName = $objectGroup->title;
+            }
+        }
+        $preFilled['object_group'] = $objectGroupName;
+        session()->flash('preFilled', $preFilled);
+
+        return view('categories.create', ['subTitle' => $subTitle, 'from' => $this->requestFrom, 'preFilled' => $preFilled]);
     }
 
     /**
      * Store new category.
      *
-     * @param  CategoryFormRequest  $request
+     * @return RedirectResponse
      *
-     * @return $this|RedirectResponse|Redirector
      * @throws FireflyException
      */
     public function store(CategoryFormRequest $request)
@@ -94,29 +101,28 @@ class CreateController extends Controller
         $data     = $request->getCategoryData();
         $category = $this->repository->store($data);
 
-        $request->session()->flash('success', (string)trans('firefly.stored_category', ['name' => $category->name]));
-        app('preferences')->mark();
+        $request->session()->flash('success', (string) trans('firefly.stored_category', ['name' => $category->name]));
+        Preferences::mark();
 
         // store attachment(s):
-        $files = $request->hasFile('attachments') ? $request->file('attachments') : null;
+        /** @var null|array $files */
+        $files    = $request->hasFile('attachments') ? $request->file('attachments') : null;
         if (null !== $files && !auth()->user()->hasRole('demo')) {
             $this->attachments->saveAttachmentsForModel($category, $files);
         }
         if (null !== $files && auth()->user()->hasRole('demo')) {
-            session()->flash('info', (string)trans('firefly.no_att_demo_user'));
+            Log::channel('audit')->warning(sprintf('The demo user is trying to upload attachments in %s.', __METHOD__));
+            session()->flash('info', (string) trans('firefly.no_att_demo_user'));
         }
 
         if (count($this->attachments->getMessages()->get('attachments')) > 0) {
             $request->session()->flash('info', $this->attachments->getMessages()->get('attachments'));
         }
 
-        $redirect = redirect(route('categories.index'));
-        if (1 === (int)$request->get('create_another')) {
-            $request->session()->put('categories.create.fromStore', true);
-
-            $redirect = redirect(route('categories.create'))->withInput();
+        if (1 === (int) $request->input('create_another')) {
+            return redirect(route('categories.create'))->withInput();
         }
 
-        return $redirect;
+        return redirect(route('categories.index'));
     }
 }

@@ -24,35 +24,33 @@ declare(strict_types=1);
 
 namespace FireflyIII\Validation\Account;
 
+use FireflyIII\Enums\AccountTypeEnum;
 use FireflyIII\Models\Account;
 use FireflyIII\Models\AccountType;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait OBValidation
  */
 trait OBValidation
 {
-    /**
-     * @param  array  $array
-     *
-     * @return bool
-     */
+    abstract protected function canCreateTypes(array $accountTypes): bool;
+
     protected function validateOBDestination(array $array): bool
     {
         $result      = null;
-        $accountId   = array_key_exists('id', $array) ? $array['id'] : null;
-        $accountName = array_key_exists('name', $array) ? $array['name'] : null;
+        $accountId   = $array['id'] ?? null;
+        $accountName = $array['name'] ?? null;
         Log::debug('Now in validateOBDestination', $array);
 
         // source can be any of the following types.
-        $validTypes = $this->combinations[$this->transactionType][$this->source->accountType->type] ?? [];
+        $validTypes  = $this->combinations[$this->transactionType][$this->source?->accountType->type] ?? [];
         if (null === $accountId && null === $accountName && false === $this->canCreateTypes($validTypes)) {
             // if both values are NULL we return false,
             // because the destination of a deposit can't be created.
-            $this->destError = (string)trans('validation.ob_dest_need_data');
+            $this->destError = (string) trans('validation.ob_dest_need_data');
             Log::error('Both values are NULL, cant create OB destination.');
-            $result = false;
+            $result          = false;
         }
         // if the account can be created anyway we don't need to search.
         if (null === $result && true === $this->canCreateTypes($validTypes)) {
@@ -65,13 +63,13 @@ trait OBValidation
             $search = $this->findExistingAccount($validTypes, $array);
             if (null === $search) {
                 Log::debug('findExistingAccount() returned NULL, so the result is false.', $validTypes);
-                $this->destError = (string)trans('validation.ob_dest_bad_data', ['id' => $accountId, 'name' => $accountName]);
+                $this->destError = (string) trans('validation.ob_dest_bad_data', ['id' => $accountId, 'name' => $accountName]);
                 $result          = false;
             }
             if (null !== $search) {
                 Log::debug(sprintf('findExistingAccount() returned #%d ("%s"), so the result is true.', $search->id, $search->name));
-                $this->destination = $search;
-                $result            = true;
+                $this->setDestination($search);
+                $result = true;
             }
         }
         Log::debug(sprintf('validateOBDestination(%d, "%s") will return %s', $accountId, $accountName, var_export($result, true)));
@@ -80,34 +78,23 @@ trait OBValidation
     }
 
     /**
-     * @param  array  $accountTypes
-     *
-     * @return bool
-     */
-    abstract protected function canCreateTypes(array $accountTypes): bool;
-
-    /**
      * Source of an opening balance can either be an asset account
      * or an "initial balance account". The latter can be created.
-     *
-     * @param  array  $array
-     *
-     * @return bool
      */
     protected function validateOBSource(array $array): bool
     {
-        $accountId   = array_key_exists('id', $array) ? $array['id'] : null;
-        $accountName = array_key_exists('name', $array) ? $array['name'] : null;
+        $accountId   = $array['id'] ?? null;
+        $accountName = $array['name'] ?? null;
         Log::debug('Now in validateOBSource', $array);
-        $result = null;
+        $result      = null;
         // source can be any of the following types.
-        $validTypes = array_keys($this->combinations[$this->transactionType]);
+        $validTypes  = array_keys($this->combinations[$this->transactionType]);
 
         if (null === $accountId && null === $accountName && false === $this->canCreateTypes($validTypes)) {
             // if both values are NULL return false,
             // because the source of a deposit can't be created.
             // (this never happens).
-            $this->sourceError = (string)trans('validation.ob_source_need_data');
+            $this->sourceError = (string) trans('validation.ob_source_need_data');
             $result            = false;
         }
 
@@ -119,7 +106,7 @@ trait OBValidation
 
             // the source resulted in an account, but it's not of a valid type.
             if (null !== $search && !in_array($search->accountType->type, $validTypes, true)) {
-                $message = sprintf('User submitted only an ID (#%d), which is a "%s", so this is not a valid source.', $accountId, $search->accountType->type);
+                $message           = sprintf('User submitted only an ID (#%d), which is a "%s", so this is not a valid source.', $accountId, $search->accountType->type);
                 Log::debug($message);
                 $this->sourceError = $message;
                 $result            = false;
@@ -127,23 +114,25 @@ trait OBValidation
             // the source resulted in an account, AND it's of a valid type.
             if (null !== $search && in_array($search->accountType->type, $validTypes, true)) {
                 Log::debug(sprintf('Found account of correct type: #%d, "%s"', $search->id, $search->name));
-                $this->source = $search;
-                $result       = true;
+                $this->setSource($search);
+                $result = true;
             }
         }
 
         // if the account can be created anyway we don't need to search.
         if (null === $result && true === $this->canCreateTypes($validTypes)) {
             Log::debug('Result is still null.');
-            $result = true;
+            $result               = true;
 
             // set the source to be a (dummy) initial balance account.
             $account              = new Account();
-            $accountType          = AccountType::whereType(AccountType::INITIAL_BALANCE)->first();
+
+            /** @var AccountType $accountType */
+            $accountType          = AccountType::whereType(AccountTypeEnum::INITIAL_BALANCE->value)->first();
             $account->accountType = $accountType;
-            $this->source         = $account;
+            $this->setSource($account);
         }
 
-        return $result ?? false;
+        return null === $result ? false : $result;
     }
 }

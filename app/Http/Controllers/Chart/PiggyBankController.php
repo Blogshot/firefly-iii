@@ -24,20 +24,23 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Controllers\Chart;
 
 use Carbon\Carbon;
-use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Generator\Chart\Basic\GeneratorInterface;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\PiggyBank;
 use FireflyIII\Models\PiggyBankEvent;
 use FireflyIII\Repositories\PiggyBank\PiggyBankRepositoryInterface;
 use FireflyIII\Support\CacheProperties;
+use FireflyIII\Support\Facades\Navigation;
+use FireflyIII\Support\Facades\Steam;
 use FireflyIII\Support\Http\Controllers\DateCalculation;
+use FireflyIII\Support\JsonApi\Enrichments\PiggyBankEnrichment;
+use FireflyIII\User;
 use Illuminate\Http\JsonResponse;
 
 /**
  * Class PiggyBankController.
  */
-class PiggyBankController extends Controller
+final class PiggyBankController extends Controller
 {
     use DateCalculation;
 
@@ -46,8 +49,6 @@ class PiggyBankController extends Controller
 
     /**
      * PiggyBankController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
@@ -60,63 +61,62 @@ class PiggyBankController extends Controller
      * Shows the piggy bank history.
      *
      * TODO this chart is not multi currency aware.
-     *
-     * @param  PiggyBankRepositoryInterface  $repository
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return JsonResponse
-     * @throws FireflyException
      */
     public function history(PiggyBankRepositoryInterface $repository, PiggyBank $piggyBank): JsonResponse
     {
         // chart properties for cache:
-        $cache = new CacheProperties();
+        $cache                  = new CacheProperties();
         $cache->addProperty('chart.piggy-bank.history');
         $cache->addProperty($piggyBank->id);
         if ($cache->has()) {
-            return response()->json($cache->get());
+            // return response()->json($cache->get());
         }
-        $set    = $repository->getEvents($piggyBank);
-        $set    = $set->reverse();
-        $locale = app('steam')->getLocale();
+
+        // enrich
+        /** @var User $admin */
+        $admin                  = auth()->user();
+        $enrichment             = new PiggyBankEnrichment();
+        $enrichment->setUser($admin);
+
+        /** @var PiggyBank $piggyBank */
+        $piggyBank              = $enrichment->enrichSingle($piggyBank);
+        $set                    = $repository->getEvents($piggyBank);
+        $set                    = $set->reverse();
+        $locale                 = Steam::getLocale();
 
         // get first event or start date of piggy bank or today
-        $startDate = $piggyBank->startdate ?? today(config('app.timezone'));
+        $startDate              = $piggyBank->start_date ?? today(config('app.timezone'));
 
-        /** @var PiggyBankEvent|null $firstEvent */
-        $firstEvent = $set->first();
-        $firstDate  = null === $firstEvent ? new Carbon() : $firstEvent->date;
+        /** @var null|PiggyBankEvent $firstEvent */
+        $firstEvent             = $set->first();
+        $firstDate              = null === $firstEvent ? new Carbon() : $firstEvent->date;
 
-        // which ever is older:
-        $oldest = $startDate->lt($firstDate) ? $startDate : $firstDate;
-        $today  = today(config('app.timezone'));
+        // whichever is older:
+        $oldest                 = $startDate->lt($firstDate) ? $startDate : $firstDate;
+        $today                  = today(config('app.timezone'));
         // depending on diff, do something with range of chart.
-        $step = $this->calculateStep($oldest, $today);
+        $step                   = $this->calculateStep($oldest, $today);
 
-        $chartData = [];
+        $chartData              = [];
         while ($oldest <= $today) {
-            $filtered          = $set->filter(
-                function (PiggyBankEvent $event) use ($oldest) {
-                    return $event->date->lte($oldest);
-                }
-            );
+            $filtered          = $set->filter(static fn (PiggyBankEvent $event) => $event->date->lte($oldest));
             $currentSum        = $filtered->sum('amount');
-            $label             = $oldest->isoFormat((string)trans('config.month_and_day_js', [], $locale));
+            $label             = $oldest->isoFormat((string) trans('config.month_and_day_js', [], $locale));
             $chartData[$label] = $currentSum;
-            $oldest            = app('navigation')->addPeriod($oldest, $step, 0);
+            $oldest            = Navigation::addPeriod($oldest, $step);
         }
-        $finalFiltered          = $set->filter(
-            function (PiggyBankEvent $event) use ($today) {
-                return $event->date->lte($today);
-            }
-        );
+        $finalFiltered          = $set->filter(static fn (PiggyBankEvent $event) => $event->date->lte($today));
         $finalSum               = $finalFiltered->sum('amount');
-        $finalLabel             = $today->isoFormat((string)trans('config.month_and_day_js', [], $locale));
+        $finalLabel             = $today->isoFormat((string) trans('config.month_and_day_js', [], $locale));
         $chartData[$finalLabel] = $finalSum;
 
-        $data = $this->generator->singleSet($piggyBank->name, $chartData);
-        $cache->store($data);
+        $data                   = $this->generator->singleSet($piggyBank->name, $chartData);
+        $response               = [
+            'data'     => $data,
+            'currency' => $piggyBank->meta['currency']->toArray(),
+        ];
+        $cache->store($response);
 
-        return response()->json($data);
+        return response()->json($response);
     }
 }

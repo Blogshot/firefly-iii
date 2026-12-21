@@ -29,17 +29,14 @@ use Illuminate\Support\Facades\Auth;
 
 /**
  * Class RedirectIfAuthenticated
- *
- * @codeCoverageIgnore
  */
-class RedirectIfAuthenticated
+final class RedirectIfAuthenticated
 {
     /**
      * Handle an incoming request.
      *
-     * @param  Request  $request
-     * @param  Closure  $next
-     * @param  string|null  $guard
+     * @param Request     $request
+     * @param null|string $guard
      *
      * @return mixed
      */

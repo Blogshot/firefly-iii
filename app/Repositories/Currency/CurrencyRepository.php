@@ -24,6 +24,7 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Currency;
 
 use Carbon\Carbon;
+use FireflyIII\Events\Preferences\UserGroupChangedPrimaryCurrency;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Factory\TransactionCurrencyFactory;
 use FireflyIII\Models\AccountMeta;
@@ -31,31 +32,31 @@ use FireflyIII\Models\AvailableBudget;
 use FireflyIII\Models\Bill;
 use FireflyIII\Models\BudgetLimit;
 use FireflyIII\Models\CurrencyExchangeRate;
-use FireflyIII\Models\Preference;
 use FireflyIII\Models\RecurrenceTransaction;
 use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionCurrency;
 use FireflyIII\Repositories\User\UserRepositoryInterface;
 use FireflyIII\Services\Internal\Destroy\CurrencyDestroyService;
 use FireflyIII\Services\Internal\Update\CurrencyUpdateService;
-use FireflyIII\User;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
-use JsonException;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
+
+use function Safe\json_encode;
 
 /**
  * Class CurrencyRepository.
  */
-class CurrencyRepository implements CurrencyRepositoryInterface
+final class CurrencyRepository implements CurrencyRepositoryInterface, UserGroupInterface
 {
-    private User $user;
+    use UserGroupTrait;
 
-    /**
-     * @param  TransactionCurrency  $currency
-     *
-     * @return bool
-     * @throws FireflyException
-     */
+    #[Override]
     public function currencyInUse(TransactionCurrency $currency): bool
     {
         $result = $this->currencyInUseAt($currency);
@@ -63,16 +64,11 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         return null !== $result;
     }
 
-    /**
-     * @param  TransactionCurrency  $currency
-     *
-     * @return string|null
-     * @throws FireflyException
-     */
+    #[Override]
     public function currencyInUseAt(TransactionCurrency $currency): ?string
     {
         Log::debug(sprintf('Now in currencyInUse() for #%d ("%s")', $currency->id, $currency->code));
-        $countJournals = $this->countJournals($currency);
+        $countJournals    = $this->countJournals($currency);
         if ($countJournals > 0) {
             Log::info(sprintf('Count journals is %d, return true.', $countJournals));
 
@@ -87,7 +83,23 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         }
 
         // is being used in accounts:
-        $meta = AccountMeta::where('name', 'currency_id')->where('data', json_encode((string)$currency->id))->count();
+        $meta             = AccountMeta::query()
+            ->where('name', 'currency_id')
+            ->where('data', json_encode((string) $currency->id))
+            ->count()
+        ;
+        if ($meta > 0) {
+            Log::info(sprintf('Used in %d accounts as currency_id, return true. ', $meta));
+
+            return 'account_meta';
+        }
+
+        // second search using integer check.
+        $meta             = AccountMeta::query()
+            ->where('name', 'currency_id')
+            ->where('data', json_encode((int) $currency->id))
+            ->count()
+        ;
         if ($meta > 0) {
             Log::info(sprintf('Used in %d accounts as currency_id, return true. ', $meta));
 
@@ -95,7 +107,7 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         }
 
         // is being used in bills:
-        $bills = Bill::where('transaction_currency_id', $currency->id)->count();
+        $bills            = Bill::query()->where('transaction_currency_id', $currency->id)->count();
         if ($bills > 0) {
             Log::info(sprintf('Used in %d bills as currency, return true. ', $bills));
 
@@ -103,8 +115,8 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         }
 
         // is being used in recurring transactions
-        $recurringAmount  = RecurrenceTransaction::where('transaction_currency_id', $currency->id)->count();
-        $recurringForeign = RecurrenceTransaction::where('foreign_currency_id', $currency->id)->count();
+        $recurringAmount  = RecurrenceTransaction::query()->where('transaction_currency_id', $currency->id)->count();
+        $recurringForeign = RecurrenceTransaction::query()->where('foreign_currency_id', $currency->id)->count();
 
         if ($recurringAmount > 0 || $recurringForeign > 0) {
             Log::info(sprintf('Used in %d recurring transactions as (foreign) currency id, return true. ', $recurringAmount + $recurringForeign));
@@ -113,9 +125,7 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         }
 
         // is being used in accounts (as integer)
-        $meta = AccountMeta::leftJoin('accounts', 'accounts.id', '=', 'account_meta.account_id')
-                           ->whereNull('accounts.deleted_at')
-                           ->where('account_meta.name', 'currency_id')->where('account_meta.data', json_encode((int)$currency->id))->count();
+        $meta             = AccountMeta::leftJoin('accounts', 'accounts.id', '=', 'account_meta.account_id')->whereNull('accounts.deleted_at')->where('account_meta.name', 'currency_id')->where('account_meta.data', json_encode($currency->id))->count();
         if ($meta > 0) {
             Log::info(sprintf('Used in %d accounts as currency_id, return true. ', $meta));
 
@@ -123,7 +133,7 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         }
 
         // is being used in available budgets
-        $availableBudgets = AvailableBudget::where('transaction_currency_id', $currency->id)->count();
+        $availableBudgets = AvailableBudget::query()->where('transaction_currency_id', $currency->id)->count();
         if ($availableBudgets > 0) {
             Log::info(sprintf('Used in %d available budgets as currency, return true. ', $availableBudgets));
 
@@ -131,7 +141,7 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         }
 
         // is being used in budget limits
-        $budgetLimit = BudgetLimit::where('transaction_currency_id', $currency->id)->count();
+        $budgetLimit      = BudgetLimit::query()->where('transaction_currency_id', $currency->id)->count();
         if ($budgetLimit > 0) {
             Log::info(sprintf('Used in %d budget limits as currency, return true. ', $budgetLimit));
 
@@ -139,9 +149,17 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         }
 
         // is the default currency for the user or the system
-        $defaultCode = app('preferences')->getForUser($this->user, 'currencyPreference', config('firefly.default_currency', 'EUR'))->data;
-        if ($currency->code === $defaultCode) {
+        $count            = $this->userGroup->currencies()->where('transaction_currencies.id', $currency->id)->wherePivot('group_default', 1)->count();
+        if ($count > 0) {
             Log::info('Is the default currency of the user, return true.');
+
+            return 'current_default';
+        }
+
+        // is the default currency for the user or the system
+        $count            = $this->userGroup->currencies()->where('transaction_currencies.id', $currency->id)->wherePivot('group_default', 1)->count();
+        if ($count > 0) {
+            Log::info('Is the default currency of the user group, return true.');
 
             return 'current_default';
         }
@@ -151,40 +169,7 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         return null;
     }
 
-    /**
-     * @param  TransactionCurrency  $currency
-     *
-     * @return int
-     */
-    public function countJournals(TransactionCurrency $currency): int
-    {
-        $count = $currency->transactions()->whereNull('deleted_at')->count() + $currency->transactionJournals()->whereNull('deleted_at')->count();
-
-        // also count foreign:
-        return $count + Transaction::where('foreign_currency_id', $currency->id)->count();
-    }
-
-    /**
-     * @return Collection
-     */
-    public function getAll(): Collection
-    {
-        return TransactionCurrency::orderBy('code', 'ASC')->get();
-    }
-
-    /**
-     * @return Collection
-     */
-    public function get(): Collection
-    {
-        return TransactionCurrency::where('enabled', true)->orderBy('code', 'ASC')->get();
-    }
-
-    /**
-     * @param  TransactionCurrency  $currency
-     *
-     * @return bool
-     */
+    #[Override]
     public function destroy(TransactionCurrency $currency): bool
     {
         /** @var UserRepositoryInterface $repository */
@@ -198,240 +183,169 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         return true;
     }
 
-    /**
-     * Disables a currency
-     *
-     * @param  TransactionCurrency  $currency
-     */
+    #[Override]
     public function disable(TransactionCurrency $currency): void
     {
+        $this->userGroup->currencies()->detach($currency->id);
         $currency->enabled = false;
         $currency->save();
     }
 
-    /**
-     * @inheritDoc
-     */
-    public function ensureMinimalEnabledCurrencies(): void
-    {
-        // if no currencies are enabled, enable the first one in the DB (usually the EUR)
-        if (0 === $this->get()->count()) {
-            /** @var TransactionCurrency $first */
-            $first = $this->getAll()->first();
-            if (null === $first) {
-                throw new FireflyException('No currencies found. You broke Firefly III');
-            }
-            Log::channel('audit')->info(sprintf('Auto-enabled currency %s.', $first->code));
-            $this->enable($first);
-            app('preferences')->set('currencyPreference', $first->code);
-            app('preferences')->mark();
-        }
-    }
-
-    /**
-     * @param  TransactionCurrency  $currency
-     * Enables a currency
-     */
+    #[Override]
     public function enable(TransactionCurrency $currency): void
     {
-        $currency->enabled = true;
+        $this->userGroup->currencies()->syncWithoutDetaching([$currency->id]);
+        $currency->enabled = false;
         $currency->save();
+    }
+
+    #[Override]
+    public function find(int $currencyId): ?TransactionCurrency
+    {
+        try {
+            $result = Amount::getTransactionCurrencyById($currencyId);
+        } catch (FireflyException) {
+            return null;
+        }
+
+        return $result;
     }
 
     /**
      * Find by currency code, return NULL if unfound.
-     * Used in Import Currency!
-     *
-     * @param  string  $currencyCode
-     *
-     * @return TransactionCurrency|null
-     * @deprecated
      */
-    public function findByCodeNull(string $currencyCode): ?TransactionCurrency
+    #[Override]
+    public function findByCode(string $currencyCode): ?TransactionCurrency
     {
-        return TransactionCurrency::where('code', $currencyCode)->first();
+        try {
+            $result = Amount::getTransactionCurrencyByCode($currencyCode);
+        } catch (FireflyException) {
+            return null;
+        }
+
+        return $result;
     }
 
-    /**
-     * Find by currency name.
-     *
-     * @param  string  $currencyName
-     *
-     * @return TransactionCurrency|null
-     */
-    public function findByName(string $currencyName): ?TransactionCurrency
+    #[Override]
+    public function findByName(string $name): ?TransactionCurrency
     {
-        return TransactionCurrency::whereName($currencyName)->first();
-    }
-
-    /**
-     * Find by currency name or return null.
-     * Used in Import Currency!
-     *
-     * @param  string  $currencyName
-     *
-     * @return TransactionCurrency|null
-     * @deprecated
-     */
-    public function findByNameNull(string $currencyName): ?TransactionCurrency
-    {
-        return TransactionCurrency::whereName($currencyName)->first();
-    }
-
-    /**
-     * Find by currency symbol.
-     *
-     * @param  string  $currencySymbol
-     *
-     * @return TransactionCurrency|null
-     */
-    public function findBySymbol(string $currencySymbol): ?TransactionCurrency
-    {
-        return TransactionCurrency::whereSymbol($currencySymbol)->first();
-    }
-
-    /**
-     * Find by currency symbol or return NULL
-     * Used in Import Currency!
-     *
-     * @param  string  $currencySymbol
-     *
-     * @return TransactionCurrency|null
-     * @deprecated
-     */
-    public function findBySymbolNull(string $currencySymbol): ?TransactionCurrency
-    {
-        return TransactionCurrency::whereSymbol($currencySymbol)->first();
+        return TransactionCurrency::query()->where('name', $name)->first();
     }
 
     /**
      * Find by object, ID or code. Returns user default or system default.
-     *
-     * @param  int|null  $currencyId
-     * @param  string|null  $currencyCode
-     *
-     * @return TransactionCurrency
-     * @throws FireflyException
-     * @throws JsonException
      */
+    #[Override]
     public function findCurrency(?int $currencyId, ?string $currencyCode): TransactionCurrency
     {
         $result = $this->findCurrencyNull($currencyId, $currencyCode);
 
-        if (null === $result) {
+        if (!$result instanceof TransactionCurrency) {
             Log::debug('Grabbing default currency for this user...');
-            $result = app('amount')->getDefaultCurrencyByUser($this->user);
+
+            $result = Amount::getPrimaryCurrencyByUserGroup($this->user->userGroup);
         }
 
-        if (null === $result) {
-            Log::debug('Grabbing EUR as fallback.');
-            $result = $this->findByCode('EUR');
-        }
         Log::debug(sprintf('Final result: %s', $result->code));
-        if (false === $result->enabled) {
-            Log::debug(sprintf('Also enabled currency %s', $result->code));
-            $this->enable($result);
-        }
 
         return $result;
     }
 
     /**
      * Find by object, ID or code. Returns NULL if nothing found.
-     *
-     * @param  int|null  $currencyId
-     * @param  string|null  $currencyCode
-     *
-     * @return TransactionCurrency|null
      */
+    #[Override]
     public function findCurrencyNull(?int $currencyId, ?string $currencyCode): ?TransactionCurrency
     {
-        Log::debug('Now in findCurrencyNull()');
-        $result = $this->find((int)$currencyId);
-        if (null === $result) {
-            Log::debug(sprintf('Searching for currency with code %s...', $currencyCode));
-            $result = $this->findByCode((string)$currencyCode);
+        Log::debug(sprintf('Now in findCurrencyNull(%s, "%s")', var_export($currencyId, true), $currencyCode));
+        if (null !== $currencyId && 0 !== $currencyId) {
+            $result = $this->find($currencyId);
+            if ($result instanceof TransactionCurrency) {
+                Log::debug(sprintf('Found currency by ID: %s', $result->code));
+
+                return $result;
+            }
         }
-        if (null !== $result && false === $result->enabled) {
-            Log::debug(sprintf('Also enabled currency %s', $result->code));
-            $this->enable($result);
+        if (null !== $currencyCode && '' !== $currencyCode) {
+            Log::debug(sprintf('Searching for currency with code "%s"...', $currencyCode));
+
+            return $this->findByCode($currencyCode);
+
+            //            if ($result instanceof TransactionCurrency && false === $result->enabled) {
+            //                Log::debug(sprintf('Also enabled currency %s', $result->code));
+            //                $this->enable($result);
+            //            }
         }
+        Log::debug('Found no currency, returning NULL.');
 
-        return $result;
+        return null;
+    }
+
+    #[Override]
+    public function get(): Collection
+    {
+        $all = $this->userGroup->currencies()->orderBy('code', 'ASC')->withPivot(['group_default'])->get();
+        $all->map(static function (TransactionCurrency $current): TransactionCurrency {
+            $current->userGroupEnabled = true;
+            $current->userGroupNative  = 1 === (int) $current->pivot->group_default;
+
+            return $current;
+        });
+
+        /** @var Collection */
+        return $all;
     }
 
     /**
-     * Find by ID, return NULL if not found.
-     *
-     * @param  int  $currencyId
-     *
-     * @return TransactionCurrency|null
+     * Returns ALL currencies, regardless of whether they are enabled or not.
      */
-    public function find(int $currencyId): ?TransactionCurrency
+    #[Override]
+    public function getAll(): Collection
     {
-        return TransactionCurrency::find($currencyId);
+        $all   = TransactionCurrency::query()->orderBy('code', 'ASC')->get();
+        $local = $this->get();
+
+        return $all->map(static function (TransactionCurrency $current) use ($local): TransactionCurrency {
+            $hasId                     = $local->contains(static fn (TransactionCurrency $entry): bool => $entry->id === $current->id);
+            $isPrimary                 = $local->contains(static fn (TransactionCurrency $entry): bool => 1 === (int) $entry->pivot->group_default && $entry->id === $current->id);
+            $current->userGroupEnabled = $hasId;
+            $current->userGroupNative  = $isPrimary;
+
+            return $current;
+        });
     }
 
     /**
-     * Find by currency code, return NULL if unfound.
-     *
-     * @param  string  $currencyCode
-     *
-     * @return TransactionCurrency|null
+     * Returns the complete set of transactions but needs
+     * no user object.
      */
-    public function findByCode(string $currencyCode): ?TransactionCurrency
+    #[Override]
+    public function getCompleteSet(): Collection
     {
-        return TransactionCurrency::where('code', $currencyCode)->first();
-    }
-
-    /**
-     * @param  array  $ids
-     *
-     * @return Collection
-     */
-    public function getByIds(array $ids): Collection
-    {
-        return TransactionCurrency::orderBy('code', 'ASC')->whereIn('id', $ids)->get();
-    }
-
-    /**
-     * @param  Preference  $preference
-     *
-     * @return TransactionCurrency
-     */
-    public function getCurrencyByPreference(Preference $preference): TransactionCurrency
-    {
-        $preferred = TransactionCurrency::where('code', $preference->data)->first();
-        if (null === $preferred) {
-            $preferred = TransactionCurrency::first();
-        }
-
-        return $preferred;
+        return TransactionCurrency::query()->where('enabled', true)->orderBy('code', 'ASC')->get();
     }
 
     /**
      * Get currency exchange rate.
-     *
-     * @param  TransactionCurrency  $fromCurrency
-     * @param  TransactionCurrency  $toCurrency
-     * @param  Carbon  $date
-     *
-     * @return CurrencyExchangeRate|null
      */
+    #[Override]
     public function getExchangeRate(TransactionCurrency $fromCurrency, TransactionCurrency $toCurrency, Carbon $date): ?CurrencyExchangeRate
     {
         if ($fromCurrency->id === $toCurrency->id) {
             $rate       = new CurrencyExchangeRate();
-            $rate->rate = 1;
+            $rate->rate = '1';
             $rate->id   = 0;
 
             return $rate;
         }
-        /** @var CurrencyExchangeRate $rate */
+
+        /** @var null|CurrencyExchangeRate $rate */
         $rate = $this->user->currencyExchangeRates()
-                           ->where('from_currency_id', $fromCurrency->id)
-                           ->where('to_currency_id', $toCurrency->id)
-                           ->where('date', $date->format('Y-m-d'))->first();
+            ->where('from_currency_id', $fromCurrency->id)
+            ->where('to_currency_id', $toCurrency->id)
+            ->where('date', $date->format('Y-m-d'))
+            ->first()
+        ;
         if (null !== $rate) {
             Log::debug(sprintf('Found cached exchange rate in database for %s to %s on %s', $fromCurrency->code, $toCurrency->code, $date->format('Y-m-d')));
 
@@ -441,25 +355,52 @@ class CurrencyRepository implements CurrencyRepositoryInterface
         return null;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
+    public function isEnabled(TransactionCurrency $currency): bool
+    {
+        if (null === $this->user && null === $this->userGroup) {
+            throw new FireflyException(sprintf('Cannot check enabled status for currency "%s" in stateless currency repository', $currency->code));
+        }
+        $userGroup = $this->userGroup;
+        if (null === $this->userGroup) {
+            $userGroup = $this->user->userGroup;
+        }
+        $currency  = $userGroup->currencies()->find($currency->id);
+
+        return null !== $currency;
+    }
+
+    #[Override]
     public function isFallbackCurrency(TransactionCurrency $currency): bool
     {
         return $currency->code === config('firefly.default_currency', 'EUR');
     }
 
-    /**
-     * @param  string  $search
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
+    #[Override]
+    public function makePrimary(TransactionCurrency $currency): void
+    {
+        $current = Amount::getPrimaryCurrencyByUserGroup($this->userGroup);
+        Log::debug(sprintf('Enabled + made default currency %s for user #%d', $currency->code, $this->userGroup->id));
+        $this->userGroup->currencies()->detach($currency->id);
+        foreach ($this->userGroup->currencies()->get() as $item) {
+            $this->userGroup->currencies()->updateExistingPivot($item->id, ['group_default' => false]);
+        }
+        $this->userGroup->currencies()->syncWithoutDetaching([$currency->id => ['group_default' => true]]);
+        if ($current->id !== $currency->id) {
+            Log::debug('Trigger on a different default currency.');
+            // clear all primary currency amounts through an event.
+            event(new UserGroupChangedPrimaryCurrency($this->userGroup));
+        }
+    }
+
+    #[Override]
     public function searchCurrency(string $search, int $limit): Collection
     {
-        $query = TransactionCurrency::where('enabled', true);
+        $query = TransactionCurrency::query()->orderBy('code', 'ASC');
         if ('' !== $search) {
-            $query->where('name', 'LIKE', sprintf('%%%s%%', $search));
+            $query->where(function (Builder $q1) use ($search): void {
+                $q1->whereLike('code', sprintf('%%%s%%', $search))->orWhereLike('name', sprintf('%%%s%%', $search))->orWhereLike('symbol', sprintf('%%%s%%', $search));
+            });
         }
 
         return $query->take($limit)->get();
@@ -467,63 +408,115 @@ class CurrencyRepository implements CurrencyRepositoryInterface
 
     /**
      * TODO must be a factory
-     * @param  TransactionCurrency  $fromCurrency
-     * @param  TransactionCurrency  $toCurrency
-     * @param  Carbon  $date
-     * @param  float  $rate
-     * @return CurrencyExchangeRate
      */
+    #[Override]
     public function setExchangeRate(TransactionCurrency $fromCurrency, TransactionCurrency $toCurrency, Carbon $date, float $rate): CurrencyExchangeRate
     {
-        return CurrencyExchangeRate::create(
-            [
+        $res = new CurrencyExchangeRate();
+
+        try {
+            $res = CurrencyExchangeRate::create([
                 'user_id'          => $this->user->id,
+                'user_group_id'    => $this->userGroup->id,
                 'from_currency_id' => $fromCurrency->id,
                 'to_currency_id'   => $toCurrency->id,
                 'date'             => $date,
+                'date_tz'          => $date->format('e'),
                 'rate'             => $rate,
-            ]
-        );
+            ]);
+        } catch (QueryException $e) {
+            $message = $e->getMessage();
+            Log::error(sprintf('Could not save exchange rate: %s', $message));
+            if (str_contains($message, 'Integrity constraint violation')) {
+                Log::warning(sprintf('Currency exchange rate already exists, so return existing one: %s', $message));
+                $res = CurrencyExchangeRate::query()
+                    ->where('user_id', $this->user->id)
+                    ->where('user_group_id', $this->userGroup->id)
+                    ->where('from_currency_id', $fromCurrency->id)
+                    ->where('to_currency_id', $toCurrency->id)
+                    ->where('date', $date)
+                    ->first()
+                ;
+                if (null === $res) {
+                    Log::warning('Could not find currency exchange rate, throw exception.');
+
+                    throw new FireflyException('Could not save new currency exchange rate, and returned null when trying to find existing one.');
+                }
+
+                return $res;
+            }
+        }
+
+        return $res;
     }
 
     /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-    }
-
-    /**
-     * @param  array  $data
-     *
-     * @return TransactionCurrency
      * @throws FireflyException
      */
+    #[Override]
     public function store(array $data): TransactionCurrency
     {
         /** @var TransactionCurrencyFactory $factory */
         $factory = app(TransactionCurrencyFactory::class);
         $result  = $factory->create($data);
 
-        if (null === $result) {
-            throw new FireflyException('400004: Could not store new currency.');
+        if (true === $data['enabled']) {
+            $this->userGroup->currencies()->attach($result->id);
         }
 
         return $result;
     }
 
-    /**
-     * @param  TransactionCurrency  $currency
-     * @param  array  $data
-     *
-     * @return TransactionCurrency
-     */
+    #[Override]
     public function update(TransactionCurrency $currency, array $data): TransactionCurrency
     {
+        Log::debug('Now in update()');
+        // can be true, false, null
+        $enabled                = $data['enabled'] ?? null;
+        // can be true, false, but method only responds to "true".
+        $default                = array_key_exists('default', $data) ? $data['default'] : false;
+
+        // remove illegal combo's:
+        if (false === $enabled && true === $default) {
+            $enabled = true;
+            Log::debug('Enabled is now forced to be TRUE.');
+        }
+
+        // update currency with current user specific settings
+        $currency->refreshForUser($this->user);
+
+        // get current default for this group.
+        $currentDefaultCurrency = Amount::getPrimaryCurrencyByUserGroup($this->userGroup);
+
+        // currency is enabled, must be disabled.
+        if (false === $enabled) {
+            Log::debug(sprintf('Disabled currency %s for user #%d', $currency->code, $this->userGroup->id));
+            $this->userGroup->currencies()->detach($currency->id);
+        }
+        // currency must be enabled
+        if (true === $enabled) {
+            Log::debug(sprintf('Enabled currency %s for user #%d', $currency->code, $this->userGroup->id));
+            $this->userGroup->currencies()->detach($currency->id);
+            $this->userGroup->currencies()->syncWithoutDetaching([$currency->id => ['group_default' => $currentDefaultCurrency->id === $currency->id]]);
+        }
+
+        // currency must be made default.
+        if (true === $default) {
+            Log::debug('Will now be default.');
+            $this->makePrimary($currency);
+        }
+
         /** @var CurrencyUpdateService $service */
-        $service = app(CurrencyUpdateService::class);
+        $service                = app(CurrencyUpdateService::class);
 
         return $service->update($currency, $data);
+    }
+
+    private function countJournals(TransactionCurrency $currency): int
+    {
+        $count = $currency->transactions()->whereNull('deleted_at')->count() + $currency->transactionJournals()->whereNull('deleted_at')->count();
+
+        // also count foreign:
+        return $count + Transaction::query()->where('foreign_currency_id', $currency->id)->count();
     }
 }

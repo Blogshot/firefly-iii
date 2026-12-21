@@ -23,91 +23,76 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Override;
+
+use function Safe\json_decode;
+use function Safe\json_encode;
 
 /**
- * FireflyIII\Models\TransactionJournalMeta
+ * @property TransactionJournal $transactionJournal
+ * @property int                $id
+ * @property null|Carbon        $created_at
+ * @property null|Carbon        $updated_at
+ * @property int                $transaction_journal_id
+ * @property string             $name
+ * @property null|mixed         $data
+ * @property string             $hash
+ * @property null|Carbon        $deleted_at
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property int $transaction_journal_id
- * @property string $name
- * @property mixed $data
- * @property string $hash
- * @property Carbon|null $deleted_at
- * @property-read TransactionJournal $transactionJournal
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta newQuery()
- * @method static Builder|TransactionJournalMeta onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta query()
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta whereData($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta whereHash($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta whereName($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta whereTransactionJournalId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|TransactionJournalMeta whereUpdatedAt($value)
- * @method static Builder|TransactionJournalMeta withTrashed()
- * @method static Builder|TransactionJournalMeta withoutTrashed()
- * @mixin Eloquent
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta whereData($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta whereHash($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta whereName($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta whereTransactionJournalId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|TransactionJournalMeta withoutTrashed()
  */
-class TransactionJournalMeta extends Model
+final class TransactionJournalMeta extends Model
 {
+    use ReturnsIntegerIdTrait;
     use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'deleted_at' => 'datetime',
-        ];
-    /** @var array Fields that can be filled */
+    #[Override]
     protected $fillable = ['transaction_journal_id', 'name', 'data', 'hash'];
-    /** @var string The table to store the data in */
-    protected $table = 'journal_meta';
 
-    /**
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
-     *
-     * @return mixed
-     */
-    public function getDataAttribute($value)
+    #[Override]
+    protected $table    = 'journal_meta';
+
+    public function data(): Attribute
     {
-        return json_decode($value, false);
+        return Attribute::make(get: static fn ($value): mixed => json_decode((string) $value, false), set: static function ($value): array {
+            $data = json_encode($value);
+
+            return ['data' => $data, 'hash' => hash('sha256', $data)];
+        });
     }
 
-    /**
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
-     */
-    public function setDataAttribute($value): void
-    {
-        $data                     = json_encode($value);
-        $this->attributes['data'] = $data;
-        $this->attributes['hash'] = hash('sha256', $data);
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
     public function transactionJournal(): BelongsTo
     {
         return $this->belongsTo(TransactionJournal::class);
+    }
+
+    public function transactionJournalId(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return ['created_at' => 'datetime', 'updated_at' => 'datetime', 'deleted_at' => 'datetime'];
     }
 }

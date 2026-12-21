@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ObjectGroupTransformer.php
  * Copyright (c) 2020 james@firefly-iii.org
@@ -29,15 +30,12 @@ use FireflyIII\Repositories\ObjectGroup\ObjectGroupRepositoryInterface;
 /**
  * Class AccountTransformer
  */
-class ObjectGroupTransformer extends AbstractTransformer
+final class ObjectGroupTransformer extends AbstractTransformer
 {
     protected ObjectGroupRepositoryInterface $repository;
 
     /**
-     *
      * AccountTransformer constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
@@ -46,27 +44,18 @@ class ObjectGroupTransformer extends AbstractTransformer
 
     /**
      * Transform the account.
-     *
-     * @param  ObjectGroup  $objectGroup
-     *
-     * @return array
      */
     public function transform(ObjectGroup $objectGroup): array
     {
         $this->repository->setUser($objectGroup->user);
 
         return [
-            'id'         => (string)$objectGroup->id,
-            'created_at' => $objectGroup->created_at?->toAtomString(),
-            'updated_at' => $objectGroup->updated_at?->toAtomString(),
+            'id'         => (string) $objectGroup->id,
+            'created_at' => $objectGroup->created_at->toAtomString(),
+            'updated_at' => $objectGroup->updated_at->toAtomString(),
             'title'      => $objectGroup->title,
-            'order'      => (int)$objectGroup->order,
-            'links'      => [
-                [
-                    'rel' => 'self',
-                    'uri' => '/object_groups/'.$objectGroup->id,
-                ],
-            ],
+            'order'      => $objectGroup->order,
+            'links'      => [['rel' => 'self', 'uri' => '/object_groups/'.$objectGroup->id]],
         ];
     }
 }

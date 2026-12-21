@@ -28,84 +28,61 @@ use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\ObjectGroupFormRequest;
 use FireflyIII\Models\ObjectGroup;
 use FireflyIII\Repositories\ObjectGroup\ObjectGroupRepositoryInterface;
-use Illuminate\Contracts\Foundation\Application;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Routing\Redirector;
 
 /**
  * Class EditController
  */
-class EditController extends Controller
+final class EditController extends Controller
 {
     private ObjectGroupRepositoryInterface $repository;
 
     /**
      * PiggyBankController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-envelope-o');
-                app('view')->share('title', (string)trans('firefly.object_groups_page_title'));
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-envelope');
+            app('view')->share('title', (string) trans('firefly.object_groups_page_title'));
 
-                $this->repository = app(ObjectGroupRepositoryInterface::class);
+            $this->repository = app(ObjectGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Edit an object group.
-     *
-     * @param  ObjectGroup  $objectGroup
-     *
-     * @return Factory|View
      */
-    public function edit(ObjectGroup $objectGroup)
+    public function edit(ObjectGroup $objectGroup): Factory|View
     {
-        $subTitle     = (string)trans('firefly.edit_object_group', ['title' => $objectGroup->title]);
-        $subTitleIcon = 'fa-pencil';
+        $subTitle     = (string) trans('firefly.edit_object_group', ['title' => $objectGroup->title]);
+        $subTitleIcon = 'bi-pencil';
 
-        if (true !== session('object-groups.edit.fromUpdate')) {
-            $this->rememberPreviousUrl('object-groups.edit.url');
-        }
-        session()->forget('object-groups.edit.fromUpdate');
-
-        return view('object-groups.edit', compact('subTitle', 'subTitleIcon', 'objectGroup'));
+        return view('object-groups.edit', ['subTitle' => $subTitle, 'subTitleIcon' => $subTitleIcon, 'objectGroup' => $objectGroup, 'from' => $this->requestFrom]);
     }
 
     /**
      * Update a piggy bank.
-     *
-     * @param  ObjectGroupFormRequest  $request
-     * @param  ObjectGroup  $objectGroup
-     *
-     * @return Application|RedirectResponse|Redirector
      */
-    public function update(ObjectGroupFormRequest $request, ObjectGroup $objectGroup)
+    public function update(ObjectGroupFormRequest $request, ObjectGroup $objectGroup): RedirectResponse
     {
         $data      = $request->getObjectGroupData();
         $piggyBank = $this->repository->update($objectGroup, $data);
 
-        session()->flash('success', (string)trans('firefly.updated_object_group', ['title' => $objectGroup->title]));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.updated_object_group', ['title' => $objectGroup->title]));
+        Preferences::mark();
 
-        $redirect = redirect($this->getPreviousUrl('object-groups.edit.url'));
-
-        if (1 === (int)$request->get('return_to_edit')) {
-            session()->put('object-groups.edit.fromUpdate', true);
-
-            $redirect = redirect(route('object-groups.edit', [$piggyBank->id]));
+        if (1 === (int) $request->input('return_to_edit')) {
+            return redirect(route('object-groups.edit', [$piggyBank->id]));
         }
 
-        return $redirect;
+        return redirect(route('index').$this->postFrom);
     }
 }

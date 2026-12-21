@@ -23,18 +23,17 @@ declare(strict_types=1);
 
 namespace FireflyIII\Generator\Report\Account;
 
+use Override;
+
 /**
  * Class MultiYearReportGenerator.
- *
- * @codeCoverageIgnore
  */
-class MultiYearReportGenerator extends MonthReportGenerator
+final class MultiYearReportGenerator extends MonthReportGenerator
 {
     /**
      * Returns the preferred period.
-     *
-     * @return string
      */
+    #[Override]
     protected function preferredPeriod(): string
     {
         return 'year';

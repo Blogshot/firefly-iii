@@ -1,4 +1,5 @@
 <?php
+
 /**
  * InterestingMessage.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,27 +25,28 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Middleware;
 
 use Closure;
+use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\Account;
 use FireflyIII\Models\Bill;
+use FireflyIII\Models\GroupMembership;
 use FireflyIII\Models\TransactionGroup;
 use FireflyIII\Models\TransactionJournal;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\Models\Webhook;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\User;
 use Illuminate\Http\Request;
-use Preferences;
 
 /**
  * Class InterestingMessage
  */
-class InterestingMessage
+final class InterestingMessage
 {
     /**
      * Flashes the user an interesting message if the URL parameters warrant it.
      *
-     * @param  Request  $request
-     * @param  Closure  $next
-     *
      * @return mixed
-     *
      */
     public function handle(Request $request, Closure $next)
     {
@@ -55,6 +57,10 @@ class InterestingMessage
         if ($this->groupMessage($request)) {
             Preferences::mark();
             $this->handleGroupMessage($request);
+        }
+        if ($this->userGroupMessage($request)) {
+            Preferences::mark();
+            $this->handleUserGroupMessage($request);
         }
         if ($this->accountMessage($request)) {
             Preferences::mark();
@@ -68,188 +74,253 @@ class InterestingMessage
             Preferences::mark();
             $this->handleWebhookMessage($request);
         }
+        if ($this->currencyMessage($request)) {
+            Preferences::mark();
+            $this->handleCurrencyMessage($request);
+        }
 
         return $next($request);
     }
 
-    /**
-     * @return bool
-     */
+    private function accountMessage(Request $request): bool
+    {
+        // get parameters from request.
+        $accountId = $request->input('account_id');
+        $message   = $request->input('message');
+
+        return null !== $accountId && null !== $message;
+    }
+
+    private function billMessage(Request $request): bool
+    {
+        // get parameters from request.
+        $billId  = $request->input('bill_id');
+        $message = $request->input('message');
+
+        return null !== $billId && null !== $message;
+    }
+
+    private function currencyMessage(Request $request): bool
+    {
+        // get parameters from request.
+        $code    = $request->input('code');
+        $message = $request->input('message');
+
+        return null !== $code && null !== $message;
+    }
+
+    private function groupMessage(Request $request): bool
+    {
+        // get parameters from request.
+        $transactionGroupId = $request->input('transaction_group_id');
+        $message            = $request->input('message');
+
+        return null !== $transactionGroupId && null !== $message;
+    }
+
+    private function handleAccountMessage(Request $request): void
+    {
+        // get parameters from request.
+        $accountId = $request->input('account_id');
+        $message   = $request->input('message');
+
+        /** @var User $user */
+        $user      = auth()->user();
+
+        /** @var null|Account $account */
+        $account   = $user->accounts()->withTrashed()->find($accountId);
+
+        if (null === $account) {
+            return;
+        }
+        if ('deleted' === $message) {
+            session()->flash('success', (string) trans('firefly.account_deleted', ['name' => $account->name]));
+        }
+        if ('created' === $message) {
+            session()->flash('success', (string) trans('firefly.stored_new_account', ['name' => $account->name]));
+        }
+        if ('updated' === $message) {
+            session()->flash('success', (string) trans('firefly.updated_account', ['name' => $account->name]));
+        }
+    }
+
+    private function handleBillMessage(Request $request): void
+    {
+        // get parameters from request.
+        $billId  = $request->input('bill_id');
+        $message = $request->input('message');
+
+        /** @var null|Bill $bill */
+        $bill    = auth()->user()->bills()->withTrashed()->find($billId);
+
+        if (null === $bill) {
+            return;
+        }
+        if ('deleted' === $message) {
+            session()->flash('success', (string) trans('firefly.deleted_bill', ['name' => $bill->name]));
+        }
+        if ('created' === $message) {
+            session()->flash('success', (string) trans('firefly.stored_new_bill', ['name' => $bill->name]));
+        }
+    }
+
+    private function handleCurrencyMessage(Request $request): void
+    {
+        // params:
+        // get parameters from request.
+        $code    = (string) $request->input('code');
+        $message = (string) $request->input('message');
+
+        try {
+            $currency = Amount::getTransactionCurrencyByCode($code);
+        } catch (FireflyException) {
+            return;
+        }
+
+        if ('enabled' === $message) {
+            session()->flash('success', (string) trans('firefly.currency_is_now_enabled', ['name' => $currency->name]));
+        }
+        if ('enable_failed' === $message) {
+            session()->flash('error', (string) trans('firefly.could_not_enable_currency', ['name' => $currency->name]));
+        }
+        if ('disabled' === $message) {
+            session()->flash('success', (string) trans('firefly.currency_is_now_disabled', ['name' => $currency->name]));
+        }
+        if ('disable_failed' === $message) {
+            session()->flash('error', (string) trans('firefly.could_not_disable_currency', ['name' => $currency->name]));
+        }
+        if ('default' === $message) {
+            session()->flash('success', (string) trans('firefly.new_default_currency', ['name' => $currency->name]));
+        }
+        if ('default_failed' === $message) {
+            session()->flash('error', (string) trans('firefly.default_currency_failed', ['name' => $currency->name]));
+        }
+    }
+
+    private function handleGroupMessage(Request $request): void
+    {
+        // get parameters from request.
+        $transactionGroupId = $request->input('transaction_group_id');
+        $message            = $request->input('message');
+
+        // send message about newly created transaction group.
+        /** @var null|TransactionGroup $group */
+        $group              = auth()
+            ->user()
+            ->transactionGroups()
+            ->with(['transactionJournals', 'transactionJournals.transactionType'])
+            ->find((int) $transactionGroupId)
+        ;
+
+        if (null === $group) {
+            return;
+        }
+
+        $count              = $group->transactionJournals->count();
+
+        /** @var null|TransactionJournal $journal */
+        $journal            = $group->transactionJournals->first();
+        if (null === $journal) {
+            return;
+        }
+        $title              = $count > 1 ? $group->title : $journal->description;
+        if ('created' === $message) {
+            session()->flash('success_url', route('transactions.show', [$transactionGroupId]));
+            session()->flash('success', (string) trans('firefly.stored_journal', ['description' => $title]));
+        }
+        if ('updated' === $message) {
+            $type = strtolower((string) $journal->transactionType->type);
+            session()->flash('success_url', route('transactions.show', [$transactionGroupId]));
+            session()->flash('success', (string) trans(sprintf('firefly.updated_%s', $type), ['description' => $title]));
+        }
+        if ('no_change' === $message) {
+            $type = strtolower((string) $journal->transactionType->type);
+            session()->flash('warning_url', route('transactions.show', [$transactionGroupId]));
+            session()->flash('warning', (string) trans(sprintf('firefly.no_changes_%s', $type), ['description' => $title]));
+        }
+    }
+
+    private function handleUserGroupMessage(Request $request): void
+    {
+        // get parameters from request.
+        $userGroupId = $request->input('user_group_id');
+        $message     = $request->input('message');
+
+        /** @var User $user */
+        $user        = auth()->user();
+
+        /** @var null|UserGroup $userGroup */
+        $userGroup   = UserGroup::find($userGroupId);
+        $valid       = false;
+        $memberships = $user->groupMemberships()->get();
+
+        /** @var GroupMembership $membership */
+        foreach ($memberships as $membership) {
+            if ($membership->userGroup->id === $userGroup->id) {
+                $valid = true;
+
+                break;
+            }
+        }
+        if (false === $valid) {
+            return;
+        }
+
+        if ('deleted' === $message) {
+            session()->flash('success', (string) trans('firefly.flash_administration_deleted', ['title' => $userGroup->title]));
+        }
+        if ('created' === $message) {
+            session()->flash('success', (string) trans('firefly.flash_administration_created', ['title' => $userGroup->title]));
+        }
+        if ('updated' === $message) {
+            session()->flash('success', (string) trans('firefly.flash_administration_updated', ['title' => $userGroup->title]));
+        }
+    }
+
+    private function handleWebhookMessage(Request $request): void
+    {
+        // get parameters from request.
+        $webhookId = $request->input('webhook_id');
+        $message   = $request->input('message');
+
+        /** @var null|Webhook $webhook */
+        $webhook   = auth()->user()->webhooks()->withTrashed()->find($webhookId);
+
+        if (null === $webhook) {
+            return;
+        }
+        if ('deleted' === $message) {
+            session()->flash('success', (string) trans('firefly.deleted_webhook', ['title' => $webhook->title]));
+        }
+        if ('updated' === $message) {
+            session()->flash('success', (string) trans('firefly.updated_webhook', ['title' => $webhook->title]));
+        }
+        if ('created' === $message) {
+            session()->flash('success', (string) trans('firefly.stored_new_webhook', ['title' => $webhook->title]));
+        }
+    }
+
     private function testing(): bool
     {
         // ignore middleware in test environment.
         return 'testing' === config('app.env') || !auth()->check();
     }
 
-    /**
-     * @param  Request  $request
-     *
-     * @return bool
-     */
-    private function groupMessage(Request $request): bool
+    private function userGroupMessage(Request $request): bool
     {
         // get parameters from request.
-        $transactionGroupId = $request->get('transaction_group_id');
-        $message            = $request->get('message');
+        $transactionGroupId = $request->input('user_group_id');
+        $message            = $request->input('message');
 
         return null !== $transactionGroupId && null !== $message;
     }
 
-    /**
-     * @param  Request  $request
-     */
-    private function handleGroupMessage(Request $request): void
-    {
-        // get parameters from request.
-        $transactionGroupId = $request->get('transaction_group_id');
-        $message            = $request->get('message');
-
-        // send message about newly created transaction group.
-        /** @var TransactionGroup $group */
-        $group = auth()->user()->transactionGroups()->with(['transactionJournals', 'transactionJournals.transactionType'])->find((int)$transactionGroupId);
-
-        if (null === $group) {
-            return;
-        }
-
-        $count = $group->transactionJournals->count();
-
-        /** @var TransactionJournal $journal */
-        $journal = $group->transactionJournals->first();
-        if (null === $journal) {
-            return;
-        }
-        $title = $count > 1 ? $group->title : $journal->description;
-        if ('created' === $message) {
-            session()->flash('success_url', route('transactions.show', [$transactionGroupId]));
-            session()->flash('success', (string)trans('firefly.stored_journal', ['description' => $title]));
-        }
-        if ('updated' === $message) {
-            $type = strtolower($journal->transactionType->type);
-            session()->flash('success_url', route('transactions.show', [$transactionGroupId]));
-            session()->flash('success', (string)trans(sprintf('firefly.updated_%s', $type), ['description' => $title]));
-        }
-        if ('no_change' === $message) {
-            $type = strtolower($journal->transactionType->type);
-            session()->flash('warning_url', route('transactions.show', [$transactionGroupId]));
-            session()->flash('warning', (string)trans(sprintf('firefly.no_changes_%s', $type), ['description' => $title]));
-        }
-    }
-
-    /**
-     * @param  Request  $request
-     *
-     * @return bool
-     */
-    private function accountMessage(Request $request): bool
-    {
-        // get parameters from request.
-        $accountId = $request->get('account_id');
-        $message   = $request->get('message');
-
-        return null !== $accountId && null !== $message;
-    }
-
-    /**
-     * @param  Request  $request
-     */
-    private function handleAccountMessage(Request $request): void
-    {
-        // get parameters from request.
-        $accountId = $request->get('account_id');
-        $message   = $request->get('message');
-
-        /** @var Account $account */
-        $account = auth()->user()->accounts()->withTrashed()->find($accountId);
-
-        if (null === $account) {
-            return;
-        }
-        if ('deleted' === $message) {
-            session()->flash('success', (string)trans('firefly.account_deleted', ['name' => $account->name]));
-        }
-        if ('created' === $message) {
-            session()->flash('success', (string)trans('firefly.stored_new_account', ['name' => $account->name]));
-        }
-        if ('updated' === $message) {
-            session()->flash('success', (string)trans('firefly.updated_account', ['name' => $account->name]));
-        }
-    }
-
-    /**
-     * @param  Request  $request
-     *
-     * @return bool
-     */
-    private function billMessage(Request $request): bool
-    {
-        // get parameters from request.
-        $billId  = $request->get('bill_id');
-        $message = $request->get('message');
-
-        return null !== $billId && null !== $message;
-    }
-
-    /**
-     * @param  Request  $request
-     */
-    private function handleBillMessage(Request $request): void
-    {
-        // get parameters from request.
-        $billId  = $request->get('bill_id');
-        $message = $request->get('message');
-
-        /** @var Bill $bill */
-        $bill = auth()->user()->bills()->withTrashed()->find($billId);
-
-        if (null === $bill) {
-            return;
-        }
-        if ('deleted' === $message) {
-            session()->flash('success', (string)trans('firefly.deleted_bill', ['name' => $bill->name]));
-        }
-        if ('created' === $message) {
-            session()->flash('success', (string)trans('firefly.stored_new_bill', ['name' => $bill->name]));
-        }
-    }
-
-    /**
-     * @param  Request  $request
-     *
-     * @return bool
-     */
     private function webhookMessage(Request $request): bool
     {
         // get parameters from request.
-        $billId  = $request->get('webhook_id');
-        $message = $request->get('message');
+        $webhookId = $request->input('webhook_id');
+        $message   = $request->input('message');
 
-        return null !== $billId && null !== $message;
-    }
-
-    /**
-     * @param  Request  $request
-     */
-    private function handleWebhookMessage(Request $request): void
-    {
-        // get parameters from request.
-        $webhookId = $request->get('webhook_id');
-        $message   = $request->get('message');
-
-        /** @var Webhook $webhook */
-        $webhook = auth()->user()->webhooks()->withTrashed()->find($webhookId);
-
-        if (null === $webhook) {
-            return;
-        }
-        if ('deleted' === $message) {
-            session()->flash('success', (string)trans('firefly.deleted_webhook', ['title' => $webhook->title]));
-        }
-        if ('updated' === $message) {
-            session()->flash('success', (string)trans('firefly.updated_webhook', ['title' => $webhook->title]));
-        }
-        if ('created' === $message) {
-            session()->flash('success', (string)trans('firefly.stored_new_webhook', ['title' => $webhook->title]));
-        }
+        return null !== $webhookId && null !== $message;
     }
 }

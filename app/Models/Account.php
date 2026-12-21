@@ -23,243 +23,171 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Carbon\Carbon;
-use Eloquent;
+use FireflyIII\Enums\AccountTypeEnum;
+use FireflyIII\Handlers\Observer\DeletedAccountObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * Class Account
+ * @property AccountType                      $accountType
+ * @property User                             $user
+ * @property UserGroup                        $userGroup
+ * @property int                              $id
+ * @property null|Carbon                      $created_at
+ * @property null|Carbon                      $updated_at
+ * @property null|Carbon                      $deleted_at
+ * @property int                              $user_id
+ * @property int                              $user_group_id
+ * @property int                              $account_type_id
+ * @property string                           $name
+ * @property string                           $virtual_balance
+ * @property null|string                      $iban
+ * @property bool                             $active
+ * @property bool                             $encrypted
+ * @property int                              $order
+ * @property null|string                      $native_virtual_balance
+ * @property int                              $account_id
+ * @property Collection<int, AccountMeta>     $accountMeta
+ * @property null|int                         $account_meta_count
+ * @property mixed                            $account_number
+ * @property Collection<int, Attachment>      $attachments
+ * @property null|int                         $attachments_count
+ * @property mixed                            $edit_name
+ * @property Collection<int, Location>        $locations
+ * @property null|int                         $locations_count
+ * @property Collection<int, Note>            $notes
+ * @property null|int                         $notes_count
+ * @property Collection<int, ObjectGroup>     $objectGroups
+ * @property null|int                         $object_groups_count
+ * @property Collection<int, PiggyBank>       $piggyBanks
+ * @property null|int                         $piggy_banks_count
+ * @property Collection<int, PeriodStatistic> $primaryPeriodStatistics
+ * @property null|int                         $primary_period_statistics_count
+ * @property Collection<int, Transaction>     $transactions
+ * @property null|int                         $transactions_count
  *
- * @property int $id
- * @property \Illuminate\Support\Carbon|null $created_at
- * @property \Illuminate\Support\Carbon|null $updated_at
- * @property \Illuminate\Support\Carbon|null $deleted_at
- * @property int $user_id
- * @property int $account_type_id
- * @property string $name
- * @property string|null $virtual_balance
- * @property string|null $iban
- * @property bool $active
- * @property bool $encrypted
- * @property int $order
- * @property-read Collection|AccountMeta[] $accountMeta
- * @property-read int|null $account_meta_count
- * @property AccountType $accountType
- * @property-read Collection|Attachment[] $attachments
- * @property-read int|null $attachments_count
- * @property-read string $account_number
- * @property-read string $edit_name
- * @property-read Collection|Location[] $locations
- * @property-read int|null $locations_count
- * @property-read Collection|Note[] $notes
- * @property-read int|null $notes_count
- * @property-read Collection|ObjectGroup[] $objectGroups
- * @property-read int|null $object_groups_count
- * @property-read Collection|PiggyBank[] $piggyBanks
- * @property-read int|null $piggy_banks_count
- * @property-read Collection|Transaction[] $transactions
- * @property-read int|null $transactions_count
- * @property-read User $user
- * @method static EloquentBuilder|Account accountTypeIn($types)
- * @method static EloquentBuilder|Account newModelQuery()
- * @method static EloquentBuilder|Account newQuery()
- * @method static Builder|Account onlyTrashed()
- * @method static EloquentBuilder|Account query()
- * @method static EloquentBuilder|Account whereAccountTypeId($value)
- * @method static EloquentBuilder|Account whereActive($value)
- * @method static EloquentBuilder|Account whereCreatedAt($value)
- * @method static EloquentBuilder|Account whereDeletedAt($value)
- * @method static EloquentBuilder|Account whereEncrypted($value)
- * @method static EloquentBuilder|Account whereIban($value)
- * @method static EloquentBuilder|Account whereId($value)
- * @method static EloquentBuilder|Account whereName($value)
- * @method static EloquentBuilder|Account whereOrder($value)
- * @method static EloquentBuilder|Account whereUpdatedAt($value)
- * @method static EloquentBuilder|Account whereUserId($value)
- * @method static EloquentBuilder|Account whereVirtualBalance($value)
- * @method static Builder|Account withTrashed()
- * @method static Builder|Account withoutTrashed()
- * @mixin Eloquent
- * @property Carbon $lastActivityDate
- * @property string $startBalance
- * @property string $endBalance
- * @property string $difference
- * @property string $interest
- * @property string $interestPeriod
- * @property string $accountTypeString
- * @property Location $location
- * @property string $liability_direction
- * @property string $current_debt
- * @property int|null $user_group_id
- * @method static EloquentBuilder|Account whereUserGroupId($value)
+ * @method static EloquentBuilder<static>|Account    accountTypeIn(array $types)
+ * @method static \Database\Factories\AccountFactory factory($count = null, $state = [])
+ * @method static EloquentBuilder<static>|Account    newModelQuery()
+ * @method static EloquentBuilder<static>|Account    newQuery()
+ * @method static EloquentBuilder<static>|Account    onlyTrashed()
+ * @method static EloquentBuilder<static>|Account    query()
+ * @method static EloquentBuilder<static>|Account    whereAccountTypeId($value)
+ * @method static EloquentBuilder<static>|Account    whereActive($value)
+ * @method static EloquentBuilder<static>|Account    whereCreatedAt($value)
+ * @method static EloquentBuilder<static>|Account    whereDeletedAt($value)
+ * @method static EloquentBuilder<static>|Account    whereEncrypted($value)
+ * @method static EloquentBuilder<static>|Account    whereIban($value)
+ * @method static EloquentBuilder<static>|Account    whereId($value)
+ * @method static EloquentBuilder<static>|Account    whereName($value)
+ * @method static EloquentBuilder<static>|Account    whereNativeVirtualBalance($value)
+ * @method static EloquentBuilder<static>|Account    whereOrder($value)
+ * @method static EloquentBuilder<static>|Account    whereUpdatedAt($value)
+ * @method static EloquentBuilder<static>|Account    whereUserGroupId($value)
+ * @method static EloquentBuilder<static>|Account    whereUserId($value)
+ * @method static EloquentBuilder<static>|Account    whereVirtualBalance($value)
+ * @method static EloquentBuilder<static>|Account    withTrashed(bool $withTrashed = true)
+ * @method static EloquentBuilder<static>|Account    withoutTrashed()
  */
-class Account extends Model
+#[ObservedBy([DeletedAccountObserver::class])]
+final class Account extends Model
 {
-    use SoftDeletes;
     use HasFactory;
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
+    use SoftDeletes;
 
-    /**
-     * The attributes that should be casted to native types.
-     *
-     * @var array
-     */
-    protected $casts
-        = [
-            'created_at' => 'datetime',
-            'updated_at' => 'datetime',
-            'user_id'    => 'integer',
-            'deleted_at' => 'datetime',
-            'active'     => 'boolean',
-            'encrypted'  => 'boolean',
-        ];
-    /** @var array Fields that can be filled */
-    protected $fillable = ['user_id', 'account_type_id', 'name', 'active', 'virtual_balance', 'iban'];
-    /** @var array Hidden from view */
-    protected $hidden             = ['encrypted'];
+    #[Override]
+    protected $fillable              = ['user_id', 'user_group_id', 'account_type_id', 'name', 'active', 'virtual_balance', 'iban', 'native_virtual_balance', 'order'];
+
+    #[Override]
+    protected $hidden                = ['encrypted'];
     private bool $joinedAccountTypes = false;
 
     /**
      * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @param  string  $value
-     *
-     * @return Account
-     * @throws NotFoundHttpException
+     * @throws AuthenticationException|NotFoundHttpException
      */
-    public static function routeBinder(string $value): Account
+    public static function routeBinder(self|string $value): self
     {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
         if (auth()->check()) {
-            $accountId = (int)$value;
+            $accountId = clamp((int) $value, 0, 2_147_483_646);
+
             /** @var User $user */
-            $user = auth()->user();
-            /** @var Account $account */
-            $account = $user->accounts()->with(['accountType'])->find($accountId);
+            $user      = auth()->user();
+
+            /** @var null|Account $account */
+            $account   = $user->accounts()->with(['accountType'])->find($accountId);
             if (null !== $account) {
                 return $account;
             }
+
+            throw new NotFoundHttpException();
         }
-        throw new NotFoundHttpException();
+
+        throw new AuthenticationException();
     }
 
-    /**
-     * @return BelongsTo
-     * @codeCoverageIgnore
-     */
-    public function user(): BelongsTo
+    public function accountId(): Attribute
     {
-        return $this->belongsTo(User::class);
+        return Attribute::make(get: static fn ($value): int => (int) $value);
     }
 
-    /**
-     * @return BelongsTo
-     * @codeCoverageIgnore
-     */
-    public function accountType(): BelongsTo
-    {
-        return $this->belongsTo(AccountType::class);
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return MorphMany
-     */
-    public function attachments(): MorphMany
-    {
-        return $this->morphMany(Attachment::class, 'attachable');
-    }
-
-    /**
-     * Get the account number.
-     *
-     * @return string
-     */
-    public function getAccountNumberAttribute(): string
-    {
-        /** @var AccountMeta $metaValue */
-        $metaValue = $this->accountMeta()
-                          ->where('name', 'account_number')
-                          ->first();
-
-        return $metaValue ? $metaValue->data : '';
-    }
-
-    /**
-     * @return HasMany
-     * @codeCoverageIgnore
-     */
     public function accountMeta(): HasMany
     {
         return $this->hasMany(AccountMeta::class);
     }
 
     /**
-     * @return string
-     * @codeCoverageIgnore
+     * Get the account number.
      */
-    public function getEditNameAttribute(): string
+    public function accountNumber(): Attribute
     {
-        $name = $this->name;
+        return Attribute::make(get: function () {
+            /** @var null|AccountMeta $metaValue */
+            $metaValue = $this->accountMeta()->where('name', 'account_number')->first();
 
-        if (AccountType::CASH === $this->accountType->type) {
-            return '';
-        }
+            return null !== $metaValue ? $metaValue->data : '';
+        });
+    }
 
-        return $name;
+    public function accountType(): BelongsTo
+    {
+        return $this->belongsTo(AccountType::class);
     }
 
     /**
-     * @codeCoverageIgnore
-     * @return MorphMany
+     * Get the user ID
      */
-    public function locations(): MorphMany
+    public function accountTypeId(): Attribute
     {
-        return $this->morphMany(Location::class, 'locatable');
+        return Attribute::make(get: static fn ($value): int => (int) $value);
     }
 
-    /**
-     * @codeCoverageIgnore
-     * Get all of the notes.
-     */
-    public function notes(): MorphMany
-    {
-        return $this->morphMany(Note::class, 'noteable');
-    }
-
-    /**
-     * Get all of the tags for the post.
-     */
-    public function objectGroups()
-    {
-        return $this->morphToMany(ObjectGroup::class, 'object_groupable');
-    }
-
-    /**
-     * @return HasMany
-     * @codeCoverageIgnore
-     */
-    public function piggyBanks(): HasMany
-    {
-        return $this->hasMany(PiggyBank::class);
-    }
-
-    /**
-     * @codeCoverageIgnore
-     *
-     * @param  EloquentBuilder  $query
-     * @param  array  $types
-     */
-    public function scopeAccountTypeIn(EloquentBuilder $query, array $types): void
+    #[Scope]
+    public function accountTypeIn(EloquentBuilder $query, array $types): void
     {
         if (false === $this->joinedAccountTypes) {
             $query->leftJoin('account_types', 'account_types.id', '=', 'accounts.account_type_id');
@@ -268,40 +196,109 @@ class Account extends Model
         $query->whereIn('account_types.type', $types);
     }
 
-    /**
-     * @codeCoverageIgnore
-     *
-     * @param  mixed  $value
-     *
-     * @codeCoverageIgnore
-     */
-    public function setVirtualBalanceAttribute($value): void
+    public function attachments(): MorphMany
     {
-        $value = (string)$value;
+        return $this->morphMany(Attachment::class, 'attachable');
+    }
+
+    #[Override]
+    public function casts(): array
+    {
+        return [
+            'created_at'             => 'datetime',
+            'updated_at'             => 'datetime',
+            'user_id'                => 'integer',
+            'user_group_id'          => 'integer',
+            'deleted_at'             => 'datetime',
+            'active'                 => 'boolean',
+            'encrypted'              => 'boolean',
+            'virtual_balance'        => 'string',
+            'native_virtual_balance' => 'string',
+        ];
+    }
+
+    public function editName(): Attribute
+    {
+        return Attribute::make(get: function () {
+            $name = $this->name;
+            if (AccountTypeEnum::CASH->value === $this->accountType->type) {
+                return '';
+            }
+
+            return $name;
+        });
+    }
+
+    public function iban(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): ?string => null === $value ? null : trim(str_replace(' ', '', (string) $value)));
+    }
+
+    public function locations(): MorphMany
+    {
+        return $this->morphMany(Location::class, 'locatable');
+    }
+
+    /**
+     * Get all the notes.
+     */
+    public function notes(): MorphMany
+    {
+        return $this->morphMany(Note::class, 'noteable');
+    }
+
+    /**
+     * Get all the tags for the post.
+     */
+    public function objectGroups(): MorphToMany
+    {
+        return $this->morphToMany(ObjectGroup::class, 'object_groupable');
+    }
+
+    public function order(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function piggyBanks(): BelongsToMany
+    {
+        return $this->belongsToMany(PiggyBank::class);
+    }
+
+    public function primaryPeriodStatistics(): MorphMany
+    {
+        return $this->morphMany(PeriodStatistic::class, 'primary_statable');
+    }
+
+    public function setVirtualBalanceAttribute(mixed $value): void
+    {
+        $value                               = (string) $value;
         if ('' === $value) {
             $value = null;
         }
         $this->attributes['virtual_balance'] = $value;
     }
 
-    /**
-     * @return HasMany
-     * @codeCoverageIgnore
-     */
     public function transactions(): HasMany
     {
         return $this->hasMany(Transaction::class);
     }
 
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function userGroup(): BelongsTo
+    {
+        return $this->belongsTo(UserGroup::class);
+    }
+
     /**
      * Get the virtual balance
-     *
-     * @return Attribute
      */
-    protected function virtualBalance(): Attribute
+    public function virtualBalance(): Attribute
     {
-        return Attribute::make(
-            get: fn ($value) => (string) $value,
-        );
+        return Attribute::make(get: static fn ($value): string => (string) $value);
     }
 }

@@ -24,52 +24,43 @@ declare(strict_types=1);
 
 namespace FireflyIII\Rules;
 
-use FireflyIII\Models\TransactionType;
+use Closure;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Validation\AccountValidator;
-use Illuminate\Contracts\Validation\Rule;
-use Log;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class IsTransferAccount
  */
-class IsTransferAccount implements Rule
+final class IsTransferAccount implements ValidationRule
 {
     /**
-     * Get the validation error message.
-     *
-     * @return string
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function message(): string
-    {
-        return (string)trans('validation.not_transfer_account');
-    }
-
-    /**
-     * Determine if the validation rule passes.
-     *
-     * @param  string  $attribute
-     * @param  mixed  $value
-     *
-     * @return bool
-     */
-    public function passes($attribute, $value): bool
+    #[Override]
+    public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         Log::debug(sprintf('Now in %s(%s)', __METHOD__, $value));
+
         /** @var AccountValidator $validator */
-        $validator = app(AccountValidator::class);
-        $validator->setTransactionType(TransactionType::TRANSFER);
+        $validator    = app(AccountValidator::class);
+        $validator->setTransactionType(TransactionTypeEnum::TRANSFER->value);
         $validator->setUser(auth()->user());
 
-        $validAccount = $validator->validateSource(['name' => (string)$value,]);
+        $validAccount = $validator->validateSource(['name' => (string) $value]);
         if (true === $validAccount) {
             Log::debug('Found account based on name. Return true.');
 
             // found by name, use repos to return.
-            return true;
+            return;
         }
-        $validAccount = $validator->validateSource(['id' => (int)$value,]);
-        Log::debug(sprintf('Search by id (%d), result is %s.', (int)$value, var_export($validAccount, true)));
+        $validAccount = $validator->validateSource(['id' => (int) $value]);
+        Log::debug(sprintf('Search by id (%d), result is %s.', (int) $value, var_export($validAccount, true)));
 
-        return false !== $validAccount;
+        if (false === $validAccount) {
+            $fail('validation.not_transfer_account')->translate();
+        }
     }
 }

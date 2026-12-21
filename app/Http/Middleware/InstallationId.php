@@ -1,4 +1,5 @@
 <?php
+
 /**
  * InstallationId.php
  * Copyright (c) 2020 james@firefly-iii.org
@@ -28,22 +29,18 @@ use FireflyIII\Support\System\GeneratesInstallationId;
 use Illuminate\Http\Request;
 
 /**
- *
  * Class InstallationId
  */
-class InstallationId
+final class InstallationId
 {
     use GeneratesInstallationId;
 
     /**
      * Handle an incoming request.
      *
-     * @param  Request  $request
-     * @param  Closure  $next
+     * @param Request $request
      *
      * @return mixed
-     *
-     *
      */
     public function handle($request, Closure $next)
     {

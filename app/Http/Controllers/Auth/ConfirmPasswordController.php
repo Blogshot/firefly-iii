@@ -32,18 +32,18 @@ use Illuminate\Foundation\Auth\ConfirmsPasswords;
 /**
  * Class ConfirmPasswordController
  */
-class ConfirmPasswordController extends Controller
+final class ConfirmPasswordController extends Controller
 {
     /*
-    |--------------------------------------------------------------------------
-    | Confirm Password Controller
-    |--------------------------------------------------------------------------
-    |
-    | This controller is responsible for handling password confirmations and
-    | uses a simple trait to include the behavior. You're free to explore
-    | this trait and override any functions that require customization.
-    |
-    */
+     |--------------------------------------------------------------------------
+     | Confirm Password Controller
+     |--------------------------------------------------------------------------
+     |
+     | This controller is responsible for handling password confirmations and
+     | uses a simple trait to include the behavior. You're free to explore
+     | this trait and override any functions that require customization.
+     |
+     */
 
     use ConfirmsPasswords;
 
@@ -64,10 +64,7 @@ class ConfirmPasswordController extends Controller
         parent::__construct();
         $this->middleware('auth');
 
-        $loginProvider = config('firefly.login_provider');
-        $authGuard     = config('firefly.authentication_guard');
-
-        if ('eloquent' !== $loginProvider || 'web' !== $authGuard) {
+        if ('web' !== config('firefly.authentication_guard')) {
             throw new FireflyException('Using external identity provider. Cannot continue.');
         }
     }

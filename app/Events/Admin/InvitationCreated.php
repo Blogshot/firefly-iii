@@ -32,21 +32,16 @@ use Illuminate\Queue\SerializesModels;
 /**
  * Class InvitationCreated
  */
-class InvitationCreated extends Event
+final class InvitationCreated extends Event
 {
     use SerializesModels;
-
-    public InvitedUser $invitee;
 
     public TransactionGroup $transactionGroup;
 
     /**
      * Create a new event instance.
-     *
-     * @param  InvitedUser  $invitee
      */
-    public function __construct(InvitedUser $invitee)
-    {
-        $this->invitee = $invitee;
-    }
+    public function __construct(
+        public InvitedUser $invitee,
+    ) {}
 }

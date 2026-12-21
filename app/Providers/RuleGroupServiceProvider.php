@@ -27,36 +27,32 @@ use FireflyIII\Repositories\RuleGroup\RuleGroupRepository;
 use FireflyIII\Repositories\RuleGroup\RuleGroupRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class RuleGroupServiceProvider.
  */
-class RuleGroupServiceProvider extends ServiceProvider
+final class RuleGroupServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
-        $this->app->bind(
-            RuleGroupRepositoryInterface::class,
-            function (Application $app) {
-                /** @var RuleGroupRepository $repository */
-                $repository = app(RuleGroupRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+        $this->app->bind(static function (Application $app): RuleGroupRepositoryInterface {
+            /** @var RuleGroupRepository $repository */
+            $repository = app(RuleGroupRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 }

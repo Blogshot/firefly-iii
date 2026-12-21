@@ -1,4 +1,5 @@
 <?php
+
 /**
  * FormSupport.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,10 +25,9 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Form;
 
 use Carbon\Carbon;
-use Carbon\Exceptions\InvalidDateException;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\MessageBag;
-use Log;
 use Throwable;
 
 /**
@@ -35,24 +35,54 @@ use Throwable;
  */
 trait FormSupport
 {
-    /**
-     * @param  string  $name
-     * @param  array|null  $list
-     * @param  mixed  $selected
-     * @param  array|null  $options
-     *
-     * @return string
-     */
-    public function select(string $name, array $list = null, $selected = null, array $options = null): string
+    public function multiSelect(string $name, ?array $list = null, mixed $selected = null, ?array $options = null): string
     {
-        $list     = $list ?? [];
+        $list ??= [];
+        $label    = $this->label($name, $options);
+        $options  = $this->expandOptionArray($name, $label, $options);
+        $classes  = $this->getHolderClasses($name);
+        $selected = $this->fillFieldValue($name, $selected);
+
+        unset($options['autocomplete'], $options['placeholder']);
+
+        try {
+            $html = view('form.multi-select', [
+                'classes'  => $classes,
+                'name'     => $name,
+                'label'    => $label,
+                'selected' => $selected,
+                'options'  => $options,
+                'list'     => $list,
+            ])->render();
+        } catch (Throwable $e) {
+            Log::debug(sprintf('Could not render multi-select(): %s', $e->getMessage()));
+            $html = 'Could not render multi-select.';
+        }
+
+        return $html;
+    }
+
+    /**
+     * @param mixed $selected
+     */
+    public function select(string $name, ?array $list = null, $selected = null, ?array $options = null): string
+    {
+        $list ??= [];
         $label    = $this->label($name, $options);
         $options  = $this->expandOptionArray($name, $label, $options);
         $classes  = $this->getHolderClasses($name);
         $selected = $this->fillFieldValue($name, $selected);
         unset($options['autocomplete'], $options['placeholder']);
+
         try {
-            $html = view('form.select', compact('classes', 'name', 'label', 'selected', 'options', 'list'))->render();
+            $html = view('form.select', [
+                'classes'  => $classes,
+                'name'     => $name,
+                'label'    => $label,
+                'selected' => $selected,
+                'options'  => $options,
+                'list'     => $list,
+            ])->render();
         } catch (Throwable $e) {
             Log::debug(sprintf('Could not render select(): %s', $e->getMessage()));
             $html = 'Could not render select.';
@@ -62,63 +92,22 @@ trait FormSupport
     }
 
     /**
-     * @param  string  $name
-     * @param  array|null  $options
-     *
-     * @return string
+     * @param mixed $label
      */
-    protected function label(string $name, array $options = null): string
+    protected function expandOptionArray(string $name, $label, ?array $options = null): array
     {
-        $options = $options ?? [];
-        if (array_key_exists('label', $options)) {
-            return $options['label'];
-        }
-        $name = str_replace('[]', '', $name);
-
-        return (string)trans('form.'.$name);
-    }
-
-    /**
-     * @param  string  $name
-     * @param  mixed  $label
-     * @param  array|null  $options
-     *
-     * @return array
-     */
-    protected function expandOptionArray(string $name, $label, array $options = null): array
-    {
-        $options                 = $options ?? [];
+        $options ??= [];
         $name                    = str_replace('[]', '', $name);
         $options['class']        = 'form-control';
         $options['id']           = 'ffInput_'.$name;
         $options['autocomplete'] = 'off';
-        $options['placeholder']  = ucfirst($label);
+        $options['placeholder']  = ucfirst((string) $label);
 
         return $options;
     }
 
     /**
-     * @param  string  $name
-     *
-     * @return string
-     */
-    protected function getHolderClasses(string $name): string
-    {
-        // Get errors from session:
-        /** @var MessageBag $errors */
-        $errors  = session('errors');
-        $classes = 'form-group';
-
-        if (null !== $errors && $errors->has($name)) {
-            $classes = 'form-group has-error has-feedback';
-        }
-
-        return $classes;
-    }
-
-    /**
-     * @param  string  $name
-     * @param  mixed|null  $value
+     * @param null|mixed $value
      *
      * @return mixed
      */
@@ -134,33 +123,56 @@ trait FormSupport
         }
 
         if ($value instanceof Carbon) {
-            $value = $value->format('Y-m-d');
+            return $value->format('Y-m-d');
         }
 
         return $value;
     }
 
-    /**
-     * @return AccountRepositoryInterface
-     */
     protected function getAccountRepository(): AccountRepositoryInterface
     {
         return app(AccountRepositoryInterface::class);
     }
 
-    /**
-     * @return Carbon
-     */
     protected function getDate(): Carbon
     {
-        /** @var Carbon $date */
-        $date = null;
-        try {
-            $date = today(config('app.timezone'));
-        } catch (InvalidDateException $e) {
-            Log::error($e->getMessage());
+        return today(config('app.timezone'));
+    }
+
+    protected function getErrorClassesForCheckbox(string $name): string
+    {
+        // Get errors from session:
+        /** @var null|MessageBag $errors */
+        $errors = session('errors');
+
+        if (null !== $errors && $errors->has($name)) {
+            return 'form-check-input is-invalid';
         }
 
-        return $date;
+        return 'form-check-input';
+    }
+
+    protected function getHolderClasses(string $name): string
+    {
+        // Get errors from session:
+        /** @var null|MessageBag $errors */
+        $errors = session('errors');
+
+        if (null !== $errors && $errors->has($name)) {
+            return 'has-error has-feedback';
+        }
+
+        return 'has-error has-feedback';
+    }
+
+    protected function label(string $name, ?array $options = null): string
+    {
+        $options ??= [];
+        if (array_key_exists('label', $options)) {
+            return $options['label'];
+        }
+        $name = str_replace('[]', '', $name);
+
+        return (string) trans('form.'.$name);
     }
 }

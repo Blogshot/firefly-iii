@@ -29,104 +29,87 @@ use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Models\TransactionJournalLink;
 use FireflyIII\Repositories\Journal\JournalRepositoryInterface;
 use FireflyIII\Repositories\LinkType\LinkTypeRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\Facades\Steam;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Log;
 
 /**
  * Class LinkController.
  */
-class LinkController extends Controller
+final class LinkController extends Controller
 {
-    private JournalRepositoryInterface  $journalRepository;
+    private JournalRepositoryInterface $journalRepository;
     private LinkTypeRepositoryInterface $repository;
 
     /**
      * LinkController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
         // some useful repositories:
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.transactions'));
-                app('view')->share('mainTitleIcon', 'fa-exchange');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.transactions'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                $this->journalRepository = app(JournalRepositoryInterface::class);
-                $this->repository        = app(LinkTypeRepositoryInterface::class);
+            $this->journalRepository = app(JournalRepositoryInterface::class);
+            $this->repository        = app(LinkTypeRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Delete a link.
      *
-     * @param  TransactionJournalLink  $link
-     *
      * @return Factory|View
      */
-    public function delete(TransactionJournalLink $link)
+    public function delete(TransactionJournalLink $link): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitleIcon = 'fa-link';
-        $subTitle     = (string)trans('breadcrumbs.delete_journal_link');
-        $this->rememberPreviousUrl('journal_links.delete.url');
+        $subTitleIcon = 'bi-link';
+        $subTitle     = (string) trans('breadcrumbs.delete_journal_link');
 
-        return view('transactions.links.delete', compact('link', 'subTitle', 'subTitleIcon'));
+        return view('transactions.links.delete', ['link' => $link, 'subTitle' => $subTitle, 'subTitleIcon' => $subTitleIcon, 'from' => $this->requestFrom]);
     }
 
     /**
      * Actually destroy it.
-     *
-     * @param  TransactionJournalLink  $link
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function destroy(TransactionJournalLink $link)
+    public function destroy(TransactionJournalLink $link): RedirectResponse
     {
         $this->repository->destroyLink($link);
 
-        session()->flash('success', (string)trans('firefly.deleted_link'));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.deleted_link'));
+        Preferences::mark();
 
-        return redirect((string)session('journal_links.delete.url'));
+        return redirect((string) session('journal_links.delete.url'));
     }
 
     /**
-     * @param  TransactionJournal  $journal
-     *
      * @return Factory|View
      */
-    public function modal(TransactionJournal $journal)
+    public function modal(TransactionJournal $journal): Factory|\Illuminate\Contracts\View\View
     {
         $linkTypes = $this->repository->get();
 
-        return view('transactions.links.modal', compact('journal', 'linkTypes'));
+        return view('transactions.links.modal', ['journal' => $journal, 'linkTypes' => $linkTypes]);
     }
 
     /**
      * Store a new link.
-     *
-     * @param  JournalLinkRequest  $request
-     * @param  TransactionJournal  $journal
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function store(JournalLinkRequest $request, TransactionJournal $journal)
+    public function store(JournalLinkRequest $request, TransactionJournal $journal): RedirectResponse
     {
-        $linkInfo = $request->getLinkInfo();
+        $linkInfo      = $request->getLinkInfo();
 
         Log::debug('We are here (store)');
-        $other = $this->journalRepository->find($linkInfo['transaction_journal_id']);
-        if (null === $other) {
-            session()->flash('error', (string)trans('firefly.invalid_link_selection'));
+        $other         = $this->journalRepository->find($linkInfo['transaction_journal_id']);
+        if (!$other instanceof TransactionJournal) {
+            session()->flash('error', (string) trans('firefly.invalid_link_selection'));
 
             return redirect(route('transactions.show', [$journal->transaction_group_id]));
         }
@@ -134,34 +117,31 @@ class LinkController extends Controller
         $alreadyLinked = $this->repository->findLink($journal, $other);
 
         if ($other->id === $journal->id) {
-            session()->flash('error', (string)trans('firefly.journals_link_to_self'));
+            session()->flash('error', (string) trans('firefly.journals_link_to_self'));
 
             return redirect(route('transactions.show', [$journal->transaction_group_id]));
         }
 
         if ($alreadyLinked) {
-            session()->flash('error', (string)trans('firefly.journals_error_linked'));
+            session()->flash('error', (string) trans('firefly.journals_error_linked'));
 
             return redirect(route('transactions.show', [$journal->transaction_group_id]));
         }
         Log::debug(sprintf('Journal is %d, opposing is %d', $journal->id, $other->id));
         $this->repository->storeLink($linkInfo, $other, $journal);
-        session()->flash('success', (string)trans('firefly.journals_linked'));
+        session()->flash('success', (string) trans('firefly.journals_linked'));
 
         return redirect(route('transactions.show', [$journal->transaction_group_id]));
     }
 
     /**
      * Switch link from A <> B to B <> A.
-     *
-     * @param  Request  $request
-     * @return RedirectResponse|Redirector
      */
-    public function switchLink(Request $request)
+    public function switchLink(Request $request): RedirectResponse
     {
-        $linkId = (int)$request->get('id');
+        $linkId = (int) $request->input('id');
         $this->repository->switchLinkById($linkId);
 
-        return redirect(app('steam')->getSafePreviousUrl());
+        return redirect(Steam::getSafePreviousUrl());
     }
 }

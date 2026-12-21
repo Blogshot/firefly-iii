@@ -27,6 +27,7 @@ namespace FireflyIII\Http\Controllers\ObjectGroup;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\ObjectGroup;
 use FireflyIII\Repositories\ObjectGroup\ObjectGroupRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -34,62 +35,48 @@ use Illuminate\Http\RedirectResponse;
 /**
  * Class DeleteController
  */
-class DeleteController extends Controller
+final class DeleteController extends Controller
 {
     private ObjectGroupRepositoryInterface $repository;
 
     /**
      * PiggyBankController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('mainTitleIcon', 'fa-envelope-o');
-                app('view')->share('title', (string)trans('firefly.object_groups_page_title'));
+        $this->middleware(function ($request, $next) {
+            app('view')->share('mainTitleIcon', 'bi-envelope');
+            app('view')->share('title', (string) trans('firefly.object_groups_page_title'));
 
-                $this->repository = app(ObjectGroupRepositoryInterface::class);
+            $this->repository = app(ObjectGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Delete a piggy bank.
-     *
-     * @param  ObjectGroup  $objectGroup
-     *
-     * @return Factory|View
      */
-    public function delete(ObjectGroup $objectGroup)
+    public function delete(ObjectGroup $objectGroup): Factory|View
     {
-        $subTitle   = (string)trans('firefly.delete_object_group', ['title' => $objectGroup->title]);
+        // TODO also count other objects.
+        $subTitle   = (string) trans('firefly.delete_object_group', ['title' => $objectGroup->title]);
         $piggyBanks = $objectGroup->piggyBanks()->count();
 
-        // put previous url in session
-        $this->rememberPreviousUrl('object-groups.delete.url');
-
-        return view('object-groups.delete', compact('objectGroup', 'subTitle', 'piggyBanks'));
+        return view('object-groups.delete', ['objectGroup' => $objectGroup, 'subTitle' => $subTitle, 'piggyBanks' => $piggyBanks, 'from' => $this->requestFrom]);
     }
 
     /**
      * Destroy the piggy bank.
-     *
-     * @param  ObjectGroup  $objectGroup
-     *
-     * @return RedirectResponse
      */
     public function destroy(ObjectGroup $objectGroup): RedirectResponse
     {
-        session()->flash('success', (string)trans('firefly.deleted_object_group', ['title' => $objectGroup->title]));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.deleted_object_group', ['title' => $objectGroup->title]));
+        Preferences::mark();
         $this->repository->destroy($objectGroup);
 
-        return redirect($this->getPreviousUrl('object-groups.delete.url'));
+        return redirect(route('index').$this->postFrom);
     }
 }

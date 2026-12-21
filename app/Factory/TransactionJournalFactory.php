@@ -26,15 +26,19 @@ namespace FireflyIII\Factory;
 
 use Carbon\Carbon;
 use Exception;
+use FireflyIII\Enums\AccountTypeEnum;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Exceptions\DuplicateTransactionException;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\Account;
-use FireflyIII\Models\Preference;
+use FireflyIII\Models\Bill;
+use FireflyIII\Models\Location;
+use FireflyIII\Models\PiggyBank;
 use FireflyIII\Models\Transaction;
 use FireflyIII\Models\TransactionCurrency;
 use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Models\TransactionJournalMeta;
-use FireflyIII\Models\TransactionType;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Bill\BillRepositoryInterface;
 use FireflyIII\Repositories\Budget\BudgetRepositoryInterface;
@@ -44,40 +48,45 @@ use FireflyIII\Repositories\PiggyBank\PiggyBankRepositoryInterface;
 use FireflyIII\Repositories\TransactionType\TransactionTypeRepositoryInterface;
 use FireflyIII\Services\Internal\Destroy\JournalDestroyService;
 use FireflyIII\Services\Internal\Support\JournalServiceTrait;
+use FireflyIII\Support\Facades\Amount;
+use FireflyIII\Support\Facades\AppConfiguration;
 use FireflyIII\Support\NullArrayObject;
 use FireflyIII\User;
 use FireflyIII\Validation\AccountValidator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use JsonException;
-use Log;
+
+use function Safe\json_encode;
 
 /**
  * Class TransactionJournalFactory
+ *
+ * @SuppressWarnings("PHPMD.CouplingBetweenObjects")
  */
-class TransactionJournalFactory
+final class TransactionJournalFactory
 {
     use JournalServiceTrait;
 
-    private AccountRepositoryInterface         $accountRepository;
-    private AccountValidator                   $accountValidator;
-    private BillRepositoryInterface            $billRepository;
-    private CurrencyRepositoryInterface        $currencyRepository;
-    private bool                               $errorOnHash;
-    private array                              $fields;
-    private PiggyBankEventFactory              $piggyEventFactory;
-    private PiggyBankRepositoryInterface       $piggyRepository;
+    private AccountRepositoryInterface $accountRepository;
+    private AccountValidator $accountValidator;
+    private BillRepositoryInterface $billRepository;
+    private CurrencyRepositoryInterface $currencyRepository;
+    private bool $errorOnHash = false;
+    private array $fields;
+    private PiggyBankEventFactory $piggyEventFactory;
+    private PiggyBankRepositoryInterface $piggyRepository;
     private TransactionTypeRepositoryInterface $typeRepository;
-    private User                               $user;
+    private User $user;
+    private UserGroup $userGroup;
 
     /**
      * Constructor.
      *
      * @throws Exception
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
-        $this->errorOnHash        = false;
         $this->fields             = config('firefly.journal_meta_fields');
         $this->currencyRepository = app(CurrencyRepositoryInterface::class);
         $this->typeRepository     = app(TransactionTypeRepositoryInterface::class);
@@ -94,82 +103,142 @@ class TransactionJournalFactory
     /**
      * Store a new (set of) transaction journals.
      *
-     * @param  array  $data
-     *
-     * @return Collection
      * @throws DuplicateTransactionException
      * @throws FireflyException
-     * @throws JsonException
      */
     public function create(array $data): Collection
     {
         Log::debug('Now in TransactionJournalFactory::create()');
-        // convert to special object.
-        $dataObject = new NullArrayObject($data);
-
-        Log::debug('Start of TransactionJournalFactory::create()');
-        $collection   = new Collection();
-        $transactions = $dataObject['transactions'] ?? [];
+        $collection      = new Collection();
+        $transactions    = $data['transactions'] ?? [];
         if (0 === count($transactions)) {
             Log::error('There are no transactions in the array, the TransactionJournalFactory cannot continue.');
 
             return new Collection();
         }
+        $batchSubmission = $data['batch_submission'] ?? false;
+
         try {
             /** @var array $row */
             foreach ($transactions as $index => $row) {
+                $row['batch_submission'] = $batchSubmission;
                 Log::debug(sprintf('Now creating journal %d/%d', $index + 1, count($transactions)));
-                $journal = $this->createJournal(new NullArrayObject($row));
-                if (null !== $journal) {
+                $journal                 = $this->createJournal(new NullArrayObject($row));
+                if ($journal instanceof TransactionJournal) {
                     $collection->push($journal);
                 }
-                if (null === $journal) {
+                if (!$journal instanceof TransactionJournal) {
                     Log::error('The createJournal() method returned NULL. This may indicate an error.');
                 }
             }
         } catch (DuplicateTransactionException $e) {
-            app('log')->warning('TransactionJournalFactory::create() caught a duplicate journal in createJournal()');
+            Log::warning('TransactionJournalFactory::create() caught a duplicate journal in createJournal()');
             Log::error($e->getMessage());
             Log::error($e->getTraceAsString());
             $this->forceDeleteOnError($collection);
+
             throw new DuplicateTransactionException($e->getMessage(), 0, $e);
         } catch (FireflyException $e) {
-            app('log')->warning('TransactionJournalFactory::create() caught an exception.');
+            Log::warning('TransactionJournalFactory::create() caught an exception.');
             Log::error($e->getMessage());
             Log::error($e->getTraceAsString());
             $this->forceDeleteOnError($collection);
+
             throw new FireflyException($e->getMessage(), 0, $e);
         }
 
         return $collection;
     }
 
+    public function setErrorOnHash(bool $errorOnHash): void
+    {
+        $this->errorOnHash = $errorOnHash;
+        if ($errorOnHash) {
+            Log::info('Will trigger duplication alert for this journal.');
+        }
+    }
+
     /**
-     * @param  NullArrayObject  $row
+     * Set the user.
+     */
+    public function setUser(User $user): void
+    {
+        $this->user      = $user;
+        $this->userGroup = $user->userGroup;
+        $this->currencyRepository->setUser($this->user);
+        $this->tagFactory->setUser($user);
+        $this->billRepository->setUser($this->user);
+        $this->budgetRepository->setUser($this->user);
+        $this->categoryRepository->setUser($this->user);
+        $this->piggyRepository->setUser($this->user);
+        $this->accountRepository->setUser($this->user);
+    }
+
+    public function setUserGroup(UserGroup $userGroup): void
+    {
+        $this->userGroup = $userGroup;
+        $this->currencyRepository->setUserGroup($userGroup);
+        $this->tagFactory->setUserGroup($userGroup);
+        $this->billRepository->setUserGroup($userGroup);
+        $this->budgetRepository->setUserGroup($userGroup);
+        $this->categoryRepository->setUserGroup($userGroup);
+        $this->piggyRepository->setUserGroup($userGroup);
+        $this->accountRepository->setUserGroup($userGroup);
+    }
+
+    /**
+     * Set foreign currency to NULL if it's the same as the normal currency:
+     */
+    private function compareCurrencies(?TransactionCurrency $currency, ?TransactionCurrency $foreignCurrency): ?TransactionCurrency
+    {
+        Log::debug(sprintf('Now in compareCurrencies("%s", "%s")', $currency?->code, $foreignCurrency?->code));
+        if (!$currency instanceof TransactionCurrency) {
+            return null;
+        }
+        if ($foreignCurrency instanceof TransactionCurrency && $foreignCurrency->id === $currency->id) {
+            return null;
+        }
+
+        return $foreignCurrency;
+    }
+
+    /**
+     * TODO typeOverrule: the account validator may have another opinion on the transaction type. not sure what to do
+     * with this.
      *
-     * @return TransactionJournal|null
      * @throws DuplicateTransactionException
      * @throws FireflyException
-     * @throws JsonException
+     *
+     * @SuppressWarnings("PHPMD.ExcessiveMethodLength")
      */
     private function createJournal(NullArrayObject $row): ?TransactionJournal
     {
+        Log::debug('Now in TransactionJournalFactory::createJournal()');
         $row['import_hash_v2'] = $this->hashArray($row);
 
         $this->errorIfDuplicate($row['import_hash_v2']);
 
-        /** Some basic fields */
-        $type            = $this->typeRepository->findTransactionType(null, $row['type']);
-        $carbon          = $row['date'] ?? today(config('app.timezone'));
-        $order           = $row['order'] ?? 0;
-        $currency        = $this->currencyRepository->findCurrency((int)$row['currency_id'], $row['currency_code']);
-        $foreignCurrency = $this->currencyRepository->findCurrencyNull($row['foreign_currency_id'], $row['foreign_currency_code']);
-        $bill            = $this->billRepository->findBill((int)$row['bill_id'], $row['bill_name']);
-        $billId          = TransactionType::WITHDRAWAL === $type->type && null !== $bill ? $bill->id : null;
-        $description     = (string)$row['description'];
+        // Some basic fields
+        $type                  = $this->typeRepository->findTransactionType(null, $row['type']);
+        $carbon                = $row['date'] ?? today(config('app.timezone'));
+        $order                 = $row['order'] ?? 0;
 
-        /** Manipulate basic fields */
+        Log::debug('Find currency or return default.');
+        $currency              = $this->currencyRepository->findCurrency((int) $row['currency_id'], $row['currency_code']);
+        Log::debug('Find foreign currency or return NULL.');
+
+        $foreignCurrency       = $this->currencyRepository->findCurrencyNull($row['foreign_currency_id'], $row['foreign_currency_code']);
+        $bill                  = $this->billRepository->findBill((int) $row['bill_id'], $row['bill_name']);
+        $billId                = TransactionTypeEnum::WITHDRAWAL->value === $type->type && $bill instanceof Bill ? $bill->id : null;
+        $description           = (string) $row['description'];
+
+        // Manipulate basic fields
         $carbon->setTimezone(config('app.timezone'));
+
+        // 2024-11-19, overrule timezone with UTC and store it as UTC.
+        if (true === AppConfiguration::get('utc', false)->data) {
+            $carbon->setTimezone('UTC');
+        }
 
         try {
             // validate source and destination using a new Validator.
@@ -181,11 +250,8 @@ class TransactionJournalFactory
             return null;
         }
 
-        // typeOverrule: the account validator may have another opinion on the transaction type.
-        // not sure what to do with this.
-
         /** create or get source and destination accounts  */
-        $sourceInfo = [
+        $sourceInfo            = [
             'id'          => $row['source_id'],
             'name'        => $row['source_name'],
             'iban'        => $row['source_iban'],
@@ -194,7 +260,7 @@ class TransactionJournalFactory
             'currency_id' => $currency->id,
         ];
 
-        $destInfo = [
+        $destInfo              = [
             'id'          => $row['destination_id'],
             'name'        => $row['destination_name'],
             'iban'        => $row['destination_iban'],
@@ -204,130 +270,125 @@ class TransactionJournalFactory
         ];
         Log::debug('Source info:', $sourceInfo);
         Log::debug('Destination info:', $destInfo);
-        Log::debug('Now calling getAccount for the source.');
-        $sourceAccount = $this->getAccount($type->type, 'source', $sourceInfo);
-        Log::debug('Now calling getAccount for the destination.');
-        $destinationAccount = $this->getAccount($type->type, 'destination', $destInfo);
+        $destinationAccount    = null;
+        $sourceAccount         = null;
+        if (TransactionTypeEnum::DEPOSIT->value === $type->type) {
+            Log::debug('Transaction type is deposit, start with destination first.');
+            $destinationAccount = $this->getAccount($type->type, 'destination', $destInfo);
+            $sourceAccount      = $this->getAccount($type->type, 'source', $sourceInfo, $destinationAccount);
+        }
+        if (TransactionTypeEnum::DEPOSIT->value !== $type->type) {
+            Log::debug('Transaction type is not deposit, start with source first.');
+            $sourceAccount      = $this->getAccount($type->type, 'source', $sourceInfo);
+            $destinationAccount = $this->getAccount($type->type, 'destination', $destInfo, $sourceAccount);
+        }
+
         Log::debug('Done with getAccount(2x)');
 
+        // there is a safety catch here. If either account is NULL, they will be replaced with the cash account.
+        if (!$destinationAccount instanceof Account) {
+            Log::warning('Destination account is NULL, will replace with cash account.');
+            $destinationAccount = $this->accountRepository->getCashAccount();
+        }
+
         // this is the moment for a reconciliation sanity check (again).
-        if (TransactionType::RECONCILIATION === $type->type) {
+        if (TransactionTypeEnum::RECONCILIATION->value === $type->type) {
             [$sourceAccount, $destinationAccount] = $this->reconciliationSanityCheck($sourceAccount, $destinationAccount);
         }
 
-        $currency        = $this->getCurrencyByAccount($type->type, $currency, $sourceAccount, $destinationAccount);
-        $foreignCurrency = $this->compareCurrencies($currency, $foreignCurrency);
-        $foreignCurrency = $this->getForeignByAccount($type->type, $foreignCurrency, $destinationAccount);
-        $description     = $this->getDescription($description);
+        $currency              = $this->getCurrencyByAccount($type->type, $currency, $sourceAccount, $destinationAccount);
+        $foreignCurrency       = $this->compareCurrencies($currency, $foreignCurrency);
+        $foreignCurrency       = $this->getForeignByAccount($type->type, $foreignCurrency, $destinationAccount);
+        $description           = $this->getDescription($description);
 
+        Log::debug(sprintf('Currency is #%d "%s", foreign currency is #%d "%s"', $currency->id, $currency->code, $foreignCurrency?->id, $foreignCurrency?->code));
         Log::debug(sprintf('Date: %s (%s)', $carbon->toW3cString(), $carbon->getTimezone()->getName()));
 
         /** Create a basic journal. */
-        $journal = TransactionJournal::create(
-            [
-                'user_id'                 => $this->user->id,
-                'transaction_type_id'     => $type->id,
-                'bill_id'                 => $billId,
-                'transaction_currency_id' => $currency->id,
-                'description'             => substr($description, 0, 1000),
-                'date'                    => $carbon->format('Y-m-d H:i:s'),
-                'order'                   => $order,
-                'tag_count'               => 0,
-                'completed'               => 0,
-            ]
-        );
+        $journal               = TransactionJournal::create([
+            'user_id'                 => $this->user->id,
+            'user_group_id'           => $this->userGroup->id,
+            'transaction_type_id'     => $type->id,
+            'bill_id'                 => $billId,
+            'transaction_currency_id' => $currency->id,
+            'description'             => substr($description, 0, 1000),
+            'date'                    => $carbon,
+            'date_tz'                 => $carbon->format('e'),
+            'order'                   => $order,
+            'tag_count'               => 0,
+            'completed'               => is_bool($row['batch_submission']) && !$row['batch_submission'],
+        ]);
         Log::debug(sprintf('Created new journal #%d: "%s"', $journal->id, $journal->description));
 
         /** Create two transactions. */
-        $transactionFactory = app(TransactionFactory::class);
-        $transactionFactory->setUser($this->user);
+        $transactionFactory    = app(TransactionFactory::class);
         $transactionFactory->setJournal($journal);
         $transactionFactory->setAccount($sourceAccount);
         $transactionFactory->setCurrency($currency);
+        $transactionFactory->setAccountInformation($sourceInfo);
         $transactionFactory->setForeignCurrency($foreignCurrency);
         $transactionFactory->setReconciled($row['reconciled'] ?? false);
+
         try {
-            $negative = $transactionFactory->createNegative((string)$row['amount'], (string)$row['foreign_amount']);
+            $negative = $transactionFactory->createNegative((string) $row['amount'], (string) $row['foreign_amount']);
         } catch (FireflyException $e) {
-            Log::error('Exception creating negative transaction.');
-            Log::error($e->getMessage());
-            Log::error($e->getTraceAsString());
-            $this->forceDeleteOnError(new Collection([$journal]));
+            Log::error(sprintf('Exception creating negative transaction: %s', $e->getMessage()));
+            $this->forceDeleteOnError(new Collection()->push($journal));
+
             throw new FireflyException($e->getMessage(), 0, $e);
         }
 
-        // and the destination one:
         /** @var TransactionFactory $transactionFactory */
-        $transactionFactory = app(TransactionFactory::class);
-        $transactionFactory->setUser($this->user);
+        $transactionFactory    = app(TransactionFactory::class);
         $transactionFactory->setJournal($journal);
         $transactionFactory->setAccount($destinationAccount);
+        $transactionFactory->setAccountInformation($destInfo);
         $transactionFactory->setCurrency($currency);
         $transactionFactory->setForeignCurrency($foreignCurrency);
         $transactionFactory->setReconciled($row['reconciled'] ?? false);
+
+        // if the foreign currency is set and is different, and the transaction type is a transfer,
+        // Firefly III will save the foreign currency information in such a way that both
+        // asset accounts can look at the "amount" and "transaction_currency_id" column and
+        // see the currency they expect to see.
+        $amount                = (string) $row['amount'];
+        $foreignAmount         = (string) $row['foreign_amount'];
+        if ($foreignCurrency instanceof TransactionCurrency && $foreignCurrency->id !== $currency->id && (TransactionTypeEnum::TRANSFER->value === $type->type || $this->isBetweenAssetAndLiability($sourceAccount, $destinationAccount))) {
+            $transactionFactory->setCurrency($foreignCurrency);
+            $transactionFactory->setForeignCurrency($currency);
+            $amount        = (string) $row['foreign_amount'];
+            $foreignAmount = (string) $row['amount'];
+            Log::debug('Swap primary/foreign amounts in transfer for new save method.');
+        }
+
         try {
-            $transactionFactory->createPositive((string)$row['amount'], (string)$row['foreign_amount']);
+            $transactionFactory->createPositive($amount, $foreignAmount);
         } catch (FireflyException $e) {
-            Log::error('Exception creating positive transaction.');
-            Log::error($e->getMessage());
-            Log::error($e->getTraceAsString());
-            app('log')->warning('Delete negative transaction.');
+            Log::error(sprintf('Exception creating positive transaction: %s', $e->getMessage()));
             $this->forceTrDelete($negative);
-            $this->forceDeleteOnError(new Collection([$journal]));
+            $this->forceDeleteOnError(new Collection()->push($journal));
+
             throw new FireflyException($e->getMessage(), 0, $e);
         }
-        // verify that journal has two transactions. Otherwise, delete and cancel.
-        $journal->completed = true;
+        // Log::debug(sprintf('Is part of a batch submission? %s', var_export($row['batch_submission'], true)));
         $journal->save();
-
-        /** Link all other data to the journal. */
-
-        /** Link budget */
         $this->storeBudget($journal, $row);
-
-        /** Link category */
         $this->storeCategory($journal, $row);
-
-        /** Set notes */
         $this->storeNotes($journal, $row['notes']);
-
-        /** Set piggy bank */
         $this->storePiggyEvent($journal, $row);
-
-        /** Set tags */
         $this->storeTags($journal, $row['tags']);
-
-        /** set all meta fields */
         $this->storeMetaFields($journal, $row);
+        $this->storeLocation($journal, $row);
 
         return $journal;
     }
 
     /**
-     * @param  NullArrayObject  $row
-     *
-     * @return string
-     * @throws JsonException
-     */
-    private function hashArray(NullArrayObject $row): string
-    {
-        $dataRow = $row->getArrayCopy();
-
-        unset($dataRow['import_hash_v2'], $dataRow['original_source']);
-        $json = json_encode($dataRow, JSON_THROW_ON_ERROR);
-        $hash = hash('sha256', $json);
-        Log::debug(sprintf('The hash is: %s', $hash), $dataRow);
-
-        return $hash;
-    }
-
-    /**
      * If this transaction already exists, throw an error.
-     *
-     * @param  string  $hash
      *
      * @throws DuplicateTransactionException
      * @throws JsonException
+     * @throws \Safe\Exceptions\JsonException
      */
     private function errorIfDuplicate(string $hash): void
     {
@@ -336,210 +397,36 @@ class TransactionJournalFactory
             return;
         }
         Log::debug('Will verify duplicate!');
-        /** @var TransactionJournalMeta|null $result */
-        $result = TransactionJournalMeta::withTrashed()
-                                        ->where('data', json_encode($hash, JSON_THROW_ON_ERROR))
-                                        ->with(['transactionJournal', 'transactionJournal.transactionGroup'])
-                                        ->first();
+
+        /** @var null|TransactionJournalMeta $result */
+        $result = TransactionJournalMeta::query()
+            ->withTrashed()
+            ->leftJoin('transaction_journals', 'transaction_journals.id', '=', 'journal_meta.transaction_journal_id')
+            ->whereNotNull('transaction_journals.id')
+            ->where('transaction_journals.user_id', $this->user->id)
+            ->where('data', json_encode($hash, JSON_THROW_ON_ERROR))
+            ->with(['transactionJournal', 'transactionJournal.transactionGroup'])
+            ->first(['journal_meta.*'])
+        ;
         if (null !== $result) {
-            app('log')->warning(sprintf('Found a duplicate in errorIfDuplicate because hash %s is not unique!', $hash));
+            Log::warning(sprintf('Found a duplicate in errorIfDuplicate because hash %s is not unique!', $hash));
             $journal = $result->transactionJournal()->withTrashed()->first();
             $group   = $journal?->transactionGroup()->withTrashed()->first();
-            $groupId = $group?->id;
-            if (null === $group) {
-                $groupId = 0;
-            }
+            $groupId = (int) $group?->id;
+
             throw new DuplicateTransactionException(sprintf('Duplicate of transaction #%d.', $groupId));
         }
     }
 
     /**
-     * @param  NullArrayObject  $data
-     *
-     * @throws FireflyException
-     */
-    private function validateAccounts(NullArrayObject $data): void
-    {
-        Log::debug(sprintf('Now in %s', __METHOD__));
-        $transactionType = $data['type'] ?? 'invalid';
-        $this->accountValidator->setUser($this->user);
-        $this->accountValidator->setTransactionType($transactionType);
-
-        // validate source account.
-        $array       = [
-            'id'     => $data['source_id'] ? (int)$data['source_id'] : null,
-            'name'   => $data['source_name'] ? (string)$data['source_name'] : null,
-            'iban'   => $data['source_iban'] ? (string)$data['source_iban'] : null,
-            'number' => $data['source_number'] ? (string)$data['source_number'] : null,
-        ];
-        $validSource = $this->accountValidator->validateSource($array);
-
-        // do something with result:
-        if (false === $validSource) {
-            throw new FireflyException(sprintf('Source: %s', $this->accountValidator->sourceError));
-        }
-        Log::debug('Source seems valid.');
-
-        // validate destination account
-        $array = [
-            'id'     => $data['destination_id'] ? (int)$data['destination_id'] : null,
-            'name'   => $data['destination_name'] ? (string)$data['destination_name'] : null,
-            'iban'   => $data['destination_iban'] ? (string)$data['destination_iban'] : null,
-            'number' => $data['destination_number'] ? (string)$data['destination_number'] : null,
-        ];
-
-        $validDestination = $this->accountValidator->validateDestination($array);
-        // do something with result:
-        if (false === $validDestination) {
-            throw new FireflyException(sprintf('Destination: %s', $this->accountValidator->destError));
-        }
-    }
-
-    /**
-     * Set the user.
-     *
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-        $this->currencyRepository->setUser($this->user);
-        $this->tagFactory->setUser($user);
-        $this->billRepository->setUser($this->user);
-        $this->budgetRepository->setUser($this->user);
-        $this->categoryRepository->setUser($this->user);
-        $this->piggyRepository->setUser($this->user);
-        $this->accountRepository->setUser($this->user);
-    }
-
-    /**
-     * @param  Account|null  $sourceAccount
-     * @param  Account|null  $destinationAccount
-     * @return array
-     */
-    private function reconciliationSanityCheck(?Account $sourceAccount, ?Account $destinationAccount): array
-    {
-        Log::debug(sprintf('Now in %s', __METHOD__));
-        if (null !== $sourceAccount && null !== $destinationAccount) {
-            Log::debug('Both accounts exist, simply return them.');
-            return [$sourceAccount, $destinationAccount];
-        }
-        if (null !== $sourceAccount && null === $destinationAccount) {
-            Log::debug('Destination account is NULL, source account is not.');
-            $account = $this->accountRepository->getReconciliation($sourceAccount);
-            Log::debug(sprintf('Will return account #%d ("%s") of type "%s"', $account->id, $account->name, $account->accountType->type));
-            return [$sourceAccount, $account];
-        }
-
-        if (null === $sourceAccount && null !== $destinationAccount) {
-            Log::debug('Source account is NULL, destination account is not.');
-            $account = $this->accountRepository->getReconciliation($destinationAccount);
-            Log::debug(sprintf('Will return account #%d ("%s") of type "%s"', $account->id, $account->name, $account->accountType->type));
-            return [$account, $destinationAccount];
-        }
-        Log::debug('Unused fallback');
-        return [$sourceAccount, $destinationAccount];
-    }
-
-    /**
-     * @param  string  $type
-     * @param  TransactionCurrency|null  $currency
-     * @param  Account  $source
-     * @param  Account  $destination
-     *
-     * @return TransactionCurrency
-     */
-    private function getCurrencyByAccount(string $type, ?TransactionCurrency $currency, Account $source, Account $destination): TransactionCurrency
-    {
-        Log::debug('Now ingetCurrencyByAccount()');
-
-        return match ($type) {
-            default => $this->getCurrency($currency, $source),
-            TransactionType::DEPOSIT => $this->getCurrency($currency, $destination),
-        };
-    }
-
-    /**
-     * @param  TransactionCurrency|null  $currency
-     * @param  Account  $account
-     *
-     * @return TransactionCurrency
-     * @throws FireflyException
-     * @throws JsonException
-     */
-    private function getCurrency(?TransactionCurrency $currency, Account $account): TransactionCurrency
-    {
-        Log::debug('Now in getCurrency()');
-        /** @var Preference|null $preference */
-        $preference = $this->accountRepository->getAccountCurrency($account);
-        if (null === $preference && null === $currency) {
-            // return user's default:
-            return app('amount')->getDefaultCurrencyByUser($this->user);
-        }
-        $result = ($preference ?? $currency) ?? app('amount')->getSystemCurrency();
-        Log::debug(sprintf('Currency is now #%d (%s) because of account #%d (%s)', $result->id, $result->code, $account->id, $account->name));
-
-        return $result;
-    }
-
-    /**
-     * Set foreign currency to NULL if it's the same as the normal currency:
-     *
-     * @param  TransactionCurrency|null  $currency
-     * @param  TransactionCurrency|null  $foreignCurrency
-     *
-     * @return TransactionCurrency|null
-     */
-    private function compareCurrencies(?TransactionCurrency $currency, ?TransactionCurrency $foreignCurrency): ?TransactionCurrency
-    {
-        if (null === $currency) {
-            return null;
-        }
-        if (null !== $foreignCurrency && $foreignCurrency->id === $currency->id) {
-            return null;
-        }
-
-        return $foreignCurrency;
-    }
-
-    /**
-     * @param  string  $type
-     * @param  TransactionCurrency|null  $foreignCurrency
-     * @param  Account  $destination
-     *
-     * @return TransactionCurrency|null
-     */
-    private function getForeignByAccount(string $type, ?TransactionCurrency $foreignCurrency, Account $destination): ?TransactionCurrency
-    {
-        if (TransactionType::TRANSFER === $type) {
-            return $this->getCurrency($foreignCurrency, $destination);
-        }
-
-        return $foreignCurrency;
-    }
-
-    /**
-     * @param  string  $description
-     *
-     * @return string
-     */
-    private function getDescription(string $description): string
-    {
-        $description = '' === $description ? '(empty description)' : $description;
-
-        return substr($description, 0, 255);
-    }
-
-    /**
      * Force the deletion of an entire set of transaction journals and their meta object in case of
      * an error creating a group.
-     *
-     * @param  Collection  $collection
      */
     private function forceDeleteOnError(Collection $collection): void
     {
         Log::debug(sprintf('forceDeleteOnError on collection size %d item(s)', $collection->count()));
         $service = app(JournalDestroyService::class);
+
         /** @var TransactionJournal $journal */
         foreach ($collection as $journal) {
             Log::debug(sprintf('forceDeleteOnError on journal #%d', $journal->id));
@@ -547,64 +434,144 @@ class TransactionJournalFactory
         }
     }
 
-    /**
-     * @param  Transaction  $transaction
-     */
     private function forceTrDelete(Transaction $transaction): void
     {
         $transaction->delete();
     }
 
-    /**
-     * Link a piggy bank to this journal.
-     *
-     * @param  TransactionJournal  $journal
-     * @param  NullArrayObject  $data
-     */
-    private function storePiggyEvent(TransactionJournal $journal, NullArrayObject $data): void
+    private function getCurrency(?TransactionCurrency $currency, Account $account): TransactionCurrency
     {
-        Log::debug('Will now store piggy event.');
-        if (!$journal->isTransfer()) {
-            Log::debug('Journal is not a transfer, do nothing.');
+        Log::debug(sprintf('Now in getCurrency(#%d, "%s")', $currency?->id, $account->name));
 
-            return;
+        /** @var null|TransactionCurrency $preference */
+        $preference = $this->accountRepository->getAccountCurrency($account);
+        if (null === $preference && !$currency instanceof TransactionCurrency) {
+            // return user's default:
+            return Amount::getPrimaryCurrencyByUserGroup($this->user->userGroup);
         }
+        $result     = $preference ?? $currency;
+        Log::debug(sprintf('Currency is now #%d (%s) because of account #%d (%s)', $result->id, $result->code, $account->id, $account->name));
 
-        $piggyBank = $this->piggyRepository->findPiggyBank((int)$data['piggy_bank_id'], $data['piggy_bank_name']);
-
-        if (null !== $piggyBank) {
-            $this->piggyEventFactory->create($journal, $piggyBank);
-            Log::debug('Create piggy event.');
-
-            return;
-        }
-        Log::debug('Create no piggy event');
+        return $result;
     }
 
     /**
-     * @param  TransactionJournal  $journal
-     * @param  NullArrayObject  $transaction
+     * @throws FireflyException
      */
-    private function storeMetaFields(TransactionJournal $journal, NullArrayObject $transaction): void
+    private function getCurrencyByAccount(string $type, ?TransactionCurrency $currency, Account $source, Account $destination): TransactionCurrency
     {
-        foreach ($this->fields as $field) {
-            $this->storeMeta($journal, $transaction, $field);
+        Log::debug('Now in getCurrencyByAccount()');
+
+        /*
+         * Deze functie moet bij een transactie van liability naar asset wel degelijk de currency
+         * van de liability teruggeven en niet die van de destination. Fix voor #10265
+         */
+        if ($this->isBetweenAssetAndLiability($source, $destination) && TransactionTypeEnum::DEPOSIT->value === $type) {
+            return $this->getCurrency($currency, $source);
         }
+
+        return match ($type) {
+            default                             => $this->getCurrency($currency, $source),
+            TransactionTypeEnum::DEPOSIT->value => $this->getCurrency($currency, $destination),
+        };
+    }
+
+    private function getDescription(string $description): string
+    {
+        $description = '' === $description ? '(empty description)' : $description;
+
+        return substr($description, 0, 1024);
     }
 
     /**
-     * @param  TransactionJournal  $journal
-     * @param  NullArrayObject  $data
-     * @param  string  $field
+     * @throws FireflyException
      */
-    protected function storeMeta(TransactionJournal $journal, NullArrayObject $data, string $field): void
+    private function getForeignByAccount(string $type, ?TransactionCurrency $foreignCurrency, Account $destination): ?TransactionCurrency
     {
-        $set = [
-            'journal' => $journal,
-            'name'    => $field,
-            'data'    => (string)($data[$field] ?? ''),
-        ];
-        if ($data[$field] instanceof Carbon) {
+        Log::debug(sprintf('Now in getForeignByAccount("%s", #%d, "%s")', $type, $foreignCurrency?->id, $destination->name));
+        if (TransactionTypeEnum::TRANSFER->value === $type) {
+            return $this->getCurrency($foreignCurrency, $destination);
+        }
+
+        return $foreignCurrency;
+    }
+
+    private function hashArray(NullArrayObject $row): string
+    {
+        unset($row['import_hash_v2'], $row['original_source'], $row['batch_submission']);
+
+        try {
+            $json = json_encode($row, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            Log::error(sprintf('Could not encode dataRow: %s', $e->getMessage()));
+            $json = microtime();
+        }
+        $hash = hash('sha256', $json);
+        Log::debug(sprintf('The hash is: %s', $hash), $row->getArrayCopy());
+
+        return $hash;
+    }
+
+    private function isBetweenAssetAndLiability(Account $source, Account $destination): bool
+    {
+        $sourceTypes = [AccountTypeEnum::LOAN->value, AccountTypeEnum::DEBT->value, AccountTypeEnum::MORTGAGE->value];
+
+        // source is liability, destination is asset
+        if (in_array($source->accountType->type, $sourceTypes, true) && AccountTypeEnum::ASSET->value === $destination->accountType->type) {
+            Log::debug('Source is a liability account, destination is an asset account, return TRUE.');
+
+            return true;
+        }
+        // source is asset, destination is liability
+        if (in_array($destination->accountType->type, $sourceTypes, true) && AccountTypeEnum::ASSET->value === $source->accountType->type) {
+            Log::debug('Destination is a liability account, source is an asset account, return TRUE.');
+
+            return true;
+        }
+        Log::debug('Not between asset and liability, return FALSE');
+
+        return false;
+    }
+
+    private function reconciliationSanityCheck(?Account $sourceAccount, ?Account $destinationAccount): array
+    {
+        Log::debug(sprintf('Now in %s', __METHOD__));
+        if ($sourceAccount instanceof Account && $destinationAccount instanceof Account) {
+            Log::debug('Both accounts exist, simply return them.');
+
+            return [$sourceAccount, $destinationAccount];
+        }
+        if (!$destinationAccount instanceof Account) {
+            Log::debug('Destination account is NULL, source account is not.');
+            $account = $this->accountRepository->getReconciliation($sourceAccount);
+            Log::debug(sprintf('Will return account #%d ("%s") of type "%s"', $account->id, $account->name, $account->accountType->type));
+
+            return [$sourceAccount, $account];
+        }
+
+        Log::debug('Source account is NULL, destination account is not.');
+        $account = $this->accountRepository->getReconciliation($destinationAccount);
+        Log::debug(sprintf('Will return account #%d ("%s") of type "%s"', $account->id, $account->name, $account->accountType->type));
+
+        return [$account, $destinationAccount];
+    }
+
+    private function storeLocation(TransactionJournal $journal, NullArrayObject $data): void
+    {
+        if (!in_array(null, [$data['longitude'], $data['latitude'], $data['zoom_level']], true)) {
+            $location             = new Location();
+            $location->longitude  = $data['longitude'];
+            $location->latitude   = $data['latitude'];
+            $location->zoom_level = $data['zoom_level'];
+            $location->locatable()->associate($journal);
+            $location->save();
+        }
+    }
+
+    private function storeMeta(TransactionJournal $journal, array $data, string $field): void
+    {
+        $set     = ['journal' => $journal, 'name' => $field, 'data' => (string) ($data[$field] ?? '')];
+        if (array_key_exists($field, $data) && $data[$field] instanceof Carbon) {
             $data[$field]->setTimezone(config('app.timezone'));
             Log::debug(sprintf('%s Date: %s (%s)', $field, $data[$field], $data[$field]->timezone->getName()));
             $set['data'] = $data[$field]->format('Y-m-d H:i:s');
@@ -617,14 +584,68 @@ class TransactionJournalFactory
         $factory->updateOrCreate($set);
     }
 
-    /**
-     * @param  bool  $errorOnHash
-     */
-    public function setErrorOnHash(bool $errorOnHash): void
+    private function storeMetaFields(TransactionJournal $journal, NullArrayObject $transaction): void
     {
-        $this->errorOnHash = $errorOnHash;
-        if (true === $errorOnHash) {
-            Log::info('Will trigger duplication alert for this journal.');
+        foreach ($this->fields as $field) {
+            $this->storeMeta($journal, $transaction->getArrayCopy(), $field);
+        }
+    }
+
+    /**
+     * Link a piggy bank to this journal.
+     */
+    private function storePiggyEvent(TransactionJournal $journal, NullArrayObject $data): void
+    {
+        Log::debug('Will now store piggy event.');
+
+        $piggyBank = $this->piggyRepository->findPiggyBank((int) $data['piggy_bank_id'], $data['piggy_bank_name']);
+
+        if ($piggyBank instanceof PiggyBank) {
+            $this->piggyEventFactory->create($journal, $piggyBank);
+            Log::debug('Create piggy event.');
+
+            return;
+        }
+        Log::debug('Create no piggy event');
+    }
+
+    /**
+     * @throws FireflyException
+     */
+    private function validateAccounts(NullArrayObject $data): void
+    {
+        Log::debug(sprintf('Now in %s', __METHOD__));
+        $transactionType  = $data['type'] ?? 'invalid';
+        $this->accountValidator->setUser($this->user);
+        $this->accountValidator->setTransactionType($transactionType);
+
+        // validate source account.
+        $array            = [
+            'id'     => null !== $data['source_id'] ? (int) $data['source_id'] : null,
+            'name'   => null !== $data['source_name'] ? (string) $data['source_name'] : null,
+            'iban'   => null !== $data['source_iban'] ? (string) $data['source_iban'] : null,
+            'number' => null !== $data['source_number'] ? (string) $data['source_number'] : null,
+        ];
+        $validSource      = $this->accountValidator->validateSource($array);
+
+        // do something with result:
+        if (false === $validSource) {
+            throw new FireflyException(sprintf('Source: %s', $this->accountValidator->sourceError));
+        }
+        Log::debug('Source seems valid.');
+
+        // validate destination account
+        $array            = [
+            'id'     => null !== $data['destination_id'] ? (int) $data['destination_id'] : null,
+            'name'   => null !== $data['destination_name'] ? (string) $data['destination_name'] : null,
+            'iban'   => null !== $data['destination_iban'] ? (string) $data['destination_iban'] : null,
+            'number' => null !== $data['destination_number'] ? (string) $data['destination_number'] : null,
+        ];
+
+        $validDestination = $this->accountValidator->validateDestination($array);
+        // do something with result:
+        if (false === $validDestination) {
+            throw new FireflyException(sprintf('Destination: %s', $this->accountValidator->destError));
         }
     }
 }

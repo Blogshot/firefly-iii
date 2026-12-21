@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CategoryUpdateRequest.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -30,24 +31,25 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * Class UpdateRequest
- *
- * @codeCoverageIgnore
  */
-class UpdateRequest extends FormRequest
+final class UpdateRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
         $fields = [
-            'name'  => ['name', 'convertString'],
-            'notes' => ['notes', 'stringWithNewlines'],
+            'name'               => ['name', 'convertString'],
+            'color'              => ['color', 'convertString'],
+            'notes'              => ['notes', 'stringWithNewlines'],
+            'object_group_id'    => ['object_group_id', 'convertInteger'],
+            'object_group_title' => ['object_group_title', 'convertString'],
         ];
 
         return $this->getAllData($fields);
@@ -55,8 +57,6 @@ class UpdateRequest extends FormRequest
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
@@ -64,7 +64,11 @@ class UpdateRequest extends FormRequest
         $category = $this->route()->parameter('category');
 
         return [
-            'name' => sprintf('between:1,100|uniqueObjectForUser:categories,name,%d', $category->id),
+            'name'               => sprintf('min:1|max:100|uniqueObjectForUser:categories,name,%d', $category->id),
+            'notes'              => ['nullable', 'string', 'max:65535'],
+            'color'              => ['nullable', 'string', 'max:6', 'regex:/^[0-9a-fA-F]{6}$/'],
+            'object_group_id'    => ['numeric', 'belongsToUser:object_groups,id'],
+            'object_group_title' => ['min:0', 'max:255'],
         ];
     }
 }

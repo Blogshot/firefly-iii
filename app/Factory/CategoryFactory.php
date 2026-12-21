@@ -27,26 +27,28 @@ use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\Category;
 use FireflyIII\User;
 use Illuminate\Database\QueryException;
-use Log;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Class CategoryFactory
  */
-class CategoryFactory
+final class CategoryFactory
 {
     private User $user;
 
+    public function findByName(string $name): ?Category
+    {
+        /** @var null|Category */
+        return $this->user->categories()->where('name', $name)->first();
+    }
+
     /**
-     * @param  int|null  $categoryId
-     * @param  null|string  $categoryName
-     *
-     * @return Category|null
      * @throws FireflyException
      */
-    public function findOrCreate(?int $categoryId, ?string $categoryName): ?Category
+    public function findOrCreate(?int $categoryId, ?string $categoryName, ?string $color = null): ?Category
     {
-        $categoryId   = (int)$categoryId;
-        $categoryName = (string)$categoryName;
+        $categoryId   = (int) $categoryId;
+        $categoryName = (string) $categoryName;
 
         Log::debug(sprintf('Going to find category with ID %d and name "%s"', $categoryId, $categoryName));
 
@@ -55,7 +57,7 @@ class CategoryFactory
         }
         // first by ID:
         if ($categoryId > 0) {
-            /** @var Category $category */
+            /** @var null|Category $category */
             $category = $this->user->categories()->find($categoryId);
             if (null !== $category) {
                 return $category;
@@ -64,18 +66,21 @@ class CategoryFactory
 
         if ('' !== $categoryName) {
             $category = $this->findByName($categoryName);
-            if (null !== $category) {
+            if ($category instanceof Category) {
                 return $category;
             }
+
             try {
-                return Category::create(
-                    [
-                        'user_id' => $this->user->id,
-                        'name'    => $categoryName,
-                    ]
-                );
+                return Category::create([
+                    'user_id'       => $this->user->id,
+                    'user_group_id' => $this->user->user_group_id,
+                    'name'          => $categoryName,
+                    'color'         => $color,
+                ]);
             } catch (QueryException $e) {
                 Log::error($e->getMessage());
+                Log::error($e->getTraceAsString());
+
                 throw new FireflyException('400003: Could not store new category.', 0, $e);
             }
         }
@@ -83,19 +88,6 @@ class CategoryFactory
         return null;
     }
 
-    /**
-     * @param  string  $name
-     *
-     * @return Category|null
-     */
-    public function findByName(string $name): ?Category
-    {
-        return $this->user->categories()->where('name', $name)->first();
-    }
-
-    /**
-     * @param  User  $user
-     */
     public function setUser(User $user): void
     {
         $this->user = $user;

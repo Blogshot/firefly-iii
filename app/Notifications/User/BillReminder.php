@@ -25,95 +25,96 @@ declare(strict_types=1);
 namespace FireflyIII\Notifications\User;
 
 use FireflyIII\Models\Bill;
+use FireflyIII\Notifications\ReturnsAvailableChannels;
+use FireflyIII\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Messages\SlackMessage;
 use Illuminate\Notifications\Notification;
+use NotificationChannels\Pushover\PushoverMessage;
 
 /**
  * Class BillReminder
  */
-class BillReminder extends Notification
+final class BillReminder extends Notification
 {
     use Queueable;
 
-    private Bill   $bill;
-    private int    $diff;
-    private string $field;
+    public function __construct(
+        private Bill $bill,
+        private string $field,
+        private int $diff,
+    ) {}
 
     /**
-     * Create a new notification instance.
-     *
-     * @return void
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function __construct(Bill $bill, string $field, int $diff)
+    public function toArray(User $notifiable): array
     {
-        $this->bill  = $bill;
-        $this->field = $field;
-        $this->diff  = $diff;
+        return [];
     }
 
     /**
-     * Get the array representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return array
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toArray($notifiable)
+    public function toMail(User $notifiable): MailMessage
     {
-        return [
-            //
-        ];
-    }
-
-    /**
-     * Get the mail representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return MailMessage
-     */
-    public function toMail($notifiable)
-    {
-        $subject = (string)trans(sprintf('email.bill_warning_subject_%s', $this->field), ['diff' => $this->diff, 'name' => $this->bill->name]);
-        if (0 === $this->diff) {
-            $subject = (string)trans(sprintf('email.bill_warning_subject_now_%s', $this->field), ['diff' => $this->diff, 'name' => $this->bill->name]);
-        }
-
-        return (new MailMessage())
+        return new MailMessage()
             ->markdown('emails.bill-warning', ['field' => $this->field, 'diff' => $this->diff, 'bill' => $this->bill])
-            ->subject($subject);
+            ->subject($this->getSubject())
+        ;
+    }
+
+    //    public function toNtfy(User $notifiable): Message
+    //    {
+    //        $settings = ReturnsSettings::getSettings('ntfy', 'user', $notifiable);
+    //        $message  = new Message();
+    //        $message->topic($settings['ntfy_topic']);
+    //        $message->title($this->getSubject());
+    //        $message->body((string) trans('email.bill_warning_please_action'));
+    //
+    //        return $message;
+    //    }
+
+    /**
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+     */
+    public function toPushover(User $notifiable): PushoverMessage
+    {
+        return PushoverMessage::create((string) trans('email.bill_warning_please_action'))->title($this->getSubject());
     }
 
     /**
-     * Get the Slack representation of the notification.
-     *
-     * @param  mixed  $notifiable
-     * @return SlackMessage
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function toSlack($notifiable)
+    public function toSlack(User $notifiable): SlackMessage
     {
-        $message = (string)trans(sprintf('email.bill_warning_subject_%s', $this->field), ['diff' => $this->diff, 'name' => $this->bill->name]);
-        if (0 === $this->diff) {
-            $message = (string)trans(sprintf('email.bill_warning_subject_now_%s', $this->field), ['diff' => $this->diff, 'name' => $this->bill->name]);
-        }
         $bill = $this->bill;
         $url  = route('bills.show', [$bill->id]);
-        return (new SlackMessage())
+
+        return new SlackMessage()
             ->warning()
-            ->attachment(function ($attachment) use ($bill, $url) {
-                $attachment->title((string)trans('firefly.visit_bill', ['name' => $bill->name]), $url);
+            ->attachment(static function ($attachment) use ($bill, $url): void {
+                $attachment->title((string) trans('firefly.visit_bill', ['name' => $bill->name]), $url);
             })
-            ->content($message);
+            ->content($this->getSubject())
+        ;
     }
 
     /**
-     * Get the notification's delivery channels.
-     *
-     * @param  mixed  $notifiable
-     * @return array
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
      */
-    public function via($notifiable)
+    public function via(User $notifiable): array
     {
-        return ['mail', 'slack'];
+        return ReturnsAvailableChannels::returnChannels('user', $notifiable);
+    }
+
+    private function getSubject(): string
+    {
+        if (0 === $this->diff) {
+            return (string) trans(sprintf('email.bill_warning_subject_now_%s', $this->field), ['diff' => $this->diff, 'name' => $this->bill->name]);
+        }
+
+        return (string) trans(sprintf('email.bill_warning_subject_%s', $this->field), ['diff' => $this->diff, 'name' => $this->bill->name]);
     }
 }

@@ -18,137 +18,74 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-
-$(function () {
-    "use strict";
-    //var status = $('#status-box');
-    // set HTML to "migrating...":
-    startRunningCommands();
+document.addEventListener("DOMContentLoaded", (event) => {
+    console.log('Starting...');
+    startRunningCommands(0);
 });
 
-function startRunningCommands() {
+function startRunningCommands(index) {
+    console.log('Now in startRunningCommands with index ' + index);
     if (0 === index) {
-        $('#status-box').html('<span class="fa fa-spin fa-spinner"></span> Running first command...');
+        document.querySelector('#status-box').innerHTML = '<span class="bi bi-hourglass"></span> Running first command...';
     }
     runCommand(index);
 }
 
 function runCommand(index) {
-    $.post(runCommandUrl, {_token: token, index: index}).done(function (data) {
-        if (data.error === false) {
-            // increase index
-            index++;
+    console.log('Now in runCommand(index: ' + index + '): ' + runCommandUrl);
 
-            if(data.hasNextCommand) {
-                // inform user
-                $('#status-box').html('<span class="fa fa-spin fa-spinner"></span> Just executed ' + data.previous + '...');
-                console.log('Will call next command.');
-                runCommand(index);
-            } else {
-                completeDone();
-                console.log('Finished!');
+    fetch(runCommandUrl, {
+        method: 'POST',
+        headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({_token: token, index: parseInt(index)}),
+    })
+        .then(response => {
+            console.log('Now processing return (index: ' + index + '): ' + runCommandUrl);
+            if(403 === response.status) {
+                console.log('403 could indicate were done.')
+                window.location.reload();
+                //displaySoftFail('Please reload the page to continue.');
+                //console.error(response);
             }
-        } else {
-            displaySoftFail(data.errorMessage);
-            console.error(data);
-        }
-
-    }).fail(function () {
-        $('#status-box').html('<span class="fa fa-warning"></span> Command failed! See log files :(');
-    });
+            response.json().then(json => {
+                console.log('JSON is', json);
+                if (false === json.error) {
+                    index++;
+                    if (json.hasNextCommand) {
+                        // inform user
+                        document.querySelector('#status-box').innerHTML = '<span class="bi bi-hourglass"></span> Just executed ' + json.previous + '...';
+                        console.log('Will call next command.');
+                        runCommand(index);
+                    } else {
+                        completeDone();
+                        console.log('Finished!');
+                    }
+                }
+                if(true === json.error) {
+                    displaySoftFail(json.errorMessage);
+                }
+            });
+        });
 }
 
-function startMigration() {
 
-    $.post(migrateUrl, {_token: token}).done(function (data) {
-        if (data.error === false) {
-            // move to decrypt routine.
-            startDecryption();
-        } else {
-            displaySoftFail(data.message);
-        }
 
-    }).fail(function () {
-        $('#status-box').html('<span class="fa fa-warning"></span> Migration failed! See log files :(');
-    });
-}
-
-function startDecryption() {
-    $('#status-box').html('<span class="fa fa-spin fa-spinner"></span> Setting up DB #2...');
-    $.post(decryptUrl, {_token: token}).done(function (data) {
-        if (data.error === false) {
-            // move to decrypt routine.
-            startPassport();
-        } else {
-            displaySoftFail(data.message);
-        }
-
-    }).fail(function () {
-        $('#status-box').html('<span class="fa fa-warning"></span> Migration failed! See log files :(');
-    });
-}
-
-/**
- *
- */
-function startPassport() {
-    $('#status-box').html('<span class="fa fa-spin fa-spinner"></span> Setting up OAuth2...');
-    $.post(keysUrl, {_token: token}).done(function (data) {
-        if (data.error === false) {
-            startUpgrade();
-        } else {
-            displaySoftFail(data.message);
-        }
-
-    }).fail(function () {
-        $('#status-box').html('<span class="fa fa-warning"></span> OAuth2 failed! See log files :(');
-    });
-}
-
-/**
- *
- */
-function startUpgrade() {
-    $('#status-box').html('<span class="fa fa-spin fa-spinner"></span> Upgrading database...');
-    $.post(upgradeUrl, {_token: token}).done(function (data) {
-        if (data.error === false) {
-            startVerify();
-        } else {
-            displaySoftFail(data.message);
-        }
-    }).fail(function () {
-        $('#status-box').html('<span class="fa fa-warning"></span> Upgrade failed! See log files :(');
-    });
-}
-
-/**
- *
- */
-function startVerify() {
-    $('#status-box').html('<span class="fa fa-spin fa-spinner"></span> Verify database integrity...');
-    $.post(verifyUrl, {_token: token}).done(function (data) {
-        if (data.error === false) {
-            completeDone();
-        } else {
-            displaySoftFail(data.message);
-        }
-    }).fail(function () {
-        $('#status-box').html('<span class="fa fa-warning"></span> Verification failed! See log files :(');
-    });
-}
 
 /**
  *
  */
 function completeDone() {
-    $('#status-box').html('<span class="fa fa-thumbs-up"></span> Installation + upgrade complete! Wait to be redirected...');
+    document.querySelector('#status-box').innerHTML = '<span class="bi bi-hand-thumbs-up"></span> Installation + upgrade complete! Wait to be redirected...';
     setTimeout(function () {
         window.location = homeUrl;
     }, 3000);
 }
 
 function displaySoftFail(message) {
-    $('#status-box').html('<span class="fa fa-warning"></span> ' + message + '<br /><br />Please read the ' +
-                          '<a href="https://docs.firefly-iii.org/">' +
-                          'documentation</a> about this, and upgrade by hand.');
+    document.querySelector('#status-box').innerHTML = '<span class="bi bi-exclamation-triangle"></span> ' + message + '<br /><br />Please read the ' +
+        '<a href="https://docs.firefly-iii.org/">' +
+        'documentation</a> about this, and upgrade by hand.';
 }

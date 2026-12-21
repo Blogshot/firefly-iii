@@ -1,4 +1,5 @@
 <?php
+
 /**
  * RecurrenceFactory.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -29,24 +30,22 @@ use FireflyIII\Models\Recurrence;
 use FireflyIII\Services\Internal\Support\RecurringTransactionTrait;
 use FireflyIII\Services\Internal\Support\TransactionTypeTrait;
 use FireflyIII\User;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\MessageBag;
-use Log;
 
 /**
  * Class RecurrenceFactory
  */
-class RecurrenceFactory
+final class RecurrenceFactory
 {
-    use TransactionTypeTrait;
     use RecurringTransactionTrait;
+    use TransactionTypeTrait;
 
     private MessageBag $errors;
-    private User       $user;
+    private User $user;
 
     /**
      * Constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
@@ -54,15 +53,14 @@ class RecurrenceFactory
     }
 
     /**
-     * @param  array  $data
-     *
-     * @return Recurrence
      * @throws FireflyException
+     *
+     * @SuppressWarnings("PHPMD.NPathComplexity")
      */
     public function create(array $data): Recurrence
     {
         try {
-            $type = $this->findTransactionType(ucfirst($data['recurrence']['type']));
+            $type = $this->findTransactionType(ucfirst((string) $data['recurrence']['type']));
         } catch (FireflyException $e) {
             $message = sprintf('Cannot make a recurring transaction of type "%s"', $data['recurrence']['type']);
             Log::error($message);
@@ -83,7 +81,7 @@ class RecurrenceFactory
             $firstDate = $data['recurrence']['first_date'];
         }
         if (array_key_exists('nr_of_repetitions', $data['recurrence'])) {
-            $repetitions = (int)$data['recurrence']['nr_of_repetitions'];
+            $repetitions = (int) $data['recurrence']['nr_of_repetitions'];
         }
         if (array_key_exists('repeat_until', $data['recurrence'])) {
             $repeatUntil = $data['recurrence']['repeat_until'];
@@ -102,52 +100,48 @@ class RecurrenceFactory
         }
         $repeatUntilString = $repeatUntil?->format('Y-m-d');
 
-        $recurrence = new Recurrence(
-            [
-                'user_id'             => $this->user->id,
-                'transaction_type_id' => $type->id,
-                'title'               => $title,
-                'description'         => $description,
-                'first_date'          => $firstDate?->format('Y-m-d'),
-                'repeat_until'        => $repetitions > 0 ? null : $repeatUntilString,
-                'latest_date'         => null,
-                'repetitions'         => $repetitions,
-                'apply_rules'         => $applyRules,
-                'active'              => $active,
-            ]
-        );
+        $recurrence        = new Recurrence([
+            'user_id'             => $this->user->id,
+            'user_group_id'       => $this->user->user_group_id,
+            'transaction_type_id' => $type->id,
+            'title'               => $title,
+            'description'         => $description,
+            'first_date'          => $firstDate?->format('Y-m-d'),
+            'first_date_tz'       => $firstDate?->format('e'),
+            'repeat_until'        => $repetitions > 0 ? null : $repeatUntilString,
+            'latest_date'         => null,
+            'repetitions'         => $repetitions,
+            'apply_rules'         => $applyRules,
+            'active'              => $active,
+        ]);
         $recurrence->save();
 
         if (array_key_exists('notes', $data['recurrence'])) {
-            $this->updateNote($recurrence, (string)$data['recurrence']['notes']);
+            $this->updateNote($recurrence, (string) $data['recurrence']['notes']);
         }
 
         $this->createRepetitions($recurrence, $data['repetitions'] ?? []);
+
         try {
             $this->createTransactions($recurrence, $data['transactions'] ?? []);
         } catch (FireflyException $e) {
             Log::error($e->getMessage());
+            Log::error($e->getTraceAsString());
             $recurrence->forceDelete();
             $message = sprintf('Could not create recurring transaction: %s', $e->getMessage());
             $this->errors->add('store', $message);
+
             throw new FireflyException($message, 0, $e);
         }
-
 
         return $recurrence;
     }
 
-    /**
-     * @return MessageBag
-     */
     public function getErrors(): MessageBag
     {
         return $this->errors;
     }
 
-    /**
-     * @param  User  $user
-     */
     public function setUser(User $user): void
     {
         $this->user = $user;

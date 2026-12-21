@@ -1,4 +1,5 @@
 <?php
+
 /*
  * PreferenceStoreRequest.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -23,22 +24,27 @@ declare(strict_types=1);
 
 namespace FireflyIII\Api\V1\Requests\User;
 
+use FireflyIII\Models\Preference;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Validator as ValidatorFacade;
 
-class PreferenceStoreRequest extends FormRequest
+/**
+ * Class PreferenceStoreRequest
+ */
+final class PreferenceStoreRequest extends FormRequest
 {
     use ChecksLogin;
     use ConvertsDataTypes;
 
-    /**
-     * @return array
-     */
+    protected array $acceptedRoles = [];
+
     public function getAll(): array
     {
         $array = [
-            'name' => $this->convertString('name'),
+            'name' => Preference::normalizeName($this->convertString('name')),
             'data' => $this->get('data'),
         ];
         if ('true' === $array['data']) {
@@ -48,20 +54,41 @@ class PreferenceStoreRequest extends FormRequest
             $array['data'] = false;
         }
         if (is_numeric($array['data'])) {
-            $array['data'] = (float)$array['data']; // intentional float.
+            $array['data'] = (float) $array['data']; // intentional float.
         }
 
         return $array;
     }
 
-    /**
-     * @return string[]
-     */
     public function rules(): array
     {
-        return [
-            'name' => 'required',
-            'data' => 'required',
-        ];
+        return ['name' => ['required', 'min:1', 'max:255'], 'data' => ['nullable']];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            if (count($validator->failed()) > 0) {
+                return;
+            }
+            $data     = $validator->getData();
+            $prefName = $data['name'] ?? '(invalid)';
+            $prefData = $data['data'] ?? null;
+            $config   = config(sprintf('preferences.%s', $prefName));
+            if (null === $config) {
+                return;
+            }
+            if (array_key_exists('rules', $config)) {
+                $rules        = $config['rules'];
+                $newValidator = ValidatorFacade::make([
+                    'data' => $prefData,
+                ], [
+                    'data' => $rules,
+                ]);
+                if ($newValidator->fails()) {
+                    $validator->errors()->add('data', sprintf('Preference %s is invalid: %s', $prefName, $newValidator->errors()->first('data')));
+                }
+            }
+        });
     }
 }

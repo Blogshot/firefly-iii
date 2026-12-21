@@ -23,113 +23,121 @@ declare(strict_types=1);
 
 namespace FireflyIII\Models;
 
-use Eloquent;
+use FireflyIII\Handlers\Observer\DeletedRuleGroupObserver;
+use FireflyIII\Support\Models\ReturnsIntegerIdTrait;
+use FireflyIII\Support\Models\ReturnsIntegerUserIdTrait;
 use FireflyIII\User;
-use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * FireflyIII\Models\RuleGroup
+ * @property User        $user
+ * @property Collection  $rules
+ * @property int         $id
+ * @property null|Carbon $created_at
+ * @property null|Carbon $updated_at
+ * @property null|Carbon $deleted_at
+ * @property int         $user_id
+ * @property int         $user_group_id
+ * @property string      $title
+ * @property null|string $description
+ * @property int         $order
+ * @property bool        $active
+ * @property bool        $stop_processing
+ * @property null|int    $rules_count
  *
- * @property int $id
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
- * @property Carbon|null $deleted_at
- * @property int $user_id
- * @property string $title
- * @property string|null $description
- * @property int $order
- * @property bool $active
- * @property bool $stop_processing
- * @property Collection|Rule[] $rules
- * @property-read int|null $rules_count
- * @property-read User $user
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup newModelQuery()
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup newQuery()
- * @method static Builder|RuleGroup onlyTrashed()
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup query()
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereActive($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereCreatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereDeletedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereDescription($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereId($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereOrder($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereStopProcessing($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereTitle($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereUpdatedAt($value)
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereUserId($value)
- * @method static Builder|RuleGroup withTrashed()
- * @method static Builder|RuleGroup withoutTrashed()
- * @mixin Eloquent
- * @property int|null $user_group_id
- * @method static \Illuminate\Database\Eloquent\Builder|RuleGroup whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup newModelQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup newQuery()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup onlyTrashed()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup query()
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereActive($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereCreatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereDeletedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereDescription($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereOrder($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereStopProcessing($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereTitle($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereUpdatedAt($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereUserGroupId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup whereUserId($value)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup withTrashed(bool $withTrashed = true)
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|RuleGroup withoutTrashed()
  */
-class RuleGroup extends Model
+#[ObservedBy([DeletedRuleGroupObserver::class])]
+final class RuleGroup extends Model
 {
+    use ReturnsIntegerIdTrait;
+    use ReturnsIntegerUserIdTrait;
     use SoftDeletes;
 
+    #[Override]
+    protected $fillable = ['user_id', 'user_group_id', 'stop_processing', 'order', 'title', 'description', 'active'];
+
     /**
-     * The attributes that should be casted to native types.
+     * Route binder. Converts the key in the URL to the specified object (or throw 404).
      *
-     * @var array
+     * @throws NotFoundHttpException
      */
-    protected $casts
-        = [
+    public static function routeBinder(self|string $value): self
+    {
+        if ($value instanceof self) {
+            $value = (int) $value->id;
+        }
+        if (auth()->check()) {
+            $ruleGroupId = clamp((int) $value, 0, 2_147_483_646);
+
+            /** @var User $user */
+            $user        = auth()->user();
+
+            /** @var null|RuleGroup $ruleGroup */
+            $ruleGroup   = $user->ruleGroups()->find($ruleGroupId);
+            if (null !== $ruleGroup) {
+                return $ruleGroup;
+            }
+
+            throw new NotFoundHttpException();
+        }
+
+        throw new AuthenticationException();
+    }
+
+    public function order(): Attribute
+    {
+        return Attribute::make(get: static fn ($value): int => (int) $value);
+    }
+
+    public function rules(): HasMany
+    {
+        return $this->hasMany(Rule::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    #[Override]
+    protected function casts(): array
+    {
+        return [
             'created_at'      => 'datetime',
             'updated_at'      => 'datetime',
             'deleted_at'      => 'datetime',
             'active'          => 'boolean',
             'stop_processing' => 'boolean',
             'order'           => 'int',
+            'user_id'         => 'integer',
+            'user_group_id'   => 'integer',
         ];
-
-    /** @var array Fields that can be filled */
-    protected $fillable = ['user_id', 'stop_processing', 'order', 'title', 'description', 'active'];
-
-    /**
-     * Route binder. Converts the key in the URL to the specified object (or throw 404).
-     *
-     * @param  string  $value
-     *
-     * @return RuleGroup
-     * @throws NotFoundHttpException
-     */
-    public static function routeBinder(string $value): RuleGroup
-    {
-        if (auth()->check()) {
-            $ruleGroupId = (int)$value;
-            /** @var User $user */
-            $user = auth()->user();
-            /** @var RuleGroup $ruleGroup */
-            $ruleGroup = $user->ruleGroups()->find($ruleGroupId);
-            if (null !== $ruleGroup) {
-                return $ruleGroup;
-            }
-        }
-        throw new NotFoundHttpException();
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return BelongsTo
-     */
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
-    }
-
-    /**
-     * @codeCoverageIgnore
-     * @return HasMany
-     */
-    public function rules(): HasMany
-    {
-        return $this->hasMany(Rule::class);
     }
 }

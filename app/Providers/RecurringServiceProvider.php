@@ -27,37 +27,33 @@ use FireflyIII\Repositories\Recurring\RecurringRepository;
 use FireflyIII\Repositories\Recurring\RecurringRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class RecurringServiceProvider.
  */
-class RecurringServiceProvider extends ServiceProvider
+final class RecurringServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
-        $this->app->bind(
-            RecurringRepositoryInterface::class,
-            function (Application $app) {
-                /** @var RecurringRepositoryInterface $repository */
-                $repository = app(RecurringRepository::class);
+        $this->app->bind(static function (Application $app): RecurringRepositoryInterface {
+            /** @var RecurringRepositoryInterface $repository */
+            $repository = app(RecurringRepository::class);
 
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 }

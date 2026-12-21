@@ -29,60 +29,51 @@ use FireflyIII\Rules\IsValidBulkClause;
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
 use FireflyIII\Validation\Api\Data\Bulk\ValidatesBulkTransactionQuery;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Validator;
+use Illuminate\Support\Facades\Log;
 use JsonException;
-use Log;
+
+use function Safe\json_decode;
 
 /**
  * Class TransactionRequest
  */
-class TransactionRequest extends FormRequest
+final class TransactionRequest extends FormRequest
 {
     use ChecksLogin;
     use ConvertsDataTypes;
     use ValidatesBulkTransactionQuery;
 
-    /**
-     * @return array
-     */
+    protected array $acceptedRoles = [];
+
     public function getAll(): array
     {
         $data = [];
+
         try {
-            $data = [
-                'query' => json_decode($this->get('query'), true, 8, JSON_THROW_ON_ERROR),
-            ];
+            $data = ['query' => json_decode($this->get('query'), true, 8, JSON_THROW_ON_ERROR)];
         } catch (JsonException $e) {
-            // dont really care. the validation should catch invalid json.
+            // don't really care. the validation should catch invalid json.
             Log::error($e->getMessage());
         }
 
         return $data;
     }
 
-    /**
-     * @return array
-     */
     public function rules(): array
     {
-        return [
-            'query' => ['required', 'min:1', 'max:255', 'json', new IsValidBulkClause(ClauseType::TRANSACTION)],
-        ];
+        return ['query' => ['required', 'min:1', 'max:255', 'json', new IsValidBulkClause(ClauseType::TRANSACTION->value)]];
     }
 
-    /**
-     * @param  Validator  $validator
-     *
-     * @return void
-     */
     public function withValidator(Validator $validator): void
     {
-        $validator->after(
-            function (Validator $validator) {
-                // validate transaction query data.
-                $this->validateTransactionQuery($validator);
-            }
-        );
+        $validator->after(function (Validator $validator): void {
+            // validate transaction query data.
+            $this->validateTransactionQuery($validator);
+        });
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

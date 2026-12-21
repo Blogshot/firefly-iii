@@ -31,63 +31,53 @@ use FireflyIII\Repositories\Category\OperationsRepository;
 use FireflyIII\Repositories\Category\OperationsRepositoryInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class CategoryServiceProvider.
  */
-class CategoryServiceProvider extends ServiceProvider
+final class CategoryServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
         // phpstan does not understand reference to 'auth'.
-        $this->app->bind(
-            CategoryRepositoryInterface::class,
-            static function (Application $app) {
-                /** @var CategoryRepository $repository */
-                $repository = app(CategoryRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
-
-                return $repository;
+        $this->app->bind(static function (Application $app): CategoryRepositoryInterface {
+            /** @var CategoryRepository $repository */
+            $repository = app(CategoryRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
 
-        $this->app->bind(
-            OperationsRepositoryInterface::class,
-            static function (Application $app) {
-                /** @var OperationsRepository $repository */
-                $repository = app(OperationsRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
+            return $repository;
+        });
 
-                return $repository;
+        $this->app->bind(static function (Application $app): OperationsRepositoryInterface {
+            /** @var OperationsRepository $repository */
+            $repository = app(OperationsRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
 
-        $this->app->bind(
-            NoCategoryRepositoryInterface::class,
-            static function (Application $app) {
-                /** @var NoCategoryRepository $repository */
-                $repository = app(NoCategoryRepository::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line
-                    $repository->setUser(auth()->user());
-                }
+            return $repository;
+        });
 
-                return $repository;
+        $this->app->bind(static function (Application $app): NoCategoryRepositoryInterface {
+            /** @var NoCategoryRepository $repository */
+            $repository = app(NoCategoryRepository::class);
+            if ($app->auth->check()) {
+                $repository->setUser(auth()->user());
             }
-        );
+
+            return $repository;
+        });
     }
 }

@@ -27,27 +27,31 @@ namespace FireflyIII\Repositories\AuditLogEntry;
 use FireflyIII\Models\AuditLogEntry;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use Override;
 
 /**
  * Class ALERepository
  */
-class ALERepository implements ALERepositoryInterface
+final class ALERepository implements ALERepositoryInterface
 {
-    /**
-     * @inheritDoc
-     */
+    #[Override]
+    public function getForId(string $model, int $modelId): Collection
+    {
+        // all Models have an ID.
+        return AuditLogEntry::query()->where('auditable_id', $modelId)->where('auditable_type', $model)->get();
+    }
+
+    #[Override]
     public function getForObject(Model $model): Collection
     {
         // all Models have an ID.
-        return AuditLogEntry::where('auditable_id', $model->id)->where('auditable_type', get_class($model))->get(); // @phpstan-ignore-line
+        return AuditLogEntry::query()->where('auditable_id', $model->id)->where('auditable_type', $model::class)->get();
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[Override]
     public function store(array $data): AuditLogEntry
     {
-        $auditLogEntry = new AuditLogEntry();
+        $auditLogEntry         = new AuditLogEntry();
 
         $auditLogEntry->auditable()->associate($data['auditable']);
         $auditLogEntry->changer()->associate($data['changer']);
@@ -55,6 +59,7 @@ class ALERepository implements ALERepositoryInterface
         $auditLogEntry->before = $data['before'];
         $auditLogEntry->after  = $data['after'];
         $auditLogEntry->save();
+
         return $auditLogEntry;
     }
 }

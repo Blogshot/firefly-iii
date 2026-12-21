@@ -24,37 +24,30 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\Category;
 
 use Carbon\Carbon;
+use FireflyIII\Enums\UserRoleEnum;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\Category;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\User;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Collection;
 
 /**
  * Interface CategoryRepositoryInterface.
+ *
+ * @method setUserGroup(UserGroup $group)
+ * @method getUserGroup()
+ * @method getUser()
+ * @method checkUserGroupAccess(UserRoleEnum $role)
+ * @method setUser(null|Authenticatable|User $user)
+ * @method setUserGroupById(int $userGroupId)
  */
 interface CategoryRepositoryInterface
 {
-    /**
-     * @param  string  $query
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
     public function categoryEndsWith(string $query, int $limit): Collection;
 
-    /**
-     * @param  string  $query
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
     public function categoryStartsWith(string $query, int $limit): Collection;
 
-    /**
-     * @param  Category  $category
-     *
-     * @return bool
-     */
     public function destroy(Category $category): bool;
 
     /**
@@ -64,116 +57,54 @@ interface CategoryRepositoryInterface
 
     /**
      * Find a category or return NULL
-     *
-     * @param  int  $categoryId
-     *
-     * @return Category|null
      */
     public function find(int $categoryId): ?Category;
 
     /**
      * Find a category.
-     *
-     * @param  string  $name
-     *
-     * @return Category|null
      */
     public function findByName(string $name): ?Category;
 
-    /**
-     * @param  int|null  $categoryId
-     * @param  string|null  $categoryName
-     *
-     * @return Category|null
-     */
     public function findCategory(?int $categoryId, ?string $categoryName): ?Category;
 
-    /**
-     * @param  Category  $category
-     *
-     * @return Carbon|null
-     */
     public function firstUseDate(Category $category): ?Carbon;
 
-    /**
-     * @param  Category  $category
-     *
-     * @return Collection
-     */
     public function getAttachments(Category $category): Collection;
 
     /**
      * Get all categories with ID's.
-     *
-     * @param  array  $categoryIds
-     *
-     * @return Collection
      */
     public function getByIds(array $categoryIds): Collection;
 
     /**
      * Returns a list of all the categories belonging to a user.
-     *
-     * @return Collection
      */
-    public function getCategories(): Collection;
+    public function getCategories(array $sort = [], array $filter = []): Collection;
 
-    /**
-     * @param  Category  $category
-     *
-     * @return string|null
-     */
     public function getNoteText(Category $category): ?string;
+
+    public function groupSearchCategory(string $query, int $limit): Collection;
 
     /**
      * Return most recent transaction(journal) date or null when never used before.
-     *
-     * @param  Category  $category
-     * @param  Collection  $accounts
-     *
-     * @return Carbon|null
      */
     public function lastUseDate(Category $category, Collection $accounts): ?Carbon;
 
+    public function periodCollection(Category $category, Carbon $start, Carbon $end): array;
+
     /**
      * Remove notes.
-     *
-     * @param  Category  $category
      */
     public function removeNotes(Category $category): void;
 
-    /**
-     * @param  string  $query
-     * @param  int  $limit
-     *
-     * @return Collection
-     */
     public function searchCategory(string $query, int $limit): Collection;
 
     /**
-     * @param  User  $user
-     */
-    public function setUser(User $user);
-
-    /**
-     * @param  array  $data
-     *
-     * @return Category
      * @throws FireflyException
      */
     public function store(array $data): Category;
 
-    /**
-     * @param  Category  $category
-     * @param  array  $data
-     *
-     * @return Category
-     */
     public function update(Category $category, array $data): Category;
 
-    /**
-     * @param  Category  $category
-     * @param  string  $notes
-     */
     public function updateNotes(Category $category, string $notes): void;
 }

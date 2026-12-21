@@ -23,6 +23,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
@@ -31,35 +32,39 @@ use Illuminate\Support\Facades\Schema;
  *
  * @codeCoverageIgnore
  */
-class CreateOauthClientsTable extends Migration
-{
-    /**
-     * Reverse the migrations.
-     */
-    public function down(): void
-    {
-        Schema::dropIfExists('oauth_clients');
-    }
+return new class extends Migration {
+  /**
+   * Reverse the migrations.
+   */
+  public function down(): void
+  {
+    Schema::dropIfExists('oauth_clients');
+  }
 
-    /**
-     * Run the migrations.
-     * @SuppressWarnings(PHPMD.ShortMethodName)
-     */
-    public function up(): void
-    {
-        Schema::create(
-            'oauth_clients',
-            static function (Blueprint $table) {
-                $table->increments('id');
-                $table->integer('user_id')->index()->nullable();
-                $table->string('name');
-                $table->string('secret', 100);
-                $table->text('redirect');
-                $table->boolean('personal_access_client');
-                $table->boolean('password_client');
-                $table->boolean('revoked');
-                $table->timestamps();
-            }
-        );
+  /**
+   * Run the migrations.
+   *
+   * @SuppressWarnings("PHPMD.ShortMethodName")
+   */
+  public function up(): void
+  {
+    if (!Schema::hasTable('oauth_clients')) {
+      try {
+        Schema::create('oauth_clients', static function (Blueprint $table): void {
+          $table->increments('id');
+          $table->integer('user_id')->index()->nullable();
+          $table->string('name');
+          $table->string('secret', 100);
+          $table->text('redirect');
+          $table->boolean('personal_access_client');
+          $table->boolean('password_client');
+          $table->boolean('revoked');
+          $table->timestamps();
+        });
+      } catch (QueryException $e) {
+        app('log')->error(sprintf('Could not create table "oauth_clients": %s', $e->getMessage()));
+        app('log')->error('If this table exists already (see the error message), this is not a problem. Other errors? Please open a discussion on GitHub.');
+      }
     }
-}
+  }
+};

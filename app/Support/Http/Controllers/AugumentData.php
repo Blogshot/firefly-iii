@@ -1,4 +1,5 @@
 <?php
+
 /**
  * AugumentData.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -24,12 +25,12 @@ declare(strict_types=1);
 namespace FireflyIII\Support\Http\Controllers;
 
 use Carbon\Carbon;
+use FireflyIII\Enums\AccountTypeEnum;
+use FireflyIII\Enums\TransactionTypeEnum;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Models\Account;
-use FireflyIII\Models\AccountType;
 use FireflyIII\Models\Budget;
 use FireflyIII\Models\BudgetLimit;
-use FireflyIII\Models\TransactionType;
 use FireflyIII\Repositories\Account\AccountRepositoryInterface;
 use FireflyIII\Repositories\Budget\BudgetLimitRepositoryInterface;
 use FireflyIII\Repositories\Budget\BudgetRepositoryInterface;
@@ -37,31 +38,28 @@ use FireflyIII\Repositories\Budget\OperationsRepositoryInterface;
 use FireflyIII\Repositories\Category\CategoryRepositoryInterface;
 use FireflyIII\Support\CacheProperties;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Trait AugumentData
- *
  */
 trait AugumentData
 {
     /**
      * Searches for the opposing account.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return array
      */
     protected function combineAccounts(Collection $accounts): array // filter + group data
     {
         /** @var AccountRepositoryInterface $repository */
         $repository = app(AccountRepositoryInterface::class);
         $combined   = [];
+
         /** @var Account $expenseAccount */
         foreach ($accounts as $expenseAccount) {
-            $collection = new Collection();
+            $collection                      = new Collection();
             $collection->push($expenseAccount);
 
-            $revenue = $repository->findByName($expenseAccount->name, [AccountType::REVENUE]);
+            $revenue                         = $repository->findByName($expenseAccount->name, [AccountTypeEnum::REVENUE->value]);
             if (null !== $revenue) {
                 $collection->push($revenue);
             }
@@ -74,9 +72,7 @@ trait AugumentData
     /**
      * Small helper function for the revenue and expense account charts.
      *
-     * @param  array  $names
-     *
-     * @return array
+     * @param array<array> $names
      */
     protected function expandNames(array $names): array
     {
@@ -90,14 +86,11 @@ trait AugumentData
 
     /**
      * Small helper function for the revenue and expense account charts.
-     *
-     * @param  Collection  $accounts
-     *
-     * @return array
      */
     protected function extractNames(Collection $accounts): array
     {
         $return = [];
+
         /** @var Account $account */
         foreach ($accounts as $account) {
             $return[$account->id] = $account->name;
@@ -108,36 +101,36 @@ trait AugumentData
 
     /**
      * Get the account names belonging to a bunch of account ID's.
-     *
-     * @param  array  $accountIds
-     *
-     * @return array
      */
     protected function getAccountNames(array $accountIds): array // extract info from array.
     {
         /** @var AccountRepositoryInterface $repository */
         $repository = app(AccountRepositoryInterface::class);
-        $accounts   = $repository->getAccountsByType([AccountType::ASSET, AccountType::DEFAULT, AccountType::EXPENSE, AccountType::CASH]);
+        $accounts   = $repository->getAccountsByType([
+            AccountTypeEnum::LOAN->value,
+            AccountTypeEnum::DEBT->value,
+            AccountTypeEnum::MORTGAGE->value,
+            AccountTypeEnum::ASSET->value,
+            AccountTypeEnum::DEFAULT->value,
+            AccountTypeEnum::EXPENSE->value,
+            AccountTypeEnum::CASH->value,
+        ]);
         $grouped    = $accounts->groupBy('id')->toArray();
         $return     = [];
         foreach ($accountIds as $combinedId) {
-            $parts     = explode('-', $combinedId);
-            $accountId = (int)$parts[0];
+            $parts     = explode('-', (string) $combinedId);
+            $accountId = (int) $parts[0];
             if (array_key_exists($accountId, $grouped)) {
                 $return[$accountId] = $grouped[$accountId][0]['name'];
             }
         }
-        $return[0] = '(no name)';
+        $return[0]  = '(no name)';
 
         return $return;
     }
 
     /**
      * Get the budget names from a set of budget ID's.
-     *
-     * @param  array  $budgetIds
-     *
-     * @return array
      */
     protected function getBudgetNames(array $budgetIds): array // extract info from array.
     {
@@ -151,17 +144,13 @@ trait AugumentData
                 $return[$budgetId] = $grouped[$budgetId][0]['name'];
             }
         }
-        $return[0] = (string)trans('firefly.no_budget');
+        $return[0]  = (string) trans('firefly.no_budget');
 
         return $return;
     }
 
     /**
      * Get the category names from a set of category ID's. Small helper function for some of the charts.
-     *
-     * @param  array  $categoryIds
-     *
-     * @return array
      */
     protected function getCategoryNames(array $categoryIds): array // extract info from array.
     {
@@ -171,38 +160,37 @@ trait AugumentData
         $grouped    = $categories->groupBy('id')->toArray();
         $return     = [];
         foreach ($categoryIds as $combinedId) {
-            $parts      = explode('-', $combinedId);
-            $categoryId = (int)$parts[0];
+            $parts      = explode('-', (string) $combinedId);
+            $categoryId = (int) $parts[0];
             if (array_key_exists($categoryId, $grouped)) {
                 $return[$categoryId] = $grouped[$categoryId][0]['name'];
             }
         }
-        $return[0] = (string)trans('firefly.no_category');
+        $return[0]  = (string) trans('firefly.no_category');
 
         return $return;
     }
 
     /**
      * Gets all budget limits for a budget.
-     *
-     * @param  Budget  $budget
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return Collection
      */
-    protected function getLimits(Budget $budget, Carbon $start, Carbon $end): Collection // get data + augment with info
-    {
+    protected function getLimits(Budget $budget, Carbon $start, Carbon $end): Collection
+    { // get data + augment with info
+        Log::debug('In getLimits');
+
         /** @var OperationsRepositoryInterface $opsRepository */
-        $opsRepository = app(OperationsRepositoryInterface::class);
+        $opsRepository    = app(OperationsRepositoryInterface::class);
 
         /** @var BudgetLimitRepositoryInterface $blRepository */
-        $blRepository = app(BudgetLimitRepositoryInterface::class);
+        $blRepository     = app(BudgetLimitRepositoryInterface::class);
+
+        $end->endOfMonth();
         // properties for cache
-        $cache = new CacheProperties();
+        $cache            = new CacheProperties();
         $cache->addProperty($start);
         $cache->addProperty($end);
         $cache->addProperty($budget->id);
+        $cache->addProperty($this->convertToPrimary);
         $cache->addProperty('get-limits');
 
         if ($cache->has()) {
@@ -210,49 +198,66 @@ trait AugumentData
         }
 
         $set              = $blRepository->getBudgetLimits($budget, $start, $end);
+
+        $budgetCollection = new Collection()->push($budget);
+
+        // merge sets based on a key, in case of convert to primary currency
         $limits           = new Collection();
-        $budgetCollection = new Collection([$budget]);
 
         /** @var BudgetLimit $entry */
         foreach ($set as $entry) {
-            $currency = $entry->transactionCurrency;
+            Log::debug(sprintf('Now at budget limit #%d', $entry->id));
+            $currency        = $entry->transactionCurrency;
+            if ($this->convertToPrimary) {
+                // the sumExpenses method already handles this.
+                $currency = $this->primaryCurrency;
+            }
+
             // clone because these objects change each other.
-            $currentStart = clone $entry->start_date;
-            $currentEnd   = clone $entry->end_date;
-            $expenses     = $opsRepository->sumExpenses($currentStart, $currentEnd, null, $budgetCollection, $currency);
-            $spent        = $expenses[(int)$currency->id]['sum'] ?? '0';
-            $entry->spent = $spent;
+            $currentStart    = clone $entry->start_date;
+            $currentEnd      = null === $entry->end_date ? null : clone $entry->end_date;
+
+            if (null === $currentEnd) {
+                $currentEnd = clone $currentStart;
+                $currentEnd->addMonth();
+            }
+            // primary currency amount.
+            $expenses        = $opsRepository->sumExpenses($currentStart, $currentEnd, null, $budgetCollection, $entry->transactionCurrency, $this->convertToPrimary);
+            $spent           = $expenses[$currency->id]['sum'] ?? '0';
+            $entry->pc_spent = $spent;
+
+            // normal amount:
+            $expenses        = $opsRepository->sumExpenses($currentStart, $currentEnd, null, $budgetCollection, $entry->transactionCurrency);
+            $spent           = $expenses[$entry->transactionCurrency->id]['sum'] ?? '0';
+            $entry->spent    = $spent;
 
             $limits->push($entry);
         }
         $cache->store($limits);
 
-        return $set;
+        return $limits;
     }
 
     /**
      * Group set of transactions by name of opposing account.
-     *
-     * @param  array  $array
-     *
-     * @return array
      */
     protected function groupByName(array $array): array // filter + group data
     {
         // group by opposing account name.
         $grouped = [];
+
         /** @var array $journal */
         foreach ($array as $journal) {
-            $name = '(no name)';
-            if (TransactionType::WITHDRAWAL === $journal['transaction_type_type']) {
+            $name           = '(no name)';
+            if (TransactionTypeEnum::WITHDRAWAL->value === $journal['transaction_type_type']) {
                 $name = $journal['destination_account_name'];
             }
-            if (TransactionType::WITHDRAWAL !== $journal['transaction_type_type']) {
+            if (TransactionTypeEnum::WITHDRAWAL->value !== $journal['transaction_type_type']) {
                 $name = $journal['source_account_name'];
             }
 
-            $grouped[$name] = $grouped[$name] ?? '0';
-            $grouped[$name] = bcadd($journal['amount'], $grouped[$name]);
+            $grouped[$name] ??= '0';
+            $grouped[$name] = bcadd((string) $journal['amount'], $grouped[$name]);
         }
 
         return $grouped;
@@ -260,29 +265,19 @@ trait AugumentData
 
     /**
      * Spent in a period.
-     *
-     * @param  Collection  $assets
-     * @param  Collection  $opposing
-     * @param  Carbon  $start
-     * @param  Carbon  $end
-     *
-     * @return array
      */
-    protected function spentInPeriod(Collection $assets, Collection $opposing, Carbon $start, Carbon $end): array // get data + augment with info
-    {
+    protected function spentInPeriod(Collection $assets, Collection $opposing, Carbon $start, Carbon $end): array
+    { // get data + augment with info
         /** @var GroupCollectorInterface $collector */
         $collector = app(GroupCollectorInterface::class);
 
-        $total = $assets->merge($opposing);
-        $collector->setRange($start, $end)->setTypes([TransactionType::WITHDRAWAL])->setAccounts($total);
-        $journals = $collector->getExtractedJournals();
-        $sum      = [
-            'grand_sum'    => '0',
-            'per_currency' => [],
-        ];
+        $total     = $assets->merge($opposing);
+        $collector->setRange($start, $end)->setTypes([TransactionTypeEnum::WITHDRAWAL->value])->setAccounts($total);
+        $journals  = $collector->getExtractedJournals();
+        $sum       = ['grand_sum' => '0', 'per_currency' => []];
         // loop to support multi currency
         foreach ($journals as $journal) {
-            $currencyId = (int)$journal['currency_id'];
+            $currencyId                              = (int) $journal['currency_id'];
 
             // if not set, set to zero:
             if (!array_key_exists($currencyId, $sum['per_currency'])) {
@@ -297,8 +292,8 @@ trait AugumentData
             }
 
             // add amount
-            $sum['per_currency'][$currencyId]['sum'] = bcadd($sum['per_currency'][$currencyId]['sum'], $journal['amount']);
-            $sum['grand_sum']                        = bcadd($sum['grand_sum'], $journal['amount']);
+            $sum['per_currency'][$currencyId]['sum'] = bcadd($sum['per_currency'][$currencyId]['sum'], (string) $journal['amount']);
+            $sum['grand_sum']                        = bcadd($sum['grand_sum'], (string) $journal['amount']);
         }
 
         return $sum;

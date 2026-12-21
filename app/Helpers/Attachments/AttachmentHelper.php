@@ -23,43 +23,51 @@ declare(strict_types=1);
 
 namespace FireflyIII\Helpers\Attachments;
 
-use Crypt;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Models\Attachment;
 use FireflyIII\Models\PiggyBank;
+use FireflyIII\Support\System\SafeDecrypter;
 use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Contracts\Encryption\EncryptException;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\MessageBag;
-use Log;
+use Override;
+use Safe\Exceptions\FileinfoException;
+use Safe\Exceptions\FilesystemException;
+use Safe\Exceptions\StringsException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+
+use function Safe\fclose;
+use function Safe\finfo_open;
+use function Safe\fwrite;
+use function Safe\md5_file;
+use function Safe\tmpfile;
+
+use const DIRECTORY_SEPARATOR;
 
 /**
  * Class AttachmentHelper.
  */
-class AttachmentHelper implements AttachmentHelperInterface
+final class AttachmentHelper implements AttachmentHelperInterface
 {
     public Collection $attachments;
     public MessageBag $errors;
     public MessageBag $messages;
-    protected array   $allowedMimes  = [];
-    protected int     $maxUploadSize = 0;
+    private array $allowedMimes  = [];
+    private int   $maxUploadSize = 0;
 
-    /** @var Filesystem The disk where attachments are stored. */
-    protected $uploadDisk;
+    private Filesystem $uploadDisk;
 
     /**
      * AttachmentHelper constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
-        $this->maxUploadSize = (int)config('firefly.maxUploadSize');
-        $this->allowedMimes  = (array)config('firefly.allowedMimes');
+        $this->maxUploadSize = (int) config('firefly.maxUploadSize');
+        $this->allowedMimes  = (array) config('firefly.allowedMimes');
         $this->errors        = new MessageBag();
         $this->messages      = new MessageBag();
         $this->attachments   = new Collection();
@@ -68,18 +76,14 @@ class AttachmentHelper implements AttachmentHelperInterface
 
     /**
      * Returns the content of an attachment.
-     *
-     * @codeCoverageIgnore
-     *
-     * @param  Attachment  $attachment
-     *
-     * @return string
      */
+    #[Override]
     public function getAttachmentContent(Attachment $attachment): string
     {
-        $encryptedData = (string)$this->uploadDisk->get(sprintf('at-%d.data', $attachment->id));
+        $encryptedData = (string) $this->uploadDisk->get(sprintf('at-%d.data', $attachment->id));
+
         try {
-            $unencryptedData = Crypt::decrypt($encryptedData); // verified
+            $unencryptedData = SafeDecrypter::decryptString($encryptedData); // verified
         } catch (DecryptException $e) {
             Log::error(sprintf('Could not decrypt data of attachment #%d: %s', $attachment->id, $e->getMessage()));
             $unencryptedData = $encryptedData;
@@ -90,23 +94,17 @@ class AttachmentHelper implements AttachmentHelperInterface
 
     /**
      * Returns the file path relative to upload disk for an attachment,
-     *
-     * @param  Attachment  $attachment
-     *
-     * @codeCoverageIgnore
-     * @return string
      */
+    #[Override]
     public function getAttachmentLocation(Attachment $attachment): string
     {
-        return sprintf('%sat-%d.data', DIRECTORY_SEPARATOR, (int)$attachment->id);
+        return sprintf('%sat-%d.data', DIRECTORY_SEPARATOR, $attachment->id);
     }
 
     /**
      * Get all attachments.
-     *
-     * @codeCoverageIgnore
-     * @return Collection
      */
+    #[Override]
     public function getAttachments(): Collection
     {
         return $this->attachments;
@@ -114,10 +112,8 @@ class AttachmentHelper implements AttachmentHelperInterface
 
     /**
      * Get all errors.
-     *
-     * @return MessageBag
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function getErrors(): MessageBag
     {
         return $this->errors;
@@ -125,10 +121,8 @@ class AttachmentHelper implements AttachmentHelperInterface
 
     /**
      * Get all messages.
-     *
-     * @return MessageBag
-     * @codeCoverageIgnore
      */
+    #[Override]
     public function getMessages(): MessageBag
     {
         return $this->messages;
@@ -136,17 +130,16 @@ class AttachmentHelper implements AttachmentHelperInterface
 
     /**
      * Uploads a file as a string.
-     *
-     * @param  Attachment  $attachment
-     * @param  string  $content
-     *
-     * @return bool
      */
+    #[Override]
     public function saveAttachmentFromApi(Attachment $attachment, string $content): bool
     {
-        $resource = tmpfile();
-        if (false === $resource) {
-            Log::error('Cannot create temp-file for file upload.');
+        Log::debug(sprintf('Now in %s', __METHOD__));
+
+        try {
+            $resource = tmpfile();
+        } catch (FilesystemException $e) {
+            Log::error(sprintf('Cannot create temp-file for file upload: %s', $e->getMessage()));
 
             return false;
         }
@@ -157,21 +150,44 @@ class AttachmentHelper implements AttachmentHelperInterface
             return false;
         }
 
-        $path = stream_get_meta_data($resource)['uri'];
-        fwrite($resource, $content);
-        $finfo       = finfo_open(FILEINFO_MIME_TYPE);
-        $mime        = finfo_file($finfo, $path);
-        $allowedMime = config('firefly.allowedMimes');
+        $path                 = stream_get_meta_data($resource)['uri'];
+        Log::debug(sprintf('Path is %s', $path));
+
+        try {
+            $result = fwrite($resource, $content);
+        } catch (FilesystemException $e) {
+            Log::error(sprintf('Could not write to temp file: %s', $e->getMessage()));
+
+            return false;
+        }
+        Log::debug(sprintf('Wrote %d bytes to temp file.', $result));
+
+        try {
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+        } catch (FileinfoException $e) {
+            Log::error(sprintf('Could not open finfo handler: %s', $e->getMessage()));
+
+            return false;
+        }
+        $mime                 = (string) finfo_file($finfo, $path);
+        $allowedMime          = config('firefly.allowedMimes');
         if (!in_array($mime, $allowedMime, true)) {
             Log::error(sprintf('Mime type %s is not allowed for API file upload.', $mime));
             fclose($resource);
 
             return false;
         }
+        Log::debug(sprintf('Found mime "%s" in file "%s"', $mime, $path));
         // is allowed? Save the file, without encryption.
-        $parts = explode('/', $attachment->fileName());
-        $file  = $parts[count($parts) - 1];
-        $this->uploadDisk->put($file, $content);
+        $parts                = explode('/', $attachment->fileName());
+        $file                 = $parts[count($parts) - 1];
+        Log::debug(sprintf('Write file to disk in file named "%s"', $file));
+        $res                  = $this->uploadDisk->put($file, $content);
+        if (false === $res) {
+            Log::error('Could not write to disk.');
+
+            return false;
+        }
 
         // update attachment.
         $attachment->md5      = md5_file($path);
@@ -180,28 +196,28 @@ class AttachmentHelper implements AttachmentHelperInterface
         $attachment->uploaded = true;
         $attachment->save();
 
+        Log::debug('Done!');
+
         return true;
     }
 
     /**
      * Save attachments that get uploaded with models, through the app.
      *
-     * @param  object  $model
-     * @param  array|null  $files
-     *
-     * @return bool
      * @throws FireflyException
      */
+    #[Override]
     public function saveAttachmentsForModel(object $model, ?array $files): bool
     {
-        if (!($model instanceof Model)) {
+        if (!$model instanceof Model) {
             return false;
         }
 
-        Log::debug(sprintf('Now in saveAttachmentsForModel for model %s', get_class($model)));
+        Log::debug(sprintf('Now in saveAttachmentsForModel for model %s', $model::class));
         if (is_array($files)) {
             Log::debug('$files is an array.');
-            /** @var UploadedFile $entry */
+
+            /** @var null|UploadedFile $entry */
             foreach ($files as $entry) {
                 if (null !== $entry) {
                     $this->processFile($entry, $model);
@@ -217,28 +233,50 @@ class AttachmentHelper implements AttachmentHelperInterface
     }
 
     /**
+     * Check if a model already has this file attached.
+     */
+    private function hasFile(UploadedFile $file, Model $model): bool
+    {
+        $md5    = md5_file($file->getRealPath());
+        $name   = $file->getClientOriginalName();
+        $class  = $model::class;
+        $count  = 0;
+        // ignore lines about polymorphic calls.
+        if ($model instanceof PiggyBank) {
+            $count = $model->accounts()->first()->user->attachments()->where('md5', $md5)->where('attachable_id', $model->id)->where('attachable_type', $class)->count();
+        }
+        if (!$model instanceof PiggyBank) {
+            $count = $model->user->attachments()->where('md5', $md5)->where('attachable_id', $model->id)->where('attachable_type', $class)->count();
+        }
+        $result = false;
+        if ($count > 0) {
+            $msg    = (string) trans('validation.file_already_attached', ['name' => $name]);
+            $this->errors->add('attachments', $msg);
+            Log::error($msg);
+            $result = true;
+        }
+
+        return $result;
+    }
+
+    /**
      * Process the upload of a file.
      *
-     * @param  UploadedFile  $file
-     * @param  Model  $model
-     *
-     * @return Attachment|null
-     * @throws FireflyException
-     * @throws EncryptException
+     * @throws StringsException
      */
-    protected function processFile(UploadedFile $file, Model $model): ?Attachment
+    private function processFile(UploadedFile $file, Model $model): void
     {
         Log::debug('Now in processFile()');
         $validation = $this->validateUpload($file, $model);
         $attachment = null;
-        if (false !== $validation) {
-            $user  = $model->user; // @phpstan-ignore-line
+        if ($validation) {
+            $user                 = $model->user;
             // ignore lines about polymorphic calls.
             if ($model instanceof PiggyBank) {
-                $user = $model->account->user;
+                $user = $model->accounts()->first()->user;
             }
 
-            $attachment = new Attachment(); // create Attachment object.
+            $attachment           = new Attachment(); // create Attachment object.
             $attachment->user()->associate($user);
             $attachment->attachable()->associate($model);
             $attachment->md5      = md5_file($file->getRealPath());
@@ -249,14 +287,16 @@ class AttachmentHelper implements AttachmentHelperInterface
             $attachment->save();
             Log::debug('Created attachment:', $attachment->toArray());
 
-            $fileObject = $file->openFile();
+            $fileObject           = $file->openFile();
             $fileObject->rewind();
 
             if (0 === $file->getSize()) {
-                throw new FireflyException('Cannot upload empty or non-existent file.');
+                $this->errors->add('attachments', trans('validation.file_zero_length'));
+
+                return;
             }
 
-            $content = $fileObject->fread($file->getSize());
+            $content              = (string) $fileObject->fread($file->getSize());
             Log::debug(sprintf('Full file length is %d and upload size is %d.', strlen($content), $file->getSize()));
 
             // store it without encryption.
@@ -265,23 +305,16 @@ class AttachmentHelper implements AttachmentHelperInterface
             $attachment->save();
             $this->attachments->push($attachment);
 
-            $name = e($file->getClientOriginalName()); // add message:
-            $msg  = (string)trans('validation.file_attached', ['name' => $name]);
+            $name                 = e($file->getClientOriginalName()); // add message:
+            $msg                  = (string) trans('validation.file_attached', ['name' => $name]);
             $this->messages->add('attachments', $msg);
         }
-
-        return $attachment;
     }
 
     /**
      * Verify if the file was uploaded correctly.
-     *
-     * @param  UploadedFile  $file
-     * @param  Model  $model
-     *
-     * @return bool
      */
-    protected function validateUpload(UploadedFile $file, Model $model): bool
+    private function validateUpload(UploadedFile $file, Model $model): bool
     {
         Log::debug('Now in validateUpload()');
         $result = true;
@@ -293,14 +326,13 @@ class AttachmentHelper implements AttachmentHelperInterface
             $result = false;
         }
 
-
         // can't seem to reach this point.
-        if (true === $result && !$this->validSize($file)) {
+        if ($result && !$this->validSize($file)) {
             $result = false;
         }
 
-        if (true === $result && $this->hasFile($file, $model)) {
-            $result = false;
+        if ($result && $this->hasFile($file, $model)) {
+            return false;
         }
 
         return $result;
@@ -308,22 +340,18 @@ class AttachmentHelper implements AttachmentHelperInterface
 
     /**
      * Verify if the mime of a file is valid.
-     *
-     * @param  UploadedFile  $file
-     *
-     * @return bool
      */
-    protected function validMime(UploadedFile $file): bool
+    private function validMime(UploadedFile $file): bool
     {
         Log::debug('Now in validMime()');
-        $mime = e($file->getMimeType());
-        $name = e($file->getClientOriginalName());
+        $mime   = e($file->getMimeType());
+        $name   = e($file->getClientOriginalName());
         Log::debug(sprintf('Name is %s, and mime is %s', $name, $mime));
         Log::debug('Valid mimes are', $this->allowedMimes);
         $result = true;
 
         if (!in_array($mime, $this->allowedMimes, true)) {
-            $msg = (string)trans('validation.file_invalid_mime', ['name' => $name, 'mime' => $mime]);
+            $msg    = (string) trans('validation.file_invalid_mime', ['name' => $name, 'mime' => $mime]);
             $this->errors->add('attachments', $msg);
             Log::error($msg);
 
@@ -335,56 +363,18 @@ class AttachmentHelper implements AttachmentHelperInterface
 
     /**
      * Verify if the size of a file is valid.
-     *
-     * @codeCoverageIgnore
-     *
-     * @param  UploadedFile  $file
-     *
-     * @return bool
      */
-    protected function validSize(UploadedFile $file): bool
+    private function validSize(UploadedFile $file): bool
     {
         $size   = $file->getSize();
         $name   = e($file->getClientOriginalName());
         $result = true;
         if ($size > $this->maxUploadSize) {
-            $msg = (string)trans('validation.file_too_large', ['name' => $name]);
+            $msg    = (string) trans('validation.file_too_large', ['name' => $name]);
             $this->errors->add('attachments', $msg);
             Log::error($msg);
 
             $result = false;
-        }
-
-        return $result;
-    }
-
-    /**
-     * Check if a model already has this file attached.
-     *
-     * @param  UploadedFile  $file
-     * @param  Model  $model
-     *
-     * @return bool
-     */
-    protected function hasFile(UploadedFile $file, Model $model): bool
-    {
-        $md5   = md5_file($file->getRealPath());
-        $name  = $file->getClientOriginalName();
-        $class = get_class($model);
-        $count = 0;
-        // ignore lines about polymorphic calls.
-        if ($model instanceof PiggyBank) {
-            $count = $model->account->user->attachments()->where('md5', $md5)->where('attachable_id', $model->id)->where('attachable_type', $class)->count();
-        }
-        if ($model instanceof PiggyBank) {
-            $count = $model->user->attachments()->where('md5', $md5)->where('attachable_id', $model->id)->where('attachable_type', $class)->count(); // @phpstan-ignore-line
-        }
-        $result = false;
-        if ($count > 0) {
-            $msg = (string)trans('validation.file_already_attached', ['name' => $name]);
-            $this->errors->add('attachments', $msg);
-            Log::error($msg);
-            $result = true;
         }
 
         return $result;

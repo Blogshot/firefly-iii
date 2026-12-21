@@ -23,30 +23,39 @@ declare(strict_types=1);
 
 namespace FireflyIII\Repositories\User;
 
+use FireflyIII\Enums\UserRoleEnum;
 use FireflyIII\Models\InvitedUser;
 use FireflyIII\Models\Role;
+use FireflyIII\Models\UserGroup;
 use FireflyIII\User;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Collection;
+use SensitiveParameter;
 
 /**
  * Interface UserRepositoryInterface.
+ *
+ * @method setUserGroup(UserGroup $group)
+ * @method getUserGroup()
+ * @method getUser()
+ * @method checkUserGroupAccess(UserRoleEnum $role)
+ * @method setUser(null|Authenticatable|User $user)
+ * @method setUserGroupById(int $userGroupId)
  */
 interface UserRepositoryInterface
 {
     /**
      * Returns a collection of all users.
-     *
-     * @return Collection
      */
     public function all(): Collection;
 
     /**
+     * All users that are not blocked.
+     */
+    public function allAvailable(): Collection;
+
+    /**
      * Gives a user a role.
-     *
-     * @param  User  $user
-     * @param  string  $role
-     *
-     * @return bool
      */
     public function attachRole(User $user, string $role): bool;
 
@@ -54,184 +63,90 @@ interface UserRepositoryInterface
      * This updates the users email address and records some things so it can be confirmed or undone later.
      * The user is blocked until the change is confirmed.
      *
-     * @param  User  $user
-     * @param  string  $newEmail
-     *
-     * @return bool
      * @see updateEmail
-     *
      */
     public function changeEmail(User $user, string $newEmail): bool;
 
     /**
-     * @param  User  $user
-     * @param  string  $password
-     *
      * @return mixed
      */
-    public function changePassword(User $user, string $password);
+    public function changePassword(User $user, #[SensitiveParameter] string $password);
 
-    /**
-     * @param  User  $user
-     * @param  bool  $isBlocked
-     * @param  string  $code
-     *
-     * @return bool
-     */
     public function changeStatus(User $user, bool $isBlocked, string $code): bool;
 
     /**
      * Returns a count of all users.
-     *
-     * @return int
      */
     public function count(): int;
 
-    /**
-     * @param  string  $name
-     * @param  string  $displayName
-     * @param  string  $description
-     *
-     * @return Role
-     */
     public function createRole(string $name, string $displayName, string $description): Role;
 
-    /**
-     *
-     */
     public function deleteEmptyGroups(): void;
 
-    /**
-     * @param  User  $user
-     *
-     * @return bool
-     */
+    public function deleteInvite(InvitedUser $invite): void;
+
+    public function deleteMFATokens(User $user): void;
+
     public function destroy(User $user): bool;
 
-    /**
-     * @param  int  $userId
-     *
-     * @return User|null
-     */
     public function find(int $userId): ?User;
 
-    /**
-     * @param  string  $email
-     *
-     * @return User|null
-     */
     public function findByEmail(string $email): ?User;
 
     /**
      * Returns the first user in the DB. Generally only works when there is just one.
-     *
-     * @return null|User
      */
     public function first(): ?User;
 
-    /**
-     * @return Collection
-     */
     public function getInvitedUsers(): Collection;
 
-    /**
-     * @param  string  $role
-     *
-     * @return Role|null
-     */
     public function getRole(string $role): ?Role;
 
-    /**
-     * @param  User  $user
-     *
-     * @return string|null
-     */
     public function getRoleByUser(User $user): ?string;
+
+    public function getRolesInGroup(User $user, int $groupId): array;
 
     /**
      * Return basic user information.
-     *
-     * @param  User  $user
-     *
-     * @return array
      */
     public function getUserData(User $user): array;
 
-    /**
-     * @param  User  $user
-     * @param  string  $role
-     *
-     * @return bool
-     */
-    public function hasRole(User $user, string $role): bool;
+    public function getUserGroups(User $user): Collection;
 
-    /**
-     * @param  User  $user
-     * @param  string  $email
-     * @return InvitedUser
-     */
-    public function inviteUser(User $user, string $email): InvitedUser;
+    public function getUsersByRole(string $role): Collection;
 
-    /**
-     * @param  string  $code
-     * @return void
-     */
+    public function hasRole(Authenticatable|User|null $user, string $role): bool;
+
+    public function inviteUser(Authenticatable|User|null $user, string $email): InvitedUser;
+
     public function redeemCode(string $code): void;
 
     /**
      * Remove any role the user has.
-     *
-     * @param  User  $user
-     * @param  string  $role
      */
     public function removeRole(User $user, string $role): void;
 
     /**
      * Set MFA code.
-     *
-     * @param  User  $user
-     * @param  string|null  $code
      */
     public function setMFACode(User $user, ?string $code): void;
 
-    /**
-     * @param  array  $data
-     *
-     * @return User
-     */
     public function store(array $data): User;
 
-    /**
-     * @param  User  $user
-     */
     public function unblockUser(User $user): void;
 
     /**
      * Update user info.
-     *
-     * @param  User  $user
-     * @param  array  $data
-     *
-     * @return User
      */
     public function update(User $user, array $data): User;
 
     /**
-     * This updates the users email address. Same as changeEmail just without most logging. This makes sure that the undo/confirm routine can't catch this one.
-     * The user is NOT blocked.
+     * This updates the users email address. Same as changeEmail just without most logging. This makes sure that the
+     * undo/confirm routine can't catch this one. The user is NOT blocked.
      *
-     * @param  User  $user
-     * @param  string  $newEmail
-     *
-     * @return bool
      * @see changeEmail
-     *
      */
     public function updateEmail(User $user, string $newEmail): bool;
 
-    /**
-     * @param  string  $code
-     * @return bool
-     */
-    public function validateInviteCode(string $code): bool;
+    public function validateInviteCode(string $code, ?string $email = null): bool;
 }

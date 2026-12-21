@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DeleteController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -26,77 +27,63 @@ namespace FireflyIII\Http\Controllers\RuleGroup;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\RuleGroup;
 use FireflyIII\Repositories\RuleGroup\RuleGroupRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
 use Illuminate\View\View;
 
 /**
  * Class DeleteController
  */
-class DeleteController extends Controller
+final class DeleteController extends Controller
 {
     /** @var RuleGroupRepositoryInterface */
     private $repository;
 
     /**
      * DeleteController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.rules'));
-                app('view')->share('mainTitleIcon', 'fa-random');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.rules'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                $this->repository = app(RuleGroupRepositoryInterface::class);
+            $this->repository = app(RuleGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Delete a rule group.
      *
-     * @param  RuleGroup  $ruleGroup
-     *
      * @return Factory|View
      */
-    public function delete(RuleGroup $ruleGroup)
+    public function delete(RuleGroup $ruleGroup): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle = (string)trans('firefly.delete_rule_group', ['title' => $ruleGroup->title]);
+        $subTitle = (string) trans('firefly.delete_rule_group', ['title' => $ruleGroup->title]);
 
-        // put previous url in session
-        $this->rememberPreviousUrl('rule-groups.delete.url');
-
-        return view('rules.rule-group.delete', compact('ruleGroup', 'subTitle'));
+        return view('rules.rule-group.delete', ['ruleGroup' => $ruleGroup, 'subTitle' => $subTitle, 'from' => $this->requestFrom]);
     }
 
     /**
      * Actually destroy the rule group.
-     *
-     * @param  Request  $request
-     * @param  RuleGroup  $ruleGroup
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function destroy(Request $request, RuleGroup $ruleGroup)
+    public function destroy(Request $request, RuleGroup $ruleGroup): RedirectResponse
     {
-        $title = $ruleGroup->title;
+        $title  = $ruleGroup->title;
 
         /** @var RuleGroup $moveTo */
-        $moveTo = $this->repository->find((int)$request->get('move_rules_before_delete'));
+        $moveTo = $this->repository->find((int) $request->input('move_rules_before_delete'));
         $this->repository->destroy($ruleGroup, $moveTo);
 
-        session()->flash('success', (string)trans('firefly.deleted_rule_group', ['title' => $title]));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.deleted_rule_group', ['title' => $title]));
+        Preferences::mark();
 
-        return redirect($this->getPreviousUrl('rule-groups.delete.url'));
+        return redirect(route('index').$this->postFrom);
     }
 }

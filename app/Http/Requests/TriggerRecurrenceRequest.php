@@ -1,8 +1,8 @@
 <?php
-declare(strict_types=1);
+
 /*
  * TriggerRecurrenceRequest.php
- * Copyright (c) 2022 james@firefly-iii.org
+ * Copyright (c) 2023 james@firefly-iii.org
  *
  * This file is part of Firefly III (https://github.com/firefly-iii).
  *
@@ -20,38 +20,46 @@ declare(strict_types=1);
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+declare(strict_types=1);
+
 namespace FireflyIII\Http\Requests;
 
 use FireflyIII\Support\Request\ChecksLogin;
 use FireflyIII\Support\Request\ConvertsDataTypes;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Log;
 
-class TriggerRecurrenceRequest extends FormRequest
+/**
+ * Class TriggerRecurrenceRequest
+ */
+final class TriggerRecurrenceRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Returns the data required by the controller.
-     *
-     * @return array
      */
     public function getAll(): array
     {
-        return [
-            'date' => $this->getCarbonDate('date'),
-        ];
+        return ['date' => $this->getCarbonDate('date')];
     }
 
     /**
      * Rules for this request.
-     *
-     * @return array
      */
     public function rules(): array
     {
-        return [
-            'date' => 'required|date',
-        ];
+        return ['date' => ['required', 'date']];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        if ($validator->fails()) {
+            Log::channel('audit')->error(sprintf('Validation errors in %s', self::class), $validator->errors()->toArray());
+        }
     }
 }

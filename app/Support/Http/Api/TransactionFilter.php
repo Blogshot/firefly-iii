@@ -1,4 +1,5 @@
 <?php
+
 /**
  * TransactionFilter.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -23,49 +24,63 @@ declare(strict_types=1);
 
 namespace FireflyIII\Support\Http\Api;
 
-use FireflyIII\Models\TransactionType;
+use FireflyIII\Enums\TransactionTypeEnum;
 
 /**
  * Trait TransactionFilter
- *
- * @codeCoverageIgnore
  */
 trait TransactionFilter
 {
+    protected array $transactionTypes = [
+        'all'                                       => [
+            TransactionTypeEnum::WITHDRAWAL->value,
+            TransactionTypeEnum::DEPOSIT->value,
+            TransactionTypeEnum::TRANSFER->value,
+            TransactionTypeEnum::OPENING_BALANCE->value,
+            TransactionTypeEnum::RECONCILIATION->value,
+        ],
+        TransactionTypeEnum::WITHDRAWAL->value      => [TransactionTypeEnum::WITHDRAWAL->value],
+        'withdrawal'                                => [TransactionTypeEnum::WITHDRAWAL->value],
+        'withdrawals'                               => [TransactionTypeEnum::WITHDRAWAL->value],
+        'expense'                                   => [TransactionTypeEnum::WITHDRAWAL->value],
+        'expenses'                                  => [TransactionTypeEnum::WITHDRAWAL->value],
+        TransactionTypeEnum::DEPOSIT->value         => [TransactionTypeEnum::DEPOSIT->value],
+        'income'                                    => [TransactionTypeEnum::DEPOSIT->value],
+        'deposit'                                   => [TransactionTypeEnum::DEPOSIT->value],
+        'deposits'                                  => [TransactionTypeEnum::DEPOSIT->value],
+        TransactionTypeEnum::TRANSFER->value        => [TransactionTypeEnum::TRANSFER->value],
+        'transfer'                                  => [TransactionTypeEnum::TRANSFER->value],
+        'transfers'                                 => [TransactionTypeEnum::TRANSFER->value],
+        TransactionTypeEnum::OPENING_BALANCE->value => [TransactionTypeEnum::OPENING_BALANCE->value],
+        'opening_balance'                           => [TransactionTypeEnum::OPENING_BALANCE->value],
+        TransactionTypeEnum::RECONCILIATION->value  => [TransactionTypeEnum::RECONCILIATION->value],
+        'reconciliation'                            => [TransactionTypeEnum::RECONCILIATION->value],
+        'reconciliations'                           => [TransactionTypeEnum::RECONCILIATION->value],
+        'special'                                   => [TransactionTypeEnum::OPENING_BALANCE->value, TransactionTypeEnum::RECONCILIATION->value],
+        'specials'                                  => [TransactionTypeEnum::OPENING_BALANCE->value, TransactionTypeEnum::RECONCILIATION->value],
+        'default'                                   => [
+            TransactionTypeEnum::WITHDRAWAL->value,
+            TransactionTypeEnum::DEPOSIT->value,
+            TransactionTypeEnum::TRANSFER->value,
+        ],
+    ];
+
     /**
      * All the types you can request.
-     *
-     * @param  string  $type
-     *
-     * @return array
      */
     protected function mapTransactionTypes(string $type): array
     {
-        $types = [
-            'all'             => [
-                TransactionType::WITHDRAWAL,
-                TransactionType::DEPOSIT,
-                TransactionType::TRANSFER,
-                TransactionType::OPENING_BALANCE,
-                TransactionType::RECONCILIATION,
-            ],
-            'withdrawal'      => [TransactionType::WITHDRAWAL,],
-            'withdrawals'     => [TransactionType::WITHDRAWAL,],
-            'expense'         => [TransactionType::WITHDRAWAL,],
-            'expenses'        => [TransactionType::WITHDRAWAL,],
-            'income'          => [TransactionType::DEPOSIT,],
-            'deposit'         => [TransactionType::DEPOSIT,],
-            'deposits'        => [TransactionType::DEPOSIT,],
-            'transfer'        => [TransactionType::TRANSFER,],
-            'transfers'       => [TransactionType::TRANSFER,],
-            'opening_balance' => [TransactionType::OPENING_BALANCE,],
-            'reconciliation'  => [TransactionType::RECONCILIATION,],
-            'reconciliations' => [TransactionType::RECONCILIATION,],
-            'special'         => [TransactionType::OPENING_BALANCE, TransactionType::RECONCILIATION,],
-            'specials'        => [TransactionType::OPENING_BALANCE, TransactionType::RECONCILIATION,],
-            'default'         => [TransactionType::WITHDRAWAL, TransactionType::DEPOSIT, TransactionType::TRANSFER,],
-        ];
+        $return = [];
+        $parts  = explode(',', $type);
+        foreach ($parts as $part) {
+            if (array_key_exists($part, $this->transactionTypes)) {
+                $return = array_merge($return, $this->transactionTypes[$part]);
+            }
+        }
+        if (0 === count($return)) {
+            $return = $this->transactionTypes['all'];
+        }
 
-        return $types[$type] ?? $types['default'];
+        return array_unique($return);
     }
 }

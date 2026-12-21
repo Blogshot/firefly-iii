@@ -27,6 +27,7 @@ namespace FireflyIII\Http\Controllers\PiggyBank;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\PiggyBank;
 use FireflyIII\Repositories\PiggyBank\PiggyBankRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
@@ -34,61 +35,48 @@ use Illuminate\View\View;
 /**
  * Class DeleteController
  */
-class DeleteController extends Controller
+final class DeleteController extends Controller
 {
     private PiggyBankRepositoryInterface $piggyRepos;
 
     /**
      * PiggyBankController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.piggyBanks'));
-                app('view')->share('mainTitleIcon', 'fa-bullseye');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.piggyBanks'));
+            app('view')->share('mainTitleIcon', 'bi-piggy-bank');
 
-                $this->piggyRepos = app(PiggyBankRepositoryInterface::class);
+            $this->piggyRepos = app(PiggyBankRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Delete a piggy bank.
      *
-     * @param  PiggyBank  $piggyBank
-     *
      * @return Factory|View
      */
-    public function delete(PiggyBank $piggyBank)
+    public function delete(PiggyBank $piggyBank): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitle = (string)trans('firefly.delete_piggy_bank', ['name' => $piggyBank->name]);
+        $subTitle = (string) trans('firefly.delete_piggy_bank', ['name' => $piggyBank->name]);
 
-        // put previous url in session
-        $this->rememberPreviousUrl('piggy-banks.delete.url');
-
-        return view('piggy-banks.delete', compact('piggyBank', 'subTitle'));
+        return view('piggy-banks.delete', ['piggyBank' => $piggyBank, 'subTitle' => $subTitle, 'subTitleIcon' => 'bi-trash', 'from' => $this->requestFrom]);
     }
 
     /**
      * Destroy the piggy bank.
-     *
-     * @param  PiggyBank  $piggyBank
-     *
-     * @return RedirectResponse
      */
     public function destroy(PiggyBank $piggyBank): RedirectResponse
     {
-        session()->flash('success', (string)trans('firefly.deleted_piggy_bank', ['name' => $piggyBank->name]));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.deleted_piggy_bank', ['name' => $piggyBank->name]));
+        Preferences::mark();
         $this->piggyRepos->destroy($piggyBank);
 
-        return redirect($this->getPreviousUrl('piggy-banks.delete.url'));
+        return redirect(route('index').$this->postFrom);
     }
 }

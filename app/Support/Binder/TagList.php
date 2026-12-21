@@ -27,61 +27,60 @@ use FireflyIII\Models\Tag;
 use FireflyIII\Repositories\Tag\TagRepositoryInterface;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Class TagList.
  */
-class TagList implements BinderInterface
+final class TagList implements BinderInterface
 {
     /**
-     * @param  string  $value
-     * @param  Route  $route
-     *
-     * @return Collection
      * @throws NotFoundHttpException
      */
+    #[Override]
     public static function routeBinder(string $value, Route $route): Collection
     {
         if (auth()->check()) {
             if ('allTags' === $value) {
-                return auth()->user()->tags()
-                             ->orderBy('tag', 'ASC')
-                             ->get();
+                return auth()->user()->tags()->orderBy('tag', 'ASC')->get();
             }
-            $list = array_unique(array_map('\strtolower', explode(',', $value)));
-            Log::debug('List of tags is', $list);
+            if ('' === $value) {
+                Log::warning('Category list count is zero, return 404.');
 
-            if (0 === count($list)) {
-                Log::error('Tag list is empty.');
                 throw new NotFoundHttpException();
             }
 
+            $list       = array_unique(array_map(\strtolower(...), explode(',', $value)));
+            Log::debug('List of tags is', $list);
 
             /** @var TagRepositoryInterface $repository */
             $repository = app(TagRepositoryInterface::class);
             $repository->setUser(auth()->user());
-            $allTags = $repository->get();
+            $allTags    = $repository->get();
 
-            $collection = $allTags->filter(
-                static function (Tag $tag) use ($list) {
-                    if (in_array(strtolower($tag->tag), $list, true)) {
-                        return true;
-                    }
-                    if (in_array((string)$tag->id, $list, true)) {
-                        return true;
-                    }
+            $collection = $allTags->filter(static function (Tag $tag) use ($list): bool {
+                if (in_array(strtolower($tag->tag), $list, true)) {
+                    Log::debug(sprintf('TagList: (string) found tag #%d ("%s") in list.', $tag->id, $tag->tag));
 
-                    return false;
+                    return true;
                 }
-            );
+                if (in_array((string) $tag->id, $list, true)) {
+                    Log::debug(sprintf('TagList: (id) found tag #%d ("%s") in list.', $tag->id, $tag->tag));
+
+                    return true;
+                }
+
+                return false;
+            });
 
             if ($collection->count() > 0) {
                 return $collection;
             }
         }
         Log::error('TagList: user is not logged in.');
+
         throw new NotFoundHttpException();
     }
 }

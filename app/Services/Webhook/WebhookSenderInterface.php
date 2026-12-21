@@ -1,4 +1,5 @@
 <?php
+
 /*
  * WebhookSenderInterface.php
  * Copyright (c) 2021 james@firefly-iii.org
@@ -30,18 +31,9 @@ use FireflyIII\Models\WebhookMessage;
  */
 interface WebhookSenderInterface
 {
-    /**
-     * @return int
-     */
     public function getVersion(): int;
 
-    /**
-     *
-     */
     public function send(): void;
 
-    /**
-     * @param  WebhookMessage  $message
-     */
     public function setMessage(WebhookMessage $message): void;
 }

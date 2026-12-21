@@ -24,43 +24,36 @@ declare(strict_types=1);
 namespace FireflyIII\Repositories\LinkType;
 
 use Exception;
-use FireflyIII\Events\DestroyedTransactionLink;
+use FireflyIII\Exceptions\ValidationException;
 use FireflyIII\Models\LinkType;
 use FireflyIII\Models\Note;
 use FireflyIII\Models\TransactionJournal;
 use FireflyIII\Models\TransactionJournalLink;
-use FireflyIII\User;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupInterface;
+use FireflyIII\Support\Repositories\UserGroup\UserGroupTrait;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
-use Log;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class LinkTypeRepository.
- *
  */
-class LinkTypeRepository implements LinkTypeRepositoryInterface
+final class LinkTypeRepository implements LinkTypeRepositoryInterface, UserGroupInterface
 {
-    private User $user;
+    use UserGroupTrait;
 
-    /**
-     * @param  LinkType  $linkType
-     *
-     * @return int
-     */
+    #[Override]
     public function countJournals(LinkType $linkType): int
     {
         return $linkType->transactionJournalLinks()->count();
     }
 
-    /**
-     * @param  LinkType  $linkType
-     * @param  LinkType|null  $moveTo
-     *
-     * @return bool
-     */
-    public function destroy(LinkType $linkType, LinkType $moveTo = null): bool
+    #[Override]
+    public function destroy(LinkType $linkType, ?LinkType $moveTo = null): bool
     {
-        if (null !== $moveTo) {
-            TransactionJournalLink::where('link_type_id', $linkType->id)->update(['link_type_id' => $moveTo->id]);
+        if ($moveTo instanceof LinkType) {
+            TransactionJournalLink::query()->where('link_type_id', $linkType->id)->update(['link_type_id' => $moveTo->id]);
         }
         $linkType->delete();
 
@@ -68,100 +61,96 @@ class LinkTypeRepository implements LinkTypeRepositoryInterface
     }
 
     /**
-     * @param  LinkType  $linkType
-     * @param  array  $data
-     *
-     * @return LinkType
-     */
-    public function update(LinkType $linkType, array $data): LinkType
-    {
-        if (array_key_exists('name', $data) && '' !== (string)$data['name']) {
-            $linkType->name = $data['name'];
-        }
-        if (array_key_exists('inward', $data) && '' !== (string)$data['inward']) {
-            $linkType->inward = $data['inward'];
-        }
-        if (array_key_exists('outward', $data) && '' !== (string)$data['outward']) {
-            $linkType->outward = $data['outward'];
-        }
-        $linkType->save();
-
-        return $linkType;
-    }
-
-    /**
-     * @param  TransactionJournalLink  $link
-     *
-     * @return bool
      * @throws Exception
      */
+    #[Override]
     public function destroyLink(TransactionJournalLink $link): bool
     {
-        event(new DestroyedTransactionLink($link));
         $link->delete();
 
         return true;
     }
 
+    #[Override]
+    public function find(int $linkTypeId): ?LinkType
+    {
+        return LinkType::find($linkTypeId);
+    }
+
+    #[Override]
+    public function findByName(?string $name = null): ?LinkType
+    {
+        if (null === $name) {
+            return null;
+        }
+
+        return LinkType::query()->where('name', $name)->first();
+    }
+
     /**
      * Check if link exists between journals.
-     *
-     * @param  TransactionJournal  $one
-     * @param  TransactionJournal  $two
-     *
-     * @return bool
      */
+    #[Override]
     public function findLink(TransactionJournal $one, TransactionJournal $two): bool
     {
         Log::debug(sprintf('Now in findLink(%d, %d)', $one->id, $two->id));
         $count         = TransactionJournalLink::whereDestinationId($one->id)->whereSourceId($two->id)->count();
         $opposingCount = TransactionJournalLink::whereDestinationId($two->id)->whereSourceId($one->id)->count();
 
-        return $count + $opposingCount > 0;
+        return ($count + $opposingCount) > 0;
+    }
+
+    /**
+     * See if such a link already exists (and get it).
+     */
+    #[Override]
+    public function findSpecificLink(LinkType $linkType, TransactionJournal $inward, TransactionJournal $outward): ?TransactionJournalLink
+    {
+        return TransactionJournalLink::query()->where('link_type_id', $linkType->id)->where('source_id', $inward->id)->where('destination_id', $outward->id)->first();
+    }
+
+    #[Override]
+    public function get(): Collection
+    {
+        return LinkType::query()->orderBy('name', 'ASC')->get();
     }
 
     /**
      * Return array of all journal ID's for this type of link.
-     *
-     * @param  LinkType  $linkType
-     *
-     * @return array
      */
+    #[Override]
     public function getJournalIds(LinkType $linkType): array
     {
         $links        = $linkType->transactionJournalLinks()->get(['source_id', 'destination_id']);
         $sources      = $links->pluck('source_id')->toArray();
         $destinations = $links->pluck('destination_id')->toArray();
+        $joined       = array_unique(array_merge($sources, $destinations));
 
-        return array_unique(array_merge($sources, $destinations));
-    }
-
-    /**
-     * @return Collection
-     */
-    public function get(): Collection
-    {
-        return LinkType::orderBy('name', 'ASC')->get();
+        return $this->user->transactionJournals()
+            ->whereIn('id', $joined)
+            ->get(['transaction_journals.id'])
+            ->pluck('id')
+            ->toArray()
+        ;
     }
 
     /**
      * Returns all the journal links (of a specific type).
-     *
-     * @param  LinkType|null  $linkType
-     *
-     * @return Collection
      */
-    public function getJournalLinks(LinkType $linkType = null): Collection
+    #[Override]
+    public function getJournalLinks(?LinkType $linkType = null): Collection
     {
-        $query = TransactionJournalLink::with(['source', 'destination'])
-                                       ->leftJoin('transaction_journals as source_journals', 'journal_links.source_id', '=', 'source_journals.id')
-                                       ->leftJoin('transaction_journals as dest_journals', 'journal_links.destination_id', '=', 'dest_journals.id')
-                                       ->where('source_journals.user_id', $this->user->id)
-                                       ->where('dest_journals.user_id', $this->user->id)
-                                       ->whereNull('source_journals.deleted_at')
-                                       ->whereNull('dest_journals.deleted_at');
+        $query = TransactionJournalLink::query()
+            ->with(['source', 'destination'])
+            ->leftJoin('transaction_journals as source_journals', 'journal_links.source_id', '=', 'source_journals.id')
+            ->leftJoin('transaction_journals as dest_journals', 'journal_links.destination_id', '=', 'dest_journals.id')
+            ->where('source_journals.user_id', $this->user->id)
+            ->where('dest_journals.user_id', $this->user->id)
+            ->whereNull('source_journals.deleted_at')
+            ->whereNull('dest_journals.deleted_at')
+        ;
 
-        if (null !== $linkType) {
+        if ($linkType instanceof LinkType) {
             $query->where('journal_links.link_type_id', $linkType->id);
         }
 
@@ -180,37 +169,18 @@ class LinkTypeRepository implements LinkTypeRepositoryInterface
 
     /**
      * Return list of existing connections.
-     *
-     * @param  TransactionJournal  $journal
-     *
-     * @return Collection
      */
+    #[Override]
     public function getLinks(TransactionJournal $journal): Collection
     {
         $outward = TransactionJournalLink::whereSourceId($journal->id)->get();
         $inward  = TransactionJournalLink::whereDestinationId($journal->id)->get();
         $merged  = $outward->merge($inward);
 
-        return $merged->filter(
-            function (TransactionJournalLink $link) {
-                return (null !== $link->source && null !== $link->destination);
-            }
-        );
+        return $merged->filter(static fn (TransactionJournalLink $link): bool => null !== $link->source && null !== $link->destination);
     }
 
-    /**
-     * @param  User  $user
-     */
-    public function setUser(User $user): void
-    {
-        $this->user = $user;
-    }
-
-    /**
-     * @param  array  $data
-     *
-     * @return LinkType
-     */
+    #[Override]
     public function store(array $data): LinkType
     {
         $linkType           = new LinkType();
@@ -226,32 +196,28 @@ class LinkTypeRepository implements LinkTypeRepositoryInterface
     /**
      * Store link between two journals.
      *
-     * @param  array  $information
-     * @param  TransactionJournal  $inward
-     * @param  TransactionJournal  $outward
-     *
-     * @return TransactionJournalLink|null
      * @throws Exception
      */
+    #[Override]
     public function storeLink(array $information, TransactionJournal $inward, TransactionJournal $outward): ?TransactionJournalLink
     {
-        $linkType = $this->find((int)($information['link_type_id'] ?? 0));
+        $linkType = $this->find((int) ($information['link_type_id'] ?? 0));
 
-        if (null === $linkType) {
+        if (!$linkType instanceof LinkType) {
             $linkType = $this->findByName($information['link_type_name']);
         }
 
-        if (null === $linkType) {
+        if (!$linkType instanceof LinkType) {
             return null;
         }
 
         // might exist already:
         $existing = $this->findSpecificLink($linkType, $inward, $outward);
-        if (null !== $existing) {
+        if ($existing instanceof TransactionJournalLink) {
             return $existing;
         }
 
-        $link = new TransactionJournalLink();
+        $link     = new TransactionJournalLink();
         $link->linkType()->associate($linkType);
         if ('inward' === $information['direction']) {
             Log::debug(sprintf('Link type is inwards ("%s"), so %d is source and %d is destination.', $linkType->inward, $inward->id, $outward->id));
@@ -267,55 +233,88 @@ class LinkTypeRepository implements LinkTypeRepositoryInterface
         $link->save();
 
         // make note in noteable:
-        $this->setNoteText($link, (string)$information['notes']);
+        $this->setNoteText($link, (string) $information['notes']);
 
         return $link;
     }
 
-    /**
-     * @param  int  $linkTypeId
-     *
-     * @return LinkType|null
-     */
-    public function find(int $linkTypeId): ?LinkType
+    #[Override]
+    public function switchLink(TransactionJournalLink $link): bool
     {
-        return LinkType::find($linkTypeId);
+        $source               = $link->source_id;
+        $link->source_id      = $link->destination_id;
+        $link->destination_id = $source;
+        $link->save();
+
+        return true;
     }
 
-    /**
-     * @param  string|null  $name
-     *
-     * @return LinkType|null
-     */
-    public function findByName(string $name = null): ?LinkType
+    #[Override]
+    public function switchLinkById(int $linkId): bool
     {
-        if (null === $name) {
-            return null;
+        /** @var null|TransactionJournalLink $link */
+        $link = TransactionJournalLink::find($linkId);
+        if (null !== $link && $link->source->user->id === $this->user->id) {
+            $this->switchLink($link);
         }
 
-        return LinkType::where('name', $name)->first();
+        return true;
     }
 
-    /**
-     * See if such a link already exists (and get it).
-     *
-     * @param  LinkType  $linkType
-     * @param  TransactionJournal  $inward
-     * @param  TransactionJournal  $outward
-     *
-     * @return TransactionJournalLink|null
-     */
-    public function findSpecificLink(LinkType $linkType, TransactionJournal $inward, TransactionJournal $outward): ?TransactionJournalLink
+    #[Override]
+    public function update(LinkType $linkType, array $data): LinkType
     {
-        return TransactionJournalLink::where('link_type_id', $linkType->id)
-                                     ->where('source_id', $inward->id)
-                                     ->where('destination_id', $outward->id)->first();
+        if (array_key_exists('name', $data) && '' !== (string) $data['name']) {
+            $linkType->name = $data['name'];
+        }
+        if (array_key_exists('inward', $data) && '' !== (string) $data['inward']) {
+            $linkType->inward = $data['inward'];
+        }
+        if (array_key_exists('outward', $data) && '' !== (string) $data['outward']) {
+            $linkType->outward = $data['outward'];
+        }
+        $linkType->save();
+
+        return $linkType;
     }
 
     /**
-     * @param  TransactionJournalLink  $link
-     * @param  string  $text
+     * Update an existing transaction journal link.
      *
+     * @throws Exception
+     */
+    #[Override]
+    public function updateLink(TransactionJournalLink $journalLink, array $data): TransactionJournalLink
+    {
+        $journalLink->source_id      = $data['inward_id'] ?? $journalLink->source_id;
+        $journalLink->destination_id = $data['outward_id'] ?? $journalLink->destination_id;
+
+        try {
+            $journalLink->save();
+        } catch (QueryException $e) {
+            Log::error($e->getMessage());
+
+            throw new ValidationException('Invalid link.');
+        }
+        if (array_key_exists('link_type_name', $data)) {
+            $linkType = LinkType::whereName($data['link_type_name'])->first();
+            if (null !== $linkType) {
+                $journalLink->link_type_id = $linkType->id;
+                $journalLink->save();
+            }
+            $journalLink->refresh();
+        }
+
+        $journalLink->link_type_id   = $data['link_type_id'] ?? $journalLink->link_type_id;
+        $journalLink->save();
+        if (array_key_exists('notes', $data) && null !== $data['notes']) {
+            $this->setNoteText($journalLink, $data['notes']);
+        }
+
+        return $journalLink;
+    }
+
+    /**
      * @throws Exception
      */
     private function setNoteText(TransactionJournalLink $link, string $text): void
@@ -332,66 +331,5 @@ class LinkTypeRepository implements LinkTypeRepositoryInterface
             return;
         }
         $dbNote?->delete();
-    }
-
-    /**
-     * @inheritDoc
-     */
-    public function switchLinkById(int $linkId): bool
-    {
-        /** @var TransactionJournalLink $link */
-        $link = TransactionJournalLink::find($linkId);
-        if (null !== $link && $link->source->user->id === $this->user->id) {
-            $this->switchLink($link);
-        }
-
-        return true;
-    }
-
-    /**
-     * @param  TransactionJournalLink  $link
-     *
-     * @return bool
-     */
-    public function switchLink(TransactionJournalLink $link): bool
-    {
-        $source               = $link->source_id;
-        $link->source_id      = $link->destination_id;
-        $link->destination_id = $source;
-        $link->save();
-
-        return true;
-    }
-
-    /**
-     * Update an existing transaction journal link.
-     *
-     * @param  TransactionJournalLink  $journalLink
-     * @param  array  $data
-     *
-     * @return TransactionJournalLink
-     * @throws Exception
-     */
-    public function updateLink(TransactionJournalLink $journalLink, array $data): TransactionJournalLink
-    {
-        $journalLink->source_id      = $data['inward_id'] ?: $journalLink->source_id;
-        $journalLink->destination_id = $data['outward_id'] ?: $journalLink->destination_id;
-        $journalLink->save();
-        if (array_key_exists('link_type_name', $data)) {
-            $linkType = LinkType::whereName($data['link_type_name'])->first();
-            if (null !== $linkType) {
-                $journalLink->link_type_id = $linkType->id;
-                $journalLink->save();
-            }
-            $journalLink->refresh();
-        }
-
-        $journalLink->link_type_id = $data['link_type_id'] ?: $journalLink->link_type_id;
-        $journalLink->save();
-        if (array_key_exists('notes', $data) && null !== $data['notes']) {
-            $this->setNoteText($journalLink, $data['notes']);
-        }
-
-        return $journalLink;
     }
 }

@@ -24,43 +24,38 @@ declare(strict_types=1);
 namespace FireflyIII\Generator\Chart\Basic;
 
 use FireflyIII\Support\ChartColour;
+use FireflyIII\Support\Facades\Steam;
+use Illuminate\Support\Facades\Log;
+use Override;
 
 /**
  * Class ChartJsGenerator.
  */
-class ChartJsGenerator implements GeneratorInterface
+final class ChartJsGenerator implements GeneratorInterface
 {
     /**
      * Expects data as:.
      *
      * key => [value => x, 'currency_symbol' => 'x']
-     *
-     * @param  array  $data
-     *
-     * @return array
      */
+    #[Override]
     public function multiCurrencyPieChart(array $data): array
     {
-        $chartData = [
-            'datasets' => [
-                0 => [],
-            ],
-            'labels'   => [],
-        ];
+        $chartData = ['datasets' => [0 => []], 'labels' => []];
 
-        $amounts  = array_column($data, 'amount');
-        $next     = next($amounts);
-        $sortFlag = SORT_ASC;
-        if (!is_bool($next) && 1 === bccomp((string)$next, '0')) {
+        $amounts   = array_column($data, 'amount');
+        $next      = next($amounts);
+        $sortFlag  = SORT_ASC;
+        if (!is_bool($next) && 1 === bccomp((string) $next, '0')) {
             $sortFlag = SORT_DESC;
         }
         array_multisort($amounts, $sortFlag, $data);
         unset($next, $sortFlag, $amounts);
 
-        $index = 0;
+        $index     = 0;
         foreach ($data as $key => $valueArray) {
             // make larger than 0
-            $chartData['datasets'][0]['data'][]            = app('steam')->positive((string)$valueArray['amount']);
+            $chartData['datasets'][0]['data'][]            = Steam::positive((string) $valueArray['amount']);
             $chartData['datasets'][0]['backgroundColor'][] = ChartColour::getColour($index);
             $chartData['datasets'][0]['currency_symbol'][] = $valueArray['currency_symbol'];
             $chartData['labels'][]                         = $key;
@@ -99,19 +94,23 @@ class ChartJsGenerator implements GeneratorInterface
      *    ]
      *
      *  // it's five.
-     *
-     * @param  array  $data
-     *
-     * @return array
      */
-    public function multiSet(array $data): array
+    #[Override]
+    public function multiSet(array $data, array $labels = []): array
     {
         reset($data);
-        $first = current($data);
+        $first     = current($data);
         if (!is_array($first)) {
             return [];
         }
-        $labels = is_array($first['entries']) ? array_keys($first['entries']) : [];
+        Log::debug('Now in multiSet()');
+        if (0 !== count($labels)) {
+            Log::debug('Labels are given: ', $labels);
+        }
+        if (0 === count($labels)) {
+            $labels = is_array($first['entries']) ? array_keys($first['entries']) : [];
+            Log::debug('Labels are generated: ', $labels);
+        }
 
         $chartData = [
             'count'    => count($data),
@@ -121,11 +120,7 @@ class ChartJsGenerator implements GeneratorInterface
         unset($first, $labels);
 
         foreach ($data as $set) {
-            $currentSet = [
-                'label' => $set['label'],
-                'type'  => $set['type'] ?? 'line',
-                'data'  => array_values($set['entries']),
-            ];
+            $currentSet              = ['label' => $set['label'] ?? '(no label)', 'type' => $set['type'] ?? 'line', 'data' => array_values($set['entries'])];
             if (array_key_exists('yAxisID', $set)) {
                 $currentSet['yAxisID'] = $set['yAxisID'];
             }
@@ -148,37 +143,29 @@ class ChartJsGenerator implements GeneratorInterface
      * Expects data as:.
      *
      * key => value
-     *
-     * @param  array  $data
-     *
-     * @return array
      */
+    #[Override]
     public function pieChart(array $data): array
     {
-        $chartData = [
-            'datasets' => [
-                0 => [],
-            ],
-            'labels'   => [],
-        ];
+        $chartData = ['datasets' => [0 => []], 'labels' => []];
 
         // sort by value, keep keys.
         // different sort when values are positive and when they're negative.
         asort($data);
-        $next = next($data);
-        if (!is_bool($next) && 1 === bccomp((string)$next, '0')) {
+        $next      = next($data);
+        if (!is_bool($next) && 1 === bccomp((string) $next, '0')) {
             // next is positive, sort other way around.
             arsort($data);
         }
         unset($next);
 
-        $index = 0;
+        $index     = 0;
         foreach ($data as $key => $value) {
             // make larger than 0
-            $chartData['datasets'][0]['data'][]            = app('steam')->positive((string)$value);
+            $chartData['datasets'][0]['data'][]            = Steam::positive((string) $value);
             $chartData['datasets'][0]['backgroundColor'][] = ChartColour::getColour($index);
 
-            $chartData['labels'][] = $key;
+            $chartData['labels'][]                         = $key;
             ++$index;
         }
 
@@ -189,23 +176,14 @@ class ChartJsGenerator implements GeneratorInterface
      * Will generate a (ChartJS) compatible array from the given input. Expects this format:.
      *
      * 'label-of-entry' => value
-     *
-     * @param  string  $setLabel
-     * @param  array  $data
-     *
-     * @return array
      */
+    #[Override]
     public function singleSet(string $setLabel, array $data): array
     {
         return [
             'count'    => 1,
             'labels'   => array_keys($data), // take ALL labels from the first set.
-            'datasets' => [
-                [
-                    'label' => $setLabel,
-                    'data'  => array_values($data),
-                ],
-            ],
+            'datasets' => [['label' => $setLabel, 'data' => array_values($data)]],
         ];
     }
 }

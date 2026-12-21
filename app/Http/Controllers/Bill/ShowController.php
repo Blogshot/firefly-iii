@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ShowController.php
  * Copyright (c) 2020 james@firefly-iii.org
@@ -24,19 +25,20 @@ declare(strict_types=1);
 namespace FireflyIII\Http\Controllers\Bill;
 
 use Carbon\Carbon;
-use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Http\Controllers\Controller;
-use FireflyIII\Models\Attachment;
 use FireflyIII\Models\Bill;
 use FireflyIII\Repositories\Bill\BillRepositoryInterface;
+use FireflyIII\Support\Facades\Navigation;
+use FireflyIII\Support\Facades\Preferences;
+use FireflyIII\Support\JsonApi\Enrichments\SubscriptionEnrichment;
 use FireflyIII\TransactionRules\Engine\RuleEngineInterface;
 use FireflyIII\Transformers\AttachmentTransformer;
 use FireflyIII\Transformers\BillTransformer;
+use FireflyIII\User;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Redirector;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
 use League\Fractal\Manager;
@@ -49,14 +51,12 @@ use Symfony\Component\HttpFoundation\ParameterBag;
 /**
  * Class ShowController
  */
-class ShowController extends Controller
+final class ShowController extends Controller
 {
     private BillRepositoryInterface $repository;
 
     /**
      * BillController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
@@ -64,40 +64,29 @@ class ShowController extends Controller
 
         app('view')->share('showBudget', true);
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.bills'));
-                app('view')->share('mainTitleIcon', 'fa-calendar-o');
-                $this->repository = app(BillRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.bills'));
+            app('view')->share('mainTitleIcon', 'bi-calendar');
+            $this->repository = app(BillRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Rescan bills for transactions.
-     *
-     * @param  Request  $request
-     * @param  Bill  $bill
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function rescan(Request $request, Bill $bill)
+    public function rescan(Request $request, Bill $bill): RedirectResponse
     {
-        $total = 0;
+        $total      = 0;
         if (false === $bill->active) {
-            $request->session()->flash('warning', (string)trans('firefly.cannot_scan_inactive_bill'));
+            $request->session()->flash('warning', (string) trans('firefly.cannot_scan_inactive_bill'));
 
             return redirect(route('bills.show', [$bill->id]));
         }
-        $set = new Collection();
-        if (true === $bill->active) {
-            $set   = $this->repository->getRulesForBill($bill);
-            $total = 0;
-        }
+        $set        = $this->repository->getRulesForBill($bill);
         if (0 === $set->count()) {
-            $request->session()->flash('error', (string)trans('firefly.no_rules_for_bill'));
+            $request->session()->flash('error', (string) trans('firefly.no_rules_for_bill'));
 
             return redirect(route('bills.show', [$bill->id]));
         }
@@ -113,8 +102,8 @@ class ShowController extends Controller
         // file the rule(s)
         $ruleEngine->fire();
 
-        $request->session()->flash('success', (string)trans_choice('firefly.rescanned_bill', $total));
-        app('preferences')->mark();
+        $request->session()->flash('success', trans_choice('firefly.rescanned_bill', $total));
+        Preferences::mark();
 
         return redirect(route('bills.show', [$bill->id]));
     }
@@ -122,39 +111,55 @@ class ShowController extends Controller
     /**
      * Show a bill.
      *
-     * @param  Request  $request
-     * @param  Bill  $bill
-     *
      * @return Factory|View
-     * @throws FireflyException
+     *
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      */
-    public function show(Request $request, Bill $bill)
+    public function show(Request $request, Bill $bill): Factory|\Illuminate\Contracts\View\View
     {
+        $this->repository->correctTransfers();
         // add info about rules:
-        $rules    = $this->repository->getRulesForBill($bill);
-        $subTitle = $bill->name;
+        $rules                      = $this->repository->getRulesForBill($bill);
+        $subTitle                   = $bill->name;
+
         /** @var Carbon $start */
-        $start = session('start');
+        $start                      = session('start');
+
         /** @var Carbon $end */
-        $end            = session('end');
-        $year           = $start->year;
-        $page           = (int)$request->get('page');
-        $pageSize       = (int)app('preferences')->get('listPageSize', 50)->data;
-        $yearAverage    = $this->repository->getYearAverage($bill, $start);
-        $overallAverage = $this->repository->getOverallAverage($bill);
-        $manager        = new Manager();
+        $end                        = session('end');
+        $year                       = $start->year;
+        $page                       = (int) $request->input('page');
+        $page                       = clamp($page, 1, 2 ** 16);
+        $pageSize                   = (int) Preferences::get('listPageSize', 50)->data;
+        $yearAverage                = $this->repository->getYearAverage($bill, $start);
+        $overallAverage             = $this->repository->getOverallAverage($bill);
+        $manager                    = new Manager();
         $manager->setSerializer(new DataArraySerializer());
         $manager->parseIncludes(['attachments', 'notes']);
 
+        // add another period to end, could fix 8163
+        $range                      = Navigation::getViewRange(true);
+        $end                        = Navigation::addPeriod($end, $range);
+
         // Make a resource out of the data and
-        $parameters = new ParameterBag();
+        $parameters                 = new ParameterBag();
         $parameters->set('start', $start);
         $parameters->set('end', $end);
 
+        // enrich
+        /** @var User $admin */
+        $admin                      = auth()->user();
+        $enrichment                 = new SubscriptionEnrichment();
+        $enrichment->setUser($admin);
+        $enrichment->setStart($start);
+        $enrichment->setEnd($end);
+
+        /** @var Bill $bill */
+        $bill                       = $enrichment->enrichSingle($bill);
+
         /** @var BillTransformer $transformer */
-        $transformer = app(BillTransformer::class);
+        $transformer                = app(BillTransformer::class);
         $transformer->setParameters($parameters);
 
         $resource                   = new Item($bill, $transformer, 'bill');
@@ -162,28 +167,31 @@ class ShowController extends Controller
         $object['data']['currency'] = $bill->transactionCurrency;
 
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setBill($bill)->setLimit($pageSize)->setPage($page)->withBudgetInformation()
-                  ->withCategoryInformation()->withAccountInformation();
-        $groups = $collector->getPaginatedGroups();
+        $collector                  = app(GroupCollectorInterface::class);
+        $collector->setBill($bill)->setLimit($pageSize)->setPage($page)->withBudgetInformation()->withCategoryInformation()->withAccountInformation();
+        $groups                     = $collector->getPaginatedGroups();
         $groups->setPath(route('bills.show', [$bill->id]));
 
         // transform any attachments as well.
-        $collection  = $this->repository->getAttachments($bill);
-        $attachments = new Collection();
-
+        $collection                 = $this->repository->getAttachments($bill);
+        $attachments                = new Collection();
 
         if ($collection->count() > 0) {
             /** @var AttachmentTransformer $transformer */
             $transformer = app(AttachmentTransformer::class);
-            $attachments = $collection->each(
-                static function (Attachment $attachment) use ($transformer) {
-                    return $transformer->transform($attachment);
-                }
-            );
+            $attachments = $collection->each($transformer->transform(...));
         }
 
-
-        return view('bills.show', compact('attachments', 'groups', 'rules', 'yearAverage', 'overallAverage', 'year', 'object', 'bill', 'subTitle'));
+        return view('bills.show', [
+            'attachments'    => $attachments,
+            'groups'         => $groups,
+            'rules'          => $rules,
+            'yearAverage'    => $yearAverage,
+            'overallAverage' => $overallAverage,
+            'year'           => $year,
+            'object'         => $object,
+            'bill'           => $bill,
+            'subTitle'       => $subTitle,
+        ]);
     }
 }

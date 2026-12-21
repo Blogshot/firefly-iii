@@ -1,4 +1,5 @@
 <?php
+
 /**
  * LinkTypeStoreRequest.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -29,39 +30,31 @@ use Illuminate\Foundation\Http\FormRequest;
 
 /**
  * Class StoreRequest
- *
- * @codeCoverageIgnore
  */
-class StoreRequest extends FormRequest
+final class StoreRequest extends FormRequest
 {
-    use ConvertsDataTypes;
     use ChecksLogin;
+    use ConvertsDataTypes;
+
+    protected array $acceptedRoles = [];
 
     /**
      * Get all data from the request.
-     *
-     * @return array
      */
     public function getAll(): array
     {
-        return [
-            'name'    => $this->convertString('name'),
-            'outward' => $this->convertString('outward'),
-            'inward'  => $this->convertString('inward'),
-        ];
+        return ['name' => $this->convertString('name'), 'outward' => $this->convertString('outward'), 'inward' => $this->convertString('inward')];
     }
 
     /**
      * The rules that the incoming request must be matched against.
-     *
-     * @return array
      */
     public function rules(): array
     {
         return [
-            'name'    => 'required|unique:link_types,name|min:1',
-            'outward' => 'required|unique:link_types,outward|min:1|different:inward',
-            'inward'  => 'required|unique:link_types,inward|min:1|different:outward',
+            'name'    => ['required', 'unique:link_types,name', 'min:1', 'max:1024'],
+            'outward' => ['required', 'unique:link_types,outward', 'min:1', 'different:inward', 'max:1024'],
+            'inward'  => ['required', 'unique:link_types,inward', 'min:1', 'different:outward', 'max:1024'],
         ];
     }
 }

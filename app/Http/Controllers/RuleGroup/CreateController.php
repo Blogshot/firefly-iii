@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CreateController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -26,38 +27,34 @@ namespace FireflyIII\Http\Controllers\RuleGroup;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Http\Requests\RuleGroupFormRequest;
 use FireflyIII\Repositories\RuleGroup\RuleGroupRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Routing\Redirector;
 use Illuminate\View\View;
 
 /**
  * Class CreateController
  */
-class CreateController extends Controller
+final class CreateController extends Controller
 {
     /** @var RuleGroupRepositoryInterface */
     private $repository;
 
     /**
      * CreateController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.rules'));
-                app('view')->share('mainTitleIcon', 'fa-random');
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.rules'));
+            app('view')->share('mainTitleIcon', 'bi-shuffle');
 
-                $this->repository = app(RuleGroupRepositoryInterface::class);
+            $this->repository = app(RuleGroupRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
@@ -65,42 +62,31 @@ class CreateController extends Controller
      *
      * @return Factory|View
      */
-    public function create()
+    public function create(): Factory|\Illuminate\Contracts\View\View
     {
-        $subTitleIcon = 'fa-clone';
-        $subTitle     = (string)trans('firefly.make_new_rule_group');
+        $subTitleIcon = 'bi-copy';
+        $subTitle     = (string) trans('firefly.make_new_rule_group');
 
-        // put previous url in session if not redirect from store (not "create another").
-        if (true !== session('rule-groups.create.fromStore')) {
-            $this->rememberPreviousUrl('rule-groups.create.url');
-        }
-        session()->forget('rule-groups.create.fromStore');
-
-        return view('rules.rule-group.create', compact('subTitleIcon', 'subTitle'));
+        return view('rules.rule-group.create', ['subTitleIcon' => $subTitleIcon, 'subTitle' => $subTitle, 'from' => $this->requestFrom]);
     }
 
     /**
      * Store the rule group.
      *
-     * @param  RuleGroupFormRequest  $request
-     *
-     * @return RedirectResponse|Redirector
+     * @return RedirectResponse
      */
     public function store(RuleGroupFormRequest $request)
     {
         $data      = $request->getRuleGroupData();
         $ruleGroup = $this->repository->store($data);
 
-        session()->flash('success', (string)trans('firefly.created_new_rule_group', ['title' => $ruleGroup->title]));
-        app('preferences')->mark();
+        session()->flash('success', (string) trans('firefly.created_new_rule_group', ['title' => $ruleGroup->title]));
+        Preferences::mark();
 
-        $redirect = redirect($this->getPreviousUrl('rule-groups.create.url'));
-        if (1 === (int)$request->get('create_another')) {
-            session()->put('rule-groups.create.fromStore', true);
-
-            $redirect = redirect(route('rule-groups.create'))->withInput();
+        if (1 === (int) $request->input('create_another')) {
+            return redirect(route('rule-groups.create'))->withInput();
         }
 
-        return $redirect;
+        return redirect(route('index').$this->postFrom);
     }
 }

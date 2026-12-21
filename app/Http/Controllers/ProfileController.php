@@ -23,300 +23,153 @@ declare(strict_types=1);
 
 namespace FireflyIII\Http\Controllers;
 
-use Auth;
-use DB;
-use FireflyIII\Events\UserChangedEmail;
+use Exception;
+use FireflyIII\Events\Security\User\UserChangedEmailAddress;
 use FireflyIII\Exceptions\FireflyException;
 use FireflyIII\Exceptions\ValidationException;
 use FireflyIII\Http\Middleware\IsDemoUser;
 use FireflyIII\Http\Requests\DeleteAccountFormRequest;
 use FireflyIII\Http\Requests\EmailFormRequest;
 use FireflyIII\Http\Requests\ProfileFormRequest;
-use FireflyIII\Http\Requests\TokenFormRequest;
 use FireflyIII\Models\Preference;
 use FireflyIII\Repositories\User\UserRepositoryInterface;
 use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\Support\Http\Controllers\CreateStuff;
 use FireflyIII\User;
-use Google2FA;
-use Hash;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Auth\Guard;
-use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Validation\Factory as ValidationFactory;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
-use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
-use Laravel\Passport\ClientRepository;
-use Log;
-use PragmaRX\Google2FA\Exceptions\IncompatibleWithGoogleAuthenticatorException;
-use PragmaRX\Google2FA\Exceptions\InvalidCharactersException;
-use PragmaRX\Google2FA\Exceptions\SecretKeyTooShortException;
-use PragmaRX\Recovery\Recovery;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
+use SensitiveParameter;
 
 /**
  * Class ProfileController.
  *
  * @method Guard guard()
- *
  */
-class ProfileController extends Controller
+final class ProfileController extends Controller
 {
     use CreateStuff;
 
     protected bool $internalAuth;
-    protected bool $internalIdentity;
 
     /**
      * ProfileController constructor.
-     *
-     * @codeCoverageIgnore
      */
-    public function __construct()
-    {
+    public function __construct(
+        protected ValidationFactory $validation,
+    ) {
         parent::__construct();
 
-        $this->middleware(
-            static function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.profile'));
-                app('view')->share('mainTitleIcon', 'fa-user');
+        $this->middleware(static function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.profile'));
+            app('view')->share('mainTitleIcon', 'bi-person');
 
-                return $next($request);
-            }
-        );
-        $loginProvider          = config('firefly.login_provider');
-        $authGuard              = config('firefly.authentication_guard');
-        $this->internalAuth     = 'web' === $authGuard;
-        $this->internalIdentity = 'eloquent' === $loginProvider;
-        Log::debug(sprintf('ProfileController::__construct(). Login provider is "%s", authentication guard is "%s"', $loginProvider, $authGuard));
+            return $next($request);
+        });
+        $authGuard          = config('firefly.authentication_guard');
+        $this->internalAuth = 'web' === $authGuard;
+        Log::debug(sprintf('ProfileController::__construct(). Authentication guard is "%s"', $authGuard));
 
         $this->middleware(IsDemoUser::class)->except(['index']);
     }
 
     /**
-     * View that generates a 2FA code for the user.
+     * Change your password.
      *
-     * @param  Request  $request
-     *
-     * @return Factory|View|RedirectResponse
-     * @throws IncompatibleWithGoogleAuthenticatorException
-     * @throws InvalidCharactersException
-     * @throws SecretKeyTooShortException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
+     * @return Factory|RedirectResponse|View
      */
-    public function code(Request $request): Factory|View|RedirectResponse
+    public function changePassword(Request $request): Factory|\Illuminate\Contracts\View\View|Redirector|RedirectResponse
     {
-        if (!$this->internalAuth || !$this->internalIdentity) {
+        if (!$this->internalAuth) {
             $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
 
             return redirect(route('profile.index'));
         }
-        $domain           = $this->getDomain();
-        $secretPreference = Preferences::get('temp-mfa-secret');
-        $codesPreference  = Preferences::get('temp-mfa-codes');
 
-        // generate secret if not in session
-        if (null === $secretPreference) {
-            // generate secret + store + flash
-            $secret = Google2FA::generateSecretKey();
-            Preferences::set('temp-mfa-secret', $secret);
-        }
+        $title        = auth()->user()->email;
+        $subTitle     = (string) trans('firefly.change_your_password');
+        $subTitleIcon = 'bi-key';
 
-        // re-use secret if in session
-        if (null !== $secretPreference) {
-            // get secret from session and flash
-            $secret = $secretPreference->data;
-        }
-
-        // generate recovery codes if not in session:
-        $recoveryCodes = '';
-
-        if (null === $codesPreference) {
-            // generate codes + store + flash:
-            $recovery      = app(Recovery::class);
-            $recoveryCodes = $recovery->lowercase()->setCount(8)->setBlocks(2)->setChars(6)->toArray();
-            Preferences::set('temp-mfa-codes', $recoveryCodes);
-        }
-
-        // get codes from session if present already:
-        if (null !== $codesPreference) {
-            $recoveryCodes = $codesPreference->data;
-        }
-
-        $codes = implode("\r\n", $recoveryCodes);
-
-        $image = Google2FA::getQRCodeInline($domain, auth()->user()->email, $secret);
-
-        return view('profile.code', compact('image', 'secret', 'codes'));
-    }
-
-    /**
-     * Screen to confirm email change.
-     *
-     * @param  UserRepositoryInterface  $repository
-     * @param  string  $token
-     *
-     * @return RedirectResponse|Redirector
-     *
-     * @throws FireflyException
-     */
-    public function confirmEmailChange(UserRepositoryInterface $repository, string $token): RedirectResponse|Redirector
-    {
-        if (!$this->internalAuth || !$this->internalIdentity) {
-            throw new FireflyException(trans('firefly.external_user_mgt_disabled'));
-        }
-        // find preference with this token value.
-        /** @var Collection $set */
-        $set  = app('preferences')->findByName('email_change_confirm_token');
-        $user = null;
-        /** @var Preference $preference */
-        foreach ($set as $preference) {
-            if ($preference->data === $token) {
-                $user = $preference->user;
-            }
-        }
-        // update user to clear blocked and blocked_code.
-        if (null === $user) {
-            throw new FireflyException('Invalid token.');
-        }
-        $repository->unblockUser($user);
-
-        // return to log in.
-        session()->flash('success', (string)trans('firefly.login_with_new_email'));
-
-        return redirect(route('login'));
+        return view('profile.change-password', ['title' => $title, 'subTitle' => $subTitle, 'subTitleIcon' => $subTitleIcon]);
     }
 
     /**
      * Delete your account view.
-     *
-     * @param  Request  $request
-     *
-     * @return View|RedirectResponse
      */
-    public function deleteAccount(Request $request): View|RedirectResponse
+    public function deleteAccount(Request $request): RedirectResponse|View
     {
-        if (!$this->internalAuth || !$this->internalIdentity) {
+        if (!$this->internalAuth) {
             $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
 
             return redirect(route('profile.index'));
         }
         $title        = auth()->user()->email;
-        $subTitle     = (string)trans('firefly.delete_account');
-        $subTitleIcon = 'fa-trash';
+        $subTitle     = (string) trans('firefly.delete_account');
+        $subTitleIcon = 'bi-trash';
 
-        return view('profile.delete-account', compact('title', 'subTitle', 'subTitleIcon'));
-    }
-
-    /**
-     * Delete 2FA routine.
-     *
-     * @return RedirectResponse|Redirector
-     */
-    public function deleteCode(Request $request): RedirectResponse|Redirector
-    {
-        if (!$this->internalAuth || !$this->internalIdentity) {
-            $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
-
-            return redirect(route('profile.index'));
-        }
-        /** @var UserRepositoryInterface $repository */
-        $repository = app(UserRepositoryInterface::class);
-
-        /** @var User $user */
-        $user = auth()->user();
-
-        Preferences::delete('temp-mfa-secret');
-        Preferences::delete('temp-mfa-codes');
-        $repository->setMFACode($user, null);
-        app('preferences')->mark();
-
-        session()->flash('success', (string)trans('firefly.pref_two_factor_auth_disabled'));
-        session()->flash('info', (string)trans('firefly.pref_two_factor_auth_remove_it'));
-
-        return redirect(route('profile.index'));
-    }
-
-    /**
-     * Enable 2FA screen.
-     *
-     * @return RedirectResponse|Redirector
-     */
-    public function enable2FA(Request $request): RedirectResponse|Redirector
-    {
-        if (!$this->internalAuth || !$this->internalIdentity) {
-            $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
-
-            return redirect(route('profile.index'));
-        }
-
-        /** @var User $user */
-        $user       = auth()->user();
-        $enabledMFA = null !== $user->mfa_secret;
-
-        // if we don't have a valid secret yet, redirect to the code page to get one.
-        if (!$enabledMFA) {
-            return redirect(route('profile.code'));
-        }
-
-        // If FF3 already has a secret, just set the two factor auth enabled to 1,
-        // and let the user continue with the existing secret.
-        session()->flash('info', (string)trans('firefly.2fa_already_enabled'));
-
-        return redirect(route('profile.index'));
+        return view('profile.delete-account', ['title' => $title, 'subTitle' => $subTitle, 'subTitleIcon' => $subTitleIcon]);
     }
 
     /**
      * Index for profile.
      *
-     * @return Factory|View
-     * @throws FireflyException
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      */
     public function index(): Factory|View
     {
         /** @var User $user */
-        $user               = auth()->user();
-        $isInternalAuth     = $this->internalAuth;
-        $isInternalIdentity = $this->internalIdentity;
-        $count              = DB::table('oauth_clients')->where('personal_access_client', true)->whereNull('user_id')->count();
-        $subTitle           = $user->email;
-        $userId             = $user->id;
-        $enabled2FA         = null !== $user->mfa_secret;
-        $mfaBackupCount     = count(app('preferences')->get('mfa_recovery', [])->data);
+        $user           = auth()->user();
+        $isInternalAuth = $this->internalAuth;
+        // $count          = DB::table('oauth_clients')->where('personal_access_client', true)->whereNull('user_id')->count();
+        $count          = 0;
+        $subTitle       = $user->email;
+        $userId         = $user->id;
+        $enabled2FA     = null !== $user->mfa_secret;
+        $recoveryData   = Preferences::get('mfa_recovery', [], true)->data;
+        if (!is_array($recoveryData)) {
+            $recoveryData = [];
+        }
+        $mfaBackupCount = count($recoveryData);
         $this->createOAuthKeys();
 
-        if (0 === $count) {
-            /** @var ClientRepository $repository */
-            $repository = app(ClientRepository::class);
-            $repository->createPersonalAccessClient(null, config('app.name').' Personal Access Client', 'http://localhost');
-        }
+        //        if (0 === $count) {
+        //            /** @var ClientRepository $repository */
+        //            $repository = app(ClientRepository::class);
+        //            $name       = sprintf('%s Personal Access Grant Client', config('app.name'));
+        //            $repository->createPersonalAccessClient(null, $name, 'http://localhost');
+        //        }
 
-        $accessToken = app('preferences')->get('access_token');
+        $accessToken    = Preferences::get('access_token');
         if (null === $accessToken) {
             $token       = $user->generateAccessToken();
-            $accessToken = app('preferences')->set('access_token', $token);
+            $accessToken = Preferences::set('access_token', $token, true);
         }
 
-        return view(
-            'profile.index',
-            compact('subTitle', 'mfaBackupCount', 'userId', 'accessToken', 'enabled2FA', 'isInternalAuth', 'isInternalIdentity')
-        );
+        return view('profile.index', [
+            'subTitle'       => $subTitle,
+            'mfaBackupCount' => $mfaBackupCount,
+            'userId'         => $userId,
+            'accessToken'    => $accessToken,
+            'enabled2FA'     => $enabled2FA,
+            'isInternalAuth' => $isInternalAuth,
+        ]);
     }
 
-    /**
-     * @return Factory|View|RedirectResponse
-     */
-    public function logoutOtherSessions(): Factory|View|RedirectResponse
+    public function logoutOtherSessions(): Factory|RedirectResponse|View
     {
         if (!$this->internalAuth) {
-            session()->flash('info', (string)trans('firefly.external_auth_disabled'));
+            session()->flash('info', (string) trans('firefly.external_auth_disabled'));
 
             return redirect(route('profile.index'));
         }
@@ -325,45 +178,11 @@ class ProfileController extends Controller
     }
 
     /**
-     * @param  Request  $request
-     *
-     * @return Factory|View|RedirectResponse
-     * @throws FireflyException
-     */
-    public function newBackupCodes(Request $request): Factory|View|RedirectResponse
-    {
-        if (!$this->internalAuth || !$this->internalIdentity) {
-            $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
-
-            return redirect(route('profile.index'));
-        }
-
-        // generate recovery codes:
-        $recovery      = app(Recovery::class);
-        $recoveryCodes = $recovery->lowercase()
-                                  ->setCount(8)     // Generate 8 codes
-                                  ->setBlocks(2)    // Every code must have 7 blocks
-                                  ->setChars(6)     // Each block must have 16 chars
-                                  ->toArray();
-        $codes         = implode("\r\n", $recoveryCodes);
-
-        app('preferences')->set('mfa_recovery', $recoveryCodes);
-        app('preferences')->mark();
-
-        return view('profile.new-backup-codes', compact('codes'));
-    }
-
-    /**
      * Submit the change email form.
-     *
-     * @param  EmailFormRequest  $request
-     * @param  UserRepositoryInterface  $repository
-     *
-     * @return Factory|RedirectResponse|Redirector
      */
-    public function postChangeEmail(EmailFormRequest $request, UserRepositoryInterface $repository): Factory|RedirectResponse|Redirector
+    public function postChangeEmail(EmailFormRequest $request, UserRepositoryInterface $repository): Factory|Redirector|RedirectResponse
     {
-        if (!$this->internalAuth || !$this->internalIdentity) {
+        if (!$this->internalAuth) {
             $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
 
             return redirect(route('profile.index'));
@@ -374,17 +193,17 @@ class ProfileController extends Controller
         $newEmail = $request->convertString('email');
         $oldEmail = $user->email;
         if ($newEmail === $user->email) {
-            session()->flash('error', (string)trans('firefly.email_not_changed'));
+            session()->flash('error', (string) trans('firefly.email_not_changed'));
 
             return redirect(route('profile.change-email'))->withInput();
         }
         $existing = $repository->findByEmail($newEmail);
-        if (null !== $existing) {
+        if ($existing instanceof User) {
             // force user logout.
-            Auth::guard()->logout(); // @phpstan-ignore-line (does not recognize function)
+            Auth::guard()->logout();
             $request->session()->invalidate();
 
-            session()->flash('success', (string)trans('firefly.email_changed'));
+            session()->flash('success', (string) trans('firefly.email_changed'));
 
             return redirect(route('index'));
         }
@@ -392,60 +211,34 @@ class ProfileController extends Controller
         // now actually update user:
         $repository->changeEmail($user, $newEmail);
 
-        event(new UserChangedEmail($user, $newEmail, $oldEmail));
+        event(new UserChangedEmailAddress($user, $newEmail, $oldEmail));
 
         // force user logout.
-        Auth::guard()->logout(); // @phpstan-ignore-line (does not recognize function)
+        Auth::guard()->logout();
         $request->session()->invalidate();
-        session()->flash('success', (string)trans('firefly.email_changed'));
+        session()->flash('success', (string) trans('firefly.email_changed'));
 
         return redirect(route('index'));
     }
 
     /**
-     * Change your email address.
-     *
-     * @param  Request  $request
-     *
-     * @return Factory|RedirectResponse|View
-     */
-    public function changeEmail(Request $request): Factory|RedirectResponse|View
-    {
-        if (!$this->internalAuth || !$this->internalIdentity) {
-            $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
-
-            return redirect(route('profile.index'));
-        }
-
-        $title        = auth()->user()->email;
-        $email        = auth()->user()->email;
-        $subTitle     = (string)trans('firefly.change_your_email');
-        $subTitleIcon = 'fa-envelope';
-
-        return view('profile.change-email', compact('title', 'subTitle', 'subTitleIcon', 'email'));
-    }
-
-    /**
      * Submit change password form.
-     *
-     * @param  ProfileFormRequest  $request
-     * @param  UserRepositoryInterface  $repository
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function postChangePassword(ProfileFormRequest $request, UserRepositoryInterface $repository)
+    public function postChangePassword(ProfileFormRequest $request, UserRepositoryInterface $repository): RedirectResponse
     {
-        if (!$this->internalAuth || !$this->internalIdentity) {
+        if (!$this->internalAuth) {
             $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
 
             return redirect(route('profile.index'));
         }
 
         // the request has already validated both new passwords must be equal.
-        $current = $request->get('current_password');
-        $new     = $request->get('new_password');
+        $current = $request->input('current_password');
+        $new     = $request->input('new_password');
+
         /** @var User $user */
-        $user = auth()->user();
+        $user    = auth()->user();
+
         try {
             $this->validatePassword($user, $current, $new);
         } catch (ValidationException $e) {
@@ -454,150 +247,29 @@ class ProfileController extends Controller
             return redirect(route('profile.change-password'));
         }
 
-        $repository->changePassword($user, $request->get('new_password'));
-        session()->flash('success', (string)trans('firefly.password_changed'));
+        $repository->changePassword($user, $request->input('new_password'));
+        session()->flash('success', (string) trans('firefly.password_changed'));
 
         return redirect(route('profile.index'));
-    }
-
-    /**
-     * Change your password.
-     *
-     * @param  Request  $request
-     *
-     * @return Factory|RedirectResponse|Redirector|View
-     */
-    public function changePassword(Request $request)
-    {
-        if (!$this->internalAuth || !$this->internalIdentity) {
-            $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
-
-            return redirect(route('profile.index'));
-        }
-
-        $title        = auth()->user()->email;
-        $subTitle     = (string)trans('firefly.change_your_password');
-        $subTitleIcon = 'fa-key';
-
-        return view('profile.change-password', compact('title', 'subTitle', 'subTitleIcon'));
-    }
-
-    /**
-     * Submit 2FA for the first time.
-     *
-     * @param  TokenFormRequest  $request
-     *
-     * @return RedirectResponse|Redirector
-     * @throws FireflyException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
-     */
-    public function postCode(TokenFormRequest $request)
-    {
-        if (!$this->internalAuth || !$this->internalIdentity) {
-            $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
-
-            return redirect(route('profile.index'));
-        }
-
-        /** @var User $user */
-        $user = auth()->user();
-        /** @var UserRepositoryInterface $repository */
-        $repository = app(UserRepositoryInterface::class);
-        $secret     = Preferences::get('temp-mfa-secret')?->data;
-
-        $repository->setMFACode($user, $secret);
-
-        Preferences::delete('temp-mfa-secret');
-        Preferences::delete('temp-mfa-codes');
-
-        session()->flash('success', (string)trans('firefly.saved_preferences'));
-        app('preferences')->mark();
-
-        // also save the code so replay attack is prevented.
-        $mfaCode = $request->get('code');
-        $this->addToMFAHistory($mfaCode);
-
-        // save backup codes in preferences:
-        app('preferences')->set('mfa_recovery', session()->get('temp-mfa-codes'));
-
-        // make sure MFA is logged out.
-        if ('testing' !== config('app.env')) {
-            Google2FA::logout();
-        }
-
-        // drop all info from session:
-        session()->forget(['temp-mfa-secret', 'two-factor-secret', 'temp-mfa-codes', 'two-factor-codes']);
-
-        return redirect(route('profile.index'));
-    }
-
-    /**
-     * TODO duplicate code.
-     *
-     * @param  string  $mfaCode
-     *
-     * @throws FireflyException
-     * @throws ContainerExceptionInterface
-     * @throws NotFoundExceptionInterface
-     */
-    private function addToMFAHistory(string $mfaCode): void
-    {
-        /** @var array $mfaHistory */
-        $mfaHistory   = app('preferences')->get('mfa_history', [])->data;
-        $entry        = [
-            'time' => time(),
-            'code' => $mfaCode,
-        ];
-        $mfaHistory[] = $entry;
-
-        app('preferences')->set('mfa_history', $mfaHistory);
-        $this->filterMFAHistory();
-    }
-
-    /**
-     * Remove old entries from the preferences array.
-     */
-    private function filterMFAHistory(): void
-    {
-        /** @var array $mfaHistory */
-        $mfaHistory = app('preferences')->get('mfa_history', [])->data;
-        $newHistory = [];
-        $now        = time();
-        foreach ($mfaHistory as $entry) {
-            $time = $entry['time'];
-            $code = $entry['code'];
-            if ($now - $time <= 300) {
-                $newHistory[] = [
-                    'time' => $time,
-                    'code' => $code,
-                ];
-            }
-        }
-        app('preferences')->set('mfa_history', $newHistory);
     }
 
     /**
      * Submit delete account.
-     *
-     * @param  UserRepositoryInterface  $repository
-     * @param  DeleteAccountFormRequest  $request
-     *
-     * @return RedirectResponse|Redirector
      */
-    public function postDeleteAccount(UserRepositoryInterface $repository, DeleteAccountFormRequest $request)
+    public function postDeleteAccount(UserRepositoryInterface $repository, DeleteAccountFormRequest $request): RedirectResponse
     {
-        if (!$this->internalAuth || !$this->internalIdentity) {
+        if (!$this->internalAuth) {
             $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
 
             return redirect(route('profile.index'));
         }
 
-        if (!Hash::check($request->get('password'), auth()->user()->password)) {
-            session()->flash('error', (string)trans('firefly.invalid_password'));
+        if (!Hash::check($request->input('password'), auth()->user()->password)) {
+            session()->flash('error', (string) trans('firefly.invalid_password'));
 
             return redirect(route('profile.delete-account'));
         }
+
         /** @var User $user */
         $user = auth()->user();
         Log::info(sprintf('User #%d has opted to delete their account', auth()->user()->id));
@@ -610,29 +282,23 @@ class ProfileController extends Controller
     }
 
     /**
-     * @param  Request  $request
-     *
-     * @return Application|RedirectResponse|Redirector
      * @throws AuthenticationException
      */
-    public function postLogoutOtherSessions(Request $request)
+    public function postLogoutOtherSessions(Request $request): RedirectResponse
     {
         if (!$this->internalAuth) {
-            session()->flash('info', (string)trans('firefly.external_auth_disabled'));
+            session()->flash('info', (string) trans('firefly.external_auth_disabled'));
 
             return redirect(route('profile.index'));
         }
-        $creds = [
-            'email'    => auth()->user()->email,
-            'password' => $request->get('password'),
-        ];
+        $creds = ['email' => auth()->user()->email, 'password' => $request->input('password')];
         if (Auth::once($creds)) {
-            Auth::logoutOtherDevices($request->get('password'));
-            session()->flash('info', (string)trans('firefly.other_sessions_logged_out'));
+            Auth::logoutOtherDevices($request->input('password'));
+            session()->flash('info', (string) trans('firefly.other_sessions_logged_out'));
 
             return redirect(route('profile.index'));
         }
-        session()->flash('error', (string)trans('auth.failed'));
+        session()->flash('error', (string) trans('auth.failed'));
 
         return redirect(route('profile.index'));
     }
@@ -640,14 +306,11 @@ class ProfileController extends Controller
     /**
      * Regenerate access token.
      *
-     * @param  Request  $request
-     *
-     * @return RedirectResponse|Redirector
-     * @throws FireflyException
+     * @throws Exception
      */
-    public function regenerate(Request $request)
+    public function regenerate(Request $request): RedirectResponse
     {
-        if (!$this->internalAuth || !$this->internalIdentity) {
+        if (!$this->internalAuth) {
             $request->session()->flash('error', trans('firefly.external_user_mgt_disabled'));
 
             return redirect(route('profile.index'));
@@ -656,8 +319,8 @@ class ProfileController extends Controller
         /** @var User $user */
         $user  = auth()->user();
         $token = $user->generateAccessToken();
-        app('preferences')->set('access_token', $token);
-        session()->flash('success', (string)trans('firefly.token_regenerated'));
+        Preferences::set('access_token', $token, true);
+        session()->flash('success', (string) trans('firefly.token_regenerated'));
 
         return redirect(route('profile.index'));
     }
@@ -665,26 +328,21 @@ class ProfileController extends Controller
     /**
      * Undo change of user email address.
      *
-     * @param  UserRepositoryInterface  $repository
-     * @param  string  $token
-     * @param  string  $hash
-     *
-     * @return RedirectResponse|Redirector
-     *
      * @throws FireflyException
      */
-    public function undoEmailChange(UserRepositoryInterface $repository, string $token, string $hash)
+    public function undoEmailChange(UserRepositoryInterface $repository, #[SensitiveParameter] string $token, string $hash): RedirectResponse
     {
-        if (!$this->internalAuth || !$this->internalIdentity) {
+        if (!$this->internalAuth) {
             throw new FireflyException(trans('firefly.external_user_mgt_disabled'));
         }
 
         // find preference with this token value.
-        $set  = app('preferences')->findByName('email_change_undo_token');
-        $user = null;
+        $set   = Preferences::findByName('email_change_undo_token');
+        $user  = null;
+
         /** @var Preference $preference */
         foreach ($set as $preference) {
-            if ($preference->data === $token) {
+            if (hash_equals($preference->data, $token)) {
                 $user = $preference->user;
             }
         }
@@ -693,13 +351,15 @@ class ProfileController extends Controller
         }
 
         // found user.which email address to return to?
-        $set = app('preferences')->beginsWith($user, 'previous_email_');
-        /** @var string $match */
+        $set   = Preferences::beginsWith($user, 'previous_email_');
+
+        /** @var null|string $match */
         $match = null;
         foreach ($set as $entry) {
-            $hashed = hash('sha256', sprintf('%s%s', (string)config('app.key'), $entry->data));
+            $hashed = hash('sha256', sprintf('%s%s', (string) config('app.key'), $entry->data));
             if ($hashed === $hash) {
                 $match = $entry->data;
+
                 break;
             }
         }
@@ -711,8 +371,11 @@ class ProfileController extends Controller
         $repository->changeEmail($user, $match);
         $repository->unblockUser($user);
 
-        // return to login.
-        session()->flash('success', (string)trans('firefly.login_with_old_email'));
+        // remove undo token.
+        Preferences::deleteForUser($user, 'email_change_undo_token', true);
+
+        // return to login page.
+        session()->flash('success', (string) trans('firefly.login_with_old_email'));
 
         return redirect(route('login'));
     }

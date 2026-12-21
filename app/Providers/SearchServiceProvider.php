@@ -24,39 +24,39 @@ declare(strict_types=1);
 namespace FireflyIII\Providers;
 
 use FireflyIII\Support\Search\OperatorQuerySearch;
+use FireflyIII\Support\Search\QueryParser\QueryParser;
+use FireflyIII\Support\Search\QueryParser\QueryParserInterface;
 use FireflyIII\Support\Search\SearchInterface;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use Override;
 
 /**
- * @codeCoverageIgnore
  * Class SearchServiceProvider.
  */
-class SearchServiceProvider extends ServiceProvider
+final class SearchServiceProvider extends ServiceProvider
 {
     /**
      * Bootstrap the application services.
      */
-    public function boot(): void
-    {
-    }
+    public function boot(): void {}
 
     /**
      * Register the application services.
      */
+    #[Override]
     public function register(): void
     {
-        $this->app->bind(
-            SearchInterface::class,
-            function (Application $app) {
-                /** @var OperatorQuerySearch $search */
-                $search = app(OperatorQuerySearch::class);
-                if ($app->auth->check()) { // @phpstan-ignore-line (phpstan does not understand the reference to auth)
-                    $search->setUser(auth()->user());
-                }
+        $this->app->bind(static fn (): QueryParserInterface => app(QueryParser::class));
 
-                return $search;
+        $this->app->bind(static function (Application $app): SearchInterface {
+            /** @var OperatorQuerySearch $search */
+            $search = app(OperatorQuerySearch::class);
+            if ($app->auth->check()) {
+                $search->setUser(auth()->user());
             }
-        );
+
+            return $search;
+        });
     }
 }

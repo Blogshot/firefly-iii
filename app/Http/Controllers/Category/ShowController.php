@@ -1,4 +1,5 @@
 <?php
+
 /**
  * ShowController.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -29,21 +30,19 @@ use FireflyIII\Helpers\Collector\GroupCollectorInterface;
 use FireflyIII\Http\Controllers\Controller;
 use FireflyIII\Models\Category;
 use FireflyIII\Repositories\Category\CategoryRepositoryInterface;
+use FireflyIII\Support\Facades\Preferences;
 use FireflyIII\Support\Http\Controllers\PeriodOverview;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
-use JsonException;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 
 /**
- *
  * Class ShowController
- *
  */
-class ShowController extends Controller
+final class ShowController extends Controller
 {
     use PeriodOverview;
 
@@ -52,111 +51,114 @@ class ShowController extends Controller
 
     /**
      * CategoryController constructor.
-     *
-     * @codeCoverageIgnore
      */
     public function __construct()
     {
         parent::__construct();
         app('view')->share('showBudget', true);
 
-        $this->middleware(
-            function ($request, $next) {
-                app('view')->share('title', (string)trans('firefly.categories'));
-                app('view')->share('mainTitleIcon', 'fa-bookmark');
-                $this->repository = app(CategoryRepositoryInterface::class);
+        $this->middleware(function ($request, $next) {
+            app('view')->share('title', (string) trans('firefly.categories'));
+            app('view')->share('mainTitleIcon', 'bi-bookmark');
+            $this->repository = app(CategoryRepositoryInterface::class);
 
-                return $next($request);
-            }
-        );
+            return $next($request);
+        });
     }
 
     /**
      * Show a single category.
      *
-     * @param  Request  $request
-     * @param  Category  $category
-     * @param  Carbon|null  $start
-     * @param  Carbon|null  $end
-     *
      * @return Factory|View
-     * @throws FireflyException
-     * @throws JsonException
+     *
      * @throws ContainerExceptionInterface
+     * @throws FireflyException
      * @throws NotFoundExceptionInterface
      */
-    public function show(Request $request, Category $category, Carbon $start = null, Carbon $end = null)
+    public function show(Request $request, Category $category, ?Carbon $start = null, ?Carbon $end = null): Factory|\Illuminate\Contracts\View\View
     {
+        $start ??= session('start', today(config('app.timezone'))->startOfMonth());
+        $end   ??= session('end', today(config('app.timezone'))->endOfMonth());
+
         /** @var Carbon $start */
-        $start = $start ?? session('start', Carbon::now()->startOfMonth());
         /** @var Carbon $end */
-        $end          = $end ?? session('end', Carbon::now()->endOfMonth());
-        $subTitleIcon = 'fa-bookmark';
-        $page         = (int)$request->get('page');
+        $subTitleIcon = 'bi-bookmark';
+        $page         = (int) $request->input('page');
+        $page         = clamp($page, 1, 2 ** 16);
         $attachments  = $this->repository->getAttachments($category);
-        $pageSize     = (int)app('preferences')->get('listPageSize', 50)->data;
-        $oldest       = $this->repository->firstUseDate($category) ?? Carbon::now()->startOfYear();
+        $pageSize     = (int) Preferences::get('listPageSize', 50)->data;
+        $oldest       = $this->repository->firstUseDate($category) ?? today(config('app.timezone'))->startOfYear();
         $periods      = $this->getCategoryPeriodOverview($category, $oldest, $end);
         $path         = route('categories.show', [$category->id, $start->format('Y-m-d'), $end->format('Y-m-d')]);
-        $subTitle     = trans(
-            'firefly.journals_in_period_for_category',
-            [
-                'name'  => $category->name,
-                'start' => $start->isoFormat($this->monthAndDayFormat),
-                'end'   => $end->isoFormat($this->monthAndDayFormat),
-            ]
-        );
+        $subTitle     = trans('firefly.journals_in_period_for_category', [
+            'name'  => $category->name,
+            'start' => $start->isoFormat($this->monthAndDayFormat),
+            'end'   => $end->isoFormat($this->monthAndDayFormat),
+        ]);
 
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setRange($start, $end)->setLimit($pageSize)->setPage($page)
-                  ->withAccountInformation()
-                  ->setCategory($category)->withBudgetInformation()->withCategoryInformation();
+        $collector    = app(GroupCollectorInterface::class);
+        $collector->setRange($start, $end)->setLimit($pageSize)->setPage($page)->withAccountInformation()->setCategory($category)->withBudgetInformation()->withCategoryInformation();
 
-        $groups = $collector->getPaginatedGroups();
+        $groups       = $collector->getPaginatedGroups();
         $groups->setPath($path);
 
-        return view('categories.show', compact('category', 'attachments', 'groups', 'periods', 'subTitle', 'subTitleIcon', 'start', 'end'));
+        return view('categories.show', [
+            'category'     => $category,
+            'attachments'  => $attachments,
+            'groups'       => $groups,
+            'periods'      => $periods,
+            'subTitle'     => $subTitle,
+            'subTitleIcon' => $subTitleIcon,
+            'start'        => $start,
+            'end'          => $end,
+        ]);
     }
 
     /**
      * Show all transactions within a category.
      *
-     * @param  Request  $request
-     * @param  Category  $category
-     *
      * @return Factory|View
-     * @throws FireflyException
+     *
      * @throws ContainerExceptionInterface
      * @throws NotFoundExceptionInterface
      */
-    public function showAll(Request $request, Category $category)
+    public function showAll(Request $request, Category $category): Factory|\Illuminate\Contracts\View\View
     {
         // default values:
-        $subTitleIcon = 'fa-bookmark';
-        $page         = (int)$request->get('page');
-        $pageSize     = (int)app('preferences')->get('listPageSize', 50)->data;
+        $subTitleIcon = 'bi-bookmark';
+        $page         = (int) $request->input('page');
+        $page         = clamp($page, 1, 2 ** 16);
+        $pageSize     = (int) Preferences::get('listPageSize', 50)->data;
         $start        = null;
         $end          = null;
         $periods      = new Collection();
 
-        $subTitle = (string)trans('firefly.all_journals_for_category', ['name' => $category->name]);
-        $first    = $this->repository->firstUseDate($category);
+        $subTitle     = (string) trans('firefly.all_journals_for_category', ['name' => $category->name]);
+        $first        = $this->repository->firstUseDate($category);
+
         /** @var Carbon $start */
-        $start       = $first ?? today(config('app.timezone'));
-        $end         = today(config('app.timezone'));
-        $path        = route('categories.show.all', [$category->id]);
-        $attachments = $this->repository->getAttachments($category);
+        $start        = $first ?? today(config('app.timezone'));
+        $end          = today(config('app.timezone'));
+        $path         = route('categories.show.all', [$category->id]);
+        $attachments  = $this->repository->getAttachments($category);
 
         /** @var GroupCollectorInterface $collector */
-        $collector = app(GroupCollectorInterface::class);
-        $collector->setRange($start, $end)->setLimit($pageSize)->setPage($page)
-                  ->withAccountInformation()
-                  ->setCategory($category)->withBudgetInformation()->withCategoryInformation();
+        $collector    = app(GroupCollectorInterface::class);
+        $collector->setRange($start, $end)->setLimit($pageSize)->setPage($page)->withAccountInformation()->setCategory($category)->withBudgetInformation()->withCategoryInformation();
 
-        $groups = $collector->getPaginatedGroups();
+        $groups       = $collector->getPaginatedGroups();
         $groups->setPath($path);
 
-        return view('categories.show', compact('category', 'attachments', 'groups', 'periods', 'subTitle', 'subTitleIcon', 'start', 'end'));
+        return view('categories.show', [
+            'category'     => $category,
+            'attachments'  => $attachments,
+            'groups'       => $groups,
+            'periods'      => $periods,
+            'subTitle'     => $subTitle,
+            'subTitleIcon' => $subTitleIcon,
+            'start'        => $start,
+            'end'          => $end,
+        ]);
     }
 }

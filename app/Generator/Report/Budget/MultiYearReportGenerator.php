@@ -25,9 +25,5 @@ namespace FireflyIII\Generator\Report\Budget;
 
 /**
  * Class MultiYearReportGenerator.
- *
- * @codeCoverageIgnore
  */
-class MultiYearReportGenerator extends MonthReportGenerator
-{
-}
+final class MultiYearReportGenerator extends MonthReportGenerator {}

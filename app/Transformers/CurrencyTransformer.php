@@ -1,4 +1,5 @@
 <?php
+
 /**
  * CurrencyTransformer.php
  * Copyright (c) 2019 james@firefly-iii.org
@@ -28,39 +29,26 @@ use FireflyIII\Models\TransactionCurrency;
 /**
  * Class CurrencyTransformer
  */
-class CurrencyTransformer extends AbstractTransformer
+final class CurrencyTransformer extends AbstractTransformer
 {
     /**
      * Transform the currency.
-     *
-     * @param  TransactionCurrency  $currency
-     *
-     * @return array
      */
     public function transform(TransactionCurrency $currency): array
     {
-        $isDefault       = false;
-        $defaultCurrency = $this->parameters->get('defaultCurrency');
-        if (null !== $defaultCurrency) {
-            $isDefault = (int)$defaultCurrency->id === (int)$currency->id;
-        }
-
         return [
-            'id'             => (int)$currency->id,
+            'id'             => $currency->id,
             'created_at'     => $currency->created_at->toAtomString(),
             'updated_at'     => $currency->updated_at->toAtomString(),
-            'default'        => $isDefault,
-            'enabled'        => $currency->enabled,
+            'native'         => $currency->userGroupNative,
+            'default'        => $currency->userGroupNative,
+            'primary'        => $currency->userGroupNative,
+            'enabled'        => $currency->userGroupEnabled,
             'name'           => $currency->name,
             'code'           => $currency->code,
             'symbol'         => $currency->symbol,
-            'decimal_places' => (int)$currency->decimal_places,
-            'links'          => [
-                [
-                    'rel' => 'self',
-                    'uri' => '/currencies/'.$currency->id,
-                ],
-            ],
+            'decimal_places' => $currency->decimal_places,
+            'links'          => [['rel' => 'self', 'uri' => '/currencies/'.$currency->id]],
         ];
     }
 }
